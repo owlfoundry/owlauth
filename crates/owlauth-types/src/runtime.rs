@@ -171,7 +171,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Post "/v1/projects/{project_public_id}/auth/interactions/{interaction}/provider", "selectProvider", browser, "200", SelectProviderRequest => NavigationResponse;
         Post "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/challenges", "createEmailChallenge", browser, "202", EmailChallengeRequest => EmailChallengeResponse;
         Post "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/otp/verify", "verifyEmailOtp", browser, "200", OtpVerifyRequest => NavigationResponse;
-        Get "/auth/email/confirm/{challenge_id}", "openEmailMagicLink", None, "303", _ => _, &[("token", true)][..];
+        Get "/auth/email/confirm/{challenge_id}", "openEmailMagicLink", None, "200", _ => _;
         Post "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/magic/confirm", "confirmEmailMagicLink", browser, "200", MagicConfirmRequest => NavigationResponse;
         Post "/v1/projects/{project_public_id}/auth/interactions/{interaction}/session/reuse", "reuseBrowserSession", browser, "200", BrowserAction => NavigationResponse;
         Get "/projects/{project_public_id}/auth/callback/{provider_key}", "providerCallback", None, "303", _ => _, &[("state", true), ("code", false), ("error", false)][..];
@@ -186,7 +186,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/provider", "selectIdentityProofProvider", proof, "200", SelectProviderRequest => NavigationResponse;
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/challenges", "createIdentityProofEmailChallenge", proof, "202", EmailChallengeRequest => EmailChallengeResponse;
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/otp/verify", "verifyIdentityProofOtp", proof, "200", OtpVerifyRequest => MutationSlotResult;
-        Get "/auth/identity-mutations/email/confirm/{challenge_id}", "openIdentityProofMagicLink", None, "303", _ => _, &[("token", true)][..];
+        Get "/auth/identity-mutations/email/confirm/{challenge_id}", "openIdentityProofMagicLink", None, "200", _ => _;
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/magic/confirm", "confirmIdentityProofMagicLink", proof, "200", MagicConfirmRequest => MutationSlotResult;
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/confirm", "confirmIdentityMutation", proof, "200", BrowserAction => MutationResult;
     );

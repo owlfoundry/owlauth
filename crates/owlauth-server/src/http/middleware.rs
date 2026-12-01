@@ -63,10 +63,10 @@ pub(super) async fn request(
         response
             .headers_mut()
             .insert("x-request-id", id.parse().expect("UUID is a valid header"));
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            "no-store".parse().expect("fixed cache directive"),
-        );
+        response
+            .headers_mut()
+            .entry(header::CACHE_CONTROL)
+            .or_insert_with(|| "no-store".parse().expect("fixed cache directive"));
         response.headers_mut().insert(
             "x-content-type-options",
             "nosniff".parse().expect("fixed cache directive"),
