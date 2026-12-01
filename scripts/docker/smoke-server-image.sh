@@ -36,8 +36,6 @@ docker run --detach \
   --env POSTGRES_PASSWORD=owlauth_smoke \
   "$postgres_image" >/dev/null
 
-# The official image's temporary initialization server accepts Unix-socket probes before
-# the final TCP server is ready. Probe TCP explicitly so OwlAuth cannot race that handoff.
 for _ in {1..60}; do
   if docker exec "$database_container" \
     pg_isready --host 127.0.0.1 --username owlauth --dbname owlauth >/dev/null 2>&1; then
@@ -55,27 +53,13 @@ fi
 docker run --detach \
   --name "$server_container" \
   --network "$network" \
-  --env OWLAUTH_INSTANCE_ID=smoke-deployment \
-  --env OWLAUTH_POSTGRES_URL=postgresql://owlauth:owlauth_smoke@postgres:5432/owlauth \
-  --env OWLAUTH_SOFTWARE_CUSTODY_KEY=Hh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4 \
-  --env OWLAUTH_RUNTIME_KEY_VERSION=1 \
-  --env OWLAUTH_RUNTIME_DIGEST_KEY=AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM \
-  --env OWLAUTH_RUNTIME_PROTECTION_KEY=BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ \
-  --env OWLAUTH_EMAIL_IDENTITY_KEY_VERSION=1 \
-  --env OWLAUTH_EMAIL_IDENTITY_DIGEST_KEY=PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0 \
-  --env OWLAUTH_EMAIL_IDENTITY_PROTECTION_KEY=Pj4-Pj4-Pj4-Pj4-Pj4-Pj4-Pj4-Pj4-Pj4-Pj4-Pj4 \
-  --env OWLAUTH_PROJECTION_EMAIL_KEY_VERSION=1 \
-  --env OWLAUTH_PROJECTION_EMAIL_PROTECTION_KEY=R0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0c \
-  --env OWLAUTH_MANAGED_REAUTHORIZATION_KEY_VERSION=1 \
-  --env OWLAUTH_MANAGED_REAUTHORIZATION_DIGEST_KEY=CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo \
-  --env OWLAUTH_MANAGED_REAUTHORIZATION_PROTECTION_KEY=CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws \
-  --env OWLAUTH_IDENTITY_MUTATION_EVIDENCE_KEY_VERSION=1 \
-  --env OWLAUTH_IDENTITY_MUTATION_EVIDENCE_DIGEST_KEY=EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA \
-  --env OWLAUTH_IDENTITY_MUTATION_EVIDENCE_PROTECTION_KEY=ERERERERERERERERERERERERERERERERERERERERERE \
-  --env OWLAUTH_MANAGED_CREDENTIAL_KEY_VERSION=1 \
-  --env OWLAUTH_MANAGED_CREDENTIAL_KEY=BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY \
-  --env OWLAUTH_SERVER_KEY_DIGEST_KEY_VERSION=1 \
-  --env OWLAUTH_SERVER_KEY_DIGEST_KEY=WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo \
+  --env OWLAUTH_MODE=auth \
+  --env OWLAUTH_DEPLOYMENT_ID=smoke-deployment \
+  --env OWLAUTH_DATABASE_URL=postgresql://owlauth:owlauth_smoke@postgres:5432/owlauth \
+  --env OWLAUTH_MIGRATION_MODE=auto \
+  --env OWLAUTH_RUNTIME_ROOT_KEYS=1:AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM \
+  --env OWLAUTH_CUSTODY_ROOT_KEYS=1:Hh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4 \
+  --env OWLAUTH_SERVER_KEY_DIGEST_KEYS=1:WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo \
   "$image" >/dev/null
 
 pid_one=""

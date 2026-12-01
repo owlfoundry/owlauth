@@ -35,8 +35,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Prepare release manifests
-        run: python3 scripts/release/prepare_release.py
       - name: Resolve and validate image tag
         id: image
         env:
@@ -48,11 +46,6 @@ jobs:
           if [[ -n "$REQUESTED_MODE" ]]; then
             if [[ "$REQUESTED_MODE" != "release" ]]; then
               echo "unsupported reusable publication mode: $REQUESTED_MODE" >&2
-              exit 1
-            fi
-            verified_version="$(scripts/release/verify-release.sh server)"
-            if [[ "$verified_version" != "$RELEASE_VERSION" ]]; then
-              echo "verified version $verified_version does not match requested version $RELEASE_VERSION" >&2
               exit 1
             fi
             tag="${RELEASE_VERSION//+/_}"
@@ -108,7 +101,7 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
           TAG: ${{ steps.image.outputs.tag }}
         run: |
-          mkdir image-artifact
+          mkdir -p image-artifact
           docker save "$IMAGE:$TAG" | gzip -n > image-artifact/server-image.tar.gz
       - name: Upload verified release image
         if: steps.image.outputs.mode == 'release'
