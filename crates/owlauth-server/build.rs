@@ -31,7 +31,11 @@ struct AssetFile {
 }
 
 fn main() {
-    if let Err(error) = validate() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_HOSTED_WEB");
+    println!("cargo:rerun-if-changed=migrations");
+    if env::var_os("CARGO_FEATURE_HOSTED_WEB").is_some()
+        && let Err(error) = validate()
+    {
         panic!(
             "prepared hosted-web assets are missing or stale: {error}. Run `pnpm --filter @owlauth/server-web build`."
         );

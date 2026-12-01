@@ -1,460 +1,388 @@
-use serde::{Deserialize, Serialize};
-use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
-use utoipa::{Modify, OpenApi, ToSchema};
+//! Operator-only Control HTTP contracts, also the source for Control `MCP` operations.
+use crate::contract::{Contract, PAGINATION};
 
-pub use crate::control_resources::*;
-use crate::health::HealthResponse;
+values!(ProjectStatus {
+    Active,
+    Disabled,
+    Deleting
+});
+values!(ResourceStatus { Active, Disabled });
+values!(ProviderKind { Oidc, Github });
+values!(EgressMode {
+    AllowAll,
+    Allowlist
+});
+values!(SigningKeyStatus {
+    Pending,
+    Active,
+    VerifyOnly,
+    Revoked
+});
+values!(SmtpStatus {
+    Draft,
+    Active,
+    Disabled,
+    Compromised
+});
+values!(SmtpTlsMode {
+    ImplicitTls,
+    Starttls
+});
+values!(TestStatus { Succeeded, Failed });
+values!(UserStatus {
+    Active,
+    Disabled,
+    Merged
+});
+values!(IdentityKind {
+    Oidc,
+    Github,
+    Email
+});
+values!(SessionKind {
+    Application,
+    Browser
+});
+values!(MutationKind {
+    Link,
+    Unlink,
+    Merge
+});
+values!(MutationStatus {
+    Pending,
+    Confirmed,
+    Cancelled
+});
+values!(WebhookStatus {
+    Draft,
+    Active,
+    Disabled
+});
+values!(DeliveryStatus {
+    Pending,
+    Sending,
+    Delivered,
+    Failed,
+    Cancelled
+});
 
-/// Side-effect-free origin-root descriptor used before credential selection.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct ServiceDescriptor {
-    /// Descriptor schema version.
-    pub schema_version: String,
-    /// Exact product identity.
-    pub product: String,
-    /// Stable public deployment identity.
-    pub instance_id: String,
-    /// Canonical same-origin Control API base with a trailing slash.
-    pub api_base_url: String,
-    /// Supported API versions.
-    pub api_versions: Vec<String>,
-    /// Credential class accepted by the selected product.
-    pub credential_class: String,
-    /// Canonical same-origin remote MCP URL when enabled.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mcp_url: Option<String>,
+response!(ProblemDetails {
+    #[serde(rename = "type")]
+    type_uri: String,
+    code: String,
+    title: String,
+    status: u16,
+    detail: String,
+    request_id: String,
+});
+response!(ServiceDescriptor {
+    schema_version: String, product: String, instance_id: String, api_base_url: String,
+    api_versions: Vec<String>, credential_class: String, mcp_url: Option<String>,
+});
+response!(SystemCapabilities { deployment_id: String, api_version: String, capabilities: Vec<String> });
+
+request!(CreateProject { name: String, belongs_to: Option<String> });
+request!(UpdateProject { name: String, belongs_to: Option<String>, expected_revision: i64 });
+request!(RevisionRequest {
+    expected_revision: i64
+});
+response!(Project {
+    id: String, public_id: String, name: String, belongs_to: Option<String>, status: ProjectStatus,
+    revision: i64, deletion_requested_at: Option<String>, created_at: String, updated_at: String,
+});
+page!(Projects, Project);
+response!(ProjectOverview {
+    project: Project,
+    application_count: u64,
+    provider_count: u64,
+    user_count: u64
+});
+request!(ProjectPolicyUpdate {
+    access_token_ttl_seconds: u32,
+    application_session_ttl_seconds: u32,
+    browser_session_ttl_seconds: u32,
+    expected_revision: i64
+});
+response!(ProjectPolicy {
+    access_token_ttl_seconds: u32,
+    application_session_ttl_seconds: u32,
+    browser_session_ttl_seconds: u32,
+    revision: i64
+});
+
+request!(CreateApplication { name: String, allowed_origins: Vec<String>, redirect_uris: Vec<String>, projection_fields: Vec<String> });
+request!(UpdateApplication {
+    name: String,
+    expected_revision: i64
+});
+request!(ApplicationConfigurationUpdate { allowed_origins: Vec<String>, redirect_uris: Vec<String>, projection_fields: Vec<String>, expected_revision: i64 });
+response!(ApplicationConfiguration { allowed_origins: Vec<String>, redirect_uris: Vec<String>, projection_fields: Vec<String>, revision: i64 });
+response!(Application {
+    id: String, project_id: String, public_id: String, name: String, status: ResourceStatus,
+    publishable_keys: Vec<String>, configuration: ApplicationConfiguration, created_at: String,
+});
+page!(Applications, Application);
+
+response!(SigningKey { id: String, key_id: String, provider_id: String, status: SigningKeyStatus, created_at: String, activates_at: Option<String>, verify_until: Option<String> });
+page!(SigningKeys, SigningKey);
+request!(RotateSigningKey { activation_delay_seconds: Option<u32> });
+response!(SigningKeyRotation { key: Option<SigningKey>, operation_id: Option<String> });
+
+request!(CreateProvider {
+    key: String, kind: ProviderKind, display_name: String, issuer: String,
+    client_id: String, scopes: Vec<String>, #[schema(write_only)] client_secret: String,
+});
+request!(UpdateProvider { display_name: String, scopes: Vec<String>, expected_revision: i64 });
+request!(ReplaceProviderSecret {
+    client_id: String,
+    #[schema(write_only)]
+    client_secret: String,
+    expected_revision: i64
+});
+request!(ProviderPreflight {
+    kind: ProviderKind,
+    issuer: String
+});
+response!(ProviderPreflightResult {
+    issuer: String,
+    allowed: bool
+});
+response!(Provider {
+    id: String, key: String, kind: ProviderKind, display_name: String, issuer: String,
+    client_id: String, scopes: Vec<String>, status: ResourceStatus, revision: i64, callback_uri: String,
+});
+page!(Providers, Provider);
+request!(ProviderEgressPolicyUpdate { mode: EgressMode, allowed_origins: Vec<String>, allowed_cidrs: Vec<String>, expected_revision: i64 });
+response!(ProviderEgressPolicy { mode: EgressMode, allowed_origins: Vec<String>, allowed_cidrs: Vec<String>, revision: i64 });
+response!(ProviderAssignment {
+    application_id: String,
+    provider_id: String
+});
+
+request!(CreateServerKey { name: String });
+response!(ServerKey { id: String, key_id: String, name: String, display_prefix: String, created_at: String, revoked_at: Option<String>, last_used_at: Option<String> });
+/// The raw credential is returned only by creation, never by reads or idempotent replay.
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub struct CreatedServerKey {
+    pub key: ServerKey,
+    pub credential: String,
 }
+page!(ServerKeys, ServerKey);
 
-#[utoipa::path(
-    get,
-    path = "/.well-known/owlauth",
-    responses(
-        (status = 200, description = "Public OwlAuth endpoint descriptor", body = ServiceDescriptor)
-    )
-)]
-#[doc(hidden)]
-#[must_use]
-pub fn get_service_descriptor() -> ServiceDescriptor {
-    ServiceDescriptor {
-        schema_version: "1".to_owned(),
-        product: "owlauth-server".to_owned(),
-        instance_id: "deployment-public-id".to_owned(),
-        api_base_url: "https://admin.example.com/v1/".to_owned(),
-        api_versions: vec!["v1".to_owned()],
-        credential_class: "operator-api-key".to_owned(),
-        mcp_url: None,
-    }
+request!(EmailPolicyUpdate {
+    enabled: bool,
+    otp_enabled: bool,
+    magic_link_enabled: bool,
+    expected_revision: i64
+});
+response!(EmailPolicy {
+    enabled: bool,
+    otp_enabled: bool,
+    magic_link_enabled: bool,
+    revision: i64
+});
+request!(EmailAssignmentUpdate {
+    enabled: bool,
+    expected_revision: i64
+});
+response!(EmailAssignment {
+    application_id: String,
+    enabled: bool,
+    revision: i64
+});
+request!(SmtpConfigUpdate {
+    name: String, host: String, port: u16, tls_mode: SmtpTlsMode, sender_address: String,
+    username: Option<String>, #[schema(write_only)] password: Option<String>, expected_revision: Option<i64>,
+});
+request!(TestSmtpConfiguration {
+    recipient: String,
+    expected_revision: i64
+});
+response!(SmtpConfiguration {
+    id: String, project_id: Option<String>, name: String, host: String, port: u16,
+    tls_mode: SmtpTlsMode, sender_address: String, username: Option<String>, status: SmtpStatus,
+    revision: i64, last_test_status: Option<TestStatus>, last_test_at: Option<String>,
+});
+page!(SmtpConfigurations, SmtpConfiguration);
+
+request!(LookupUserByEmail { email: String });
+response!(User {
+    id: String, project_id: String, status: UserStatus, revision: i64,
+    merged_into_user_id: Option<String>, created_at: String, updated_at: String,
+});
+page!(Users, User);
+response!(UserIdentity {
+    id: String,
+    kind: IdentityKind,
+    issuer: String,
+    subject: String,
+    created_at: String,
+    primary_profile: bool
+});
+page!(UserIdentities, UserIdentity);
+response!(UserSession {
+    id: String, kind: SessionKind, application_id: Option<String>, created_at: String, expires_at: String, revoked_at: Option<String>,
+});
+page!(UserSessions, UserSession);
+
+request!(CreateIdentityMutationIntent {
+    kind: MutationKind, user_id: String, other_user_id: Option<String>, identity_id: Option<String>,
+});
+response!(IdentityMutationIntent {
+    id: String, kind: MutationKind, status: MutationStatus, user_id: String,
+    other_user_id: Option<String>, identity_id: Option<String>, expires_at: String,
+});
+response!(CreatedIdentityMutationIntent {
+    intent: IdentityMutationIntent,
+    hosted_url: String
+});
+
+request!(CreateWebhookEndpoint { url: String, event_types: Vec<String> });
+request!(UpdateWebhookEndpoint { url: String, event_types: Vec<String>, expected_revision: i64 });
+request!(RotateWebhookSecret {
+    expected_revision: i64,
+    overlap_seconds: u32
+});
+response!(WebhookEndpoint {
+    id: String, application_id: String, url: String, event_types: Vec<String>, status: WebhookStatus,
+    revision: i64, secret_generation: i64, previous_secret_expires_at: Option<String>, last_test_at: Option<String>,
+});
+response!(WebhookSecret {
+    endpoint: WebhookEndpoint,
+    secret: String,
+});
+page!(WebhookEndpoints, WebhookEndpoint);
+response!(WebhookEvent {
+    id: String,
+    application_id: String,
+    event_type: String,
+    payload: serde_json::Value,
+    created_at: String
+});
+page!(WebhookEvents, WebhookEvent);
+response!(WebhookDelivery {
+    id: String, endpoint_id: String, event_id: String, replay_of: Option<String>, status: DeliveryStatus,
+    attempts: u32, next_attempt_at: String, last_http_status: Option<u16>, created_at: String,
+});
+page!(WebhookDeliveries, WebhookDelivery);
+
+macro_rules! project {
+    ($suffix:literal) => {
+        concat!("/v1/projects/{project_id}", $suffix)
+    };
 }
-
-/// Bounded capabilities returned after Control operator authentication.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct SystemCapabilities {
-    /// Product identifier for this Control endpoint.
-    pub product: String,
-    /// Whether Project, Application, key, and provider provisioning is implemented.
-    pub provisioning: bool,
-    /// Whether Runtime configuration and signing-key publication readiness is implemented.
-    pub login_readiness: bool,
-    /// Whether end-user federated login, handoff, and session operations are implemented.
-    pub federated_project_auth: bool,
+macro_rules! app {
+    ($suffix:literal) => {
+        concat!(
+            "/v1/projects/{project_id}/applications/{application_id}",
+            $suffix
+        )
+    };
 }
-
-#[utoipa::path(
-    get,
-    path = "/v1/system",
-    responses(
-        (status = 200, description = "Authenticated deployment capabilities", body = SystemCapabilities),
-        (status = 401, description = "Missing or invalid operator API key", body = ProblemDetails, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer authentication challenge")))
-    ),
-    security(("operator_api_key" = []))
-)]
-#[doc(hidden)]
-#[must_use]
-pub fn get_system() -> SystemCapabilities {
-    SystemCapabilities {
-        product: "owlauth-server".to_owned(),
-        provisioning: true,
-        login_readiness: true,
-        federated_project_auth: crate::FEDERATED_PROJECT_AUTH_AVAILABLE,
-    }
+macro_rules! provider {
+    ($suffix:literal) => {
+        concat!("/v1/projects/{project_id}/providers/{provider_id}", $suffix)
+    };
 }
-
-#[derive(OpenApi)]
-#[openapi(
-    info(
-        title = "OwlAuth Control API",
-        description = "Deployment Control API"
-    ),
-    paths(
-        crate::health::get_liveness,
-        crate::health::get_readiness,
-        get_service_descriptor,
-        get_system,
-        crate::control_resources::list_projects,
-        crate::control_resources::create_project,
-        crate::control_resources::get_project,
-        crate::control_resources::update_project,
-        crate::control_resources::get_project_overview,
-        crate::control_resources::get_project_policy,
-        crate::control_resources::update_project_policy,
-        crate::control_resources::disable_project,
-        crate::control_resources::enable_project,
-        crate::control_resources::delete_project,
-        crate::control_resources::list_project_server_keys,
-        crate::control_resources::get_project_server_key,
-        crate::control_resources::create_project_server_key,
-        crate::control_resources::acknowledge_project_server_key_delivery,
-        crate::control_resources::revoke_project_server_key,
-        crate::control_resources::list_applications,
-        crate::control_resources::create_application,
-        crate::control_resources::get_application,
-        crate::control_resources::update_application,
-        crate::control_resources::replace_application_configuration,
-        crate::control_resources::disable_application,
-        crate::control_resources::list_webhook_endpoints,
-        crate::control_resources::create_webhook_endpoint,
-        crate::control_resources::get_webhook_endpoint,
-        crate::control_resources::update_webhook_endpoint,
-        crate::control_resources::test_webhook_endpoint,
-        crate::control_resources::activate_webhook_endpoint,
-        crate::control_resources::disable_webhook_endpoint,
-        crate::control_resources::prepare_webhook_secret_rotation,
-        crate::control_resources::activate_webhook_secret_rotation,
-        crate::control_resources::list_application_user_events,
-        crate::control_resources::list_webhook_deliveries,
-        crate::control_resources::get_webhook_delivery,
-        crate::control_resources::replay_webhook_delivery,
-        crate::control_resources::list_signing_keys,
-        crate::control_resources::rotate_signing_key,
-        crate::control_resources::revoke_signing_key,
-        crate::control_resources::get_provider_egress_policy,
-        crate::control_resources::update_provider_egress_policy,
-        crate::control_resources::preflight_oidc_provider,
-        crate::control_resources::preflight_named_provider,
-        crate::control_resources::list_providers,
-        crate::control_resources::create_provider,
-        crate::control_resources::update_provider,
-        crate::control_resources::replace_provider_secret,
-        crate::control_resources::reconcile_provider_secret_replacement,
-        crate::control_resources::abandon_provider_secret_replacement,
-        crate::control_resources::reconcile_provider,
-        crate::control_resources::disable_provider,
-        crate::control_resources::assign_provider,
-        crate::control_resources::unassign_provider,
-        crate::control_resources::get_email_method_policy,
-        crate::control_resources::update_email_method_policy,
-        crate::control_resources::list_email_assignments,
-        crate::control_resources::assign_email_method,
-        crate::control_resources::list_deployment_smtp_generations,
-        crate::control_resources::reconcile_deployment_smtp_generation,
-        crate::control_resources::disable_deployment_smtp_generation,
-        crate::control_resources::compromise_deployment_smtp_generation,
-        crate::control_resources::list_smtp_configurations,
-        crate::control_resources::create_smtp_configuration,
-        crate::control_resources::test_smtp_configuration,
-        crate::control_resources::get_smtp_test_operation,
-        crate::control_resources::activate_smtp_configuration,
-        crate::control_resources::disable_smtp_configuration,
-        crate::control_resources::compromise_smtp_configuration,
-        crate::control_resources::list_project_users,
-        crate::control_resources::lookup_project_user_by_email,
-        crate::control_resources::get_project_user,
-        crate::control_resources::list_project_user_identities,
-        crate::control_resources::disable_project_user,
-        crate::control_resources::enable_project_user,
-        crate::control_resources::list_project_user_sessions,
-        crate::control_resources::revoke_application_session,
-        crate::control_resources::revoke_browser_session,
-        crate::control_resources::list_managed_provider_connections,
-        crate::control_resources::synchronize_managed_provider_connection,
-        crate::control_resources::create_managed_reauthorization,
-        crate::control_resources::get_managed_reauthorization,
-        crate::control_resources::cancel_managed_reauthorization,
-        crate::control_resources::revoke_managed_provider_connection,
-        crate::control_resources::disconnect_managed_provider_connection,
-        crate::control_resources::create_identity_mutation_intent,
-        crate::control_resources::get_identity_mutation_intent,
-        crate::control_resources::cancel_identity_mutation_intent,
-        crate::control_resources::confirm_identity_mutation_intent
-    ),
-    components(schemas(
-        HealthResponse,
-        ServiceDescriptor,
-        SystemCapabilities,
-        ProblemDetails,
-        ProjectStatus,
-        ApplicationType,
-        ApplicationStatus,
-        SigningKeyState,
-        ProviderStatus,
-        crate::runtime::ProviderKind,
-        crate::runtime::JwkKeyType,
-        crate::runtime::JwkCurve,
-        crate::runtime::SigningAlgorithm,
-        crate::runtime::JwkUse,
-        crate::runtime::PublicJwk,
-        Project,
-        ProjectList,
-        ProjectOverviewSummary,
-        ProjectOverviewApplicationCounts,
-        ProjectOverviewProviderCounts,
-        ProjectOverviewUserCounts,
-        ProjectOverviewServerKeyCounts,
-        CreateProjectRequest,
-        UpdateProjectRequest,
-        ProjectPolicy,
-        UpdateProjectPolicyRequest,
-        ExpectedSecurityRevision,
-        ApplicationConfiguration,
-        Application,
-        ApplicationList,
-        CreateApplicationRequest,
-        UpdateApplicationRequest,
-        ReplaceApplicationConfigurationRequest,
-        WebhookEndpointStatus,
-        ApplicationUserEventType,
-        WebhookDeliveryState,
-        WebhookDeliveryOutcomeClass,
-        WebhookEndpoint,
-        WebhookEndpointList,
-        CreateWebhookEndpointRequest,
-        UpdateWebhookEndpointRequest,
-        ExpectedWebhookEndpointRevision,
-        PrepareWebhookSecretRotationRequest,
-        WebhookSecretPreparationStatus,
-        PreparedWebhookSecretRotation,
-        ActivateWebhookSecretRotationRequest,
-        ApplicationUserEvent,
-        ApplicationUserEventList,
-        WebhookDelivery,
-        WebhookDeliveryList,
-        ReplayWebhookDeliveryRequest,
-        SigningKey,
-        SigningKeyList,
-        ProjectServerKeyStatus,
-        ProjectServerKey,
-        ProjectServerKeyList,
-        CreateProjectServerKeyRequest,
-        CreateProjectServerKeyResponse,
-        AcknowledgeProjectServerKeyDeliveryRequest,
-        RevokeProjectServerKeyRequest,
-        RotateSigningKeyRequest,
-        KeyTransitionRequest,
-        Provider,
-        ProviderManagedProfileCapability,
-        ProviderList,
-        ProviderEgressMode,
-        ProviderEgressPolicy,
-        UpdateProviderEgressPolicyRequest,
-        OidcPreflightRequest,
-        OidcPreflightResult,
-        NamedProviderPreflightRequest,
-        NamedProviderPreflightResult,
-        ProviderCallbackGuidance,
-        ProviderConsentBehavior,
-        FixedProviderAuthorizationPolicy,
-        CreateProviderRequest,
-        UpdateProviderRequest,
-        ReplaceProviderSecretRequest,
-        ReconcileProviderRequest,
-        ReconcileProviderSecretReplacementRequest,
-        ProviderRevisionRequest,
-        ProviderAssignmentRequest,
-        SmtpTlsMode,
-        SmtpGenerationStatus,
-        EmailMethodPolicy,
-        UpdateEmailMethodPolicyRequest,
-        EmailAssignmentRequest,
-        EmailAssignment,
-        EmailAssignmentList,
-        SmtpConfiguration,
-        SmtpConfigurationList,
-        DeploymentSmtpGeneration,
-        DeploymentSmtpGenerationList,
-        ReconcileDeploymentSmtpRequest,
-        CreateSmtpConfigurationRequest,
-        SmtpRevisionRequest,
-        TestSmtpConfigurationRequest,
-        ManagedProviderConnectionState,
-        ManagedProviderConnection,
-        ManagedProviderConnectionList,
-        ManagedProviderConnectionActionRequest,
-        ManagedReauthorizationStatus,
-        ManagedReauthorization,
-        CreateManagedReauthorizationRequest,
-        CreateManagedReauthorizationResponse,
-        CancelManagedReauthorizationRequest,
-        crate::runtime::IdentityKind,
-        crate::runtime::IdentityMutationMethodKind,
-        IdentityMutationUserTarget,
-        ExistingIdentityReference,
-        IdentityMutationProofAuthority,
-        UnlinkPrimarySourceDisposition,
-        MergePrimarySource,
-        MergeSessionsDisposition,
-        MergeBindingsDisposition,
-        CreateIdentityMutationIntentRequest,
-        IdentityMutationOperationKind,
-        IdentityMutationIntentStatus,
-        IdentityMutationProofRole,
-        IdentityMutationProofSlot,
-        IdentityMutationIntent,
-        CreateIdentityMutationIntentResponse,
-        CancelIdentityMutationIntentRequest,
-        LinkIdentityMutationConfirmation,
-        UnlinkIdentityMutationConfirmation,
-        MergeIdentityMutationConfirmation,
-        ConfirmIdentityMutationIntentRequest,
-        ProjectUserStatus,
-        ProjectUserSort,
-        ProjectUserIdentityFilter,
-        ManagedSessionStatus,
-        ProjectUser,
-        ProjectUserList,
-        ProjectUserEmailLookupRequest,
-        ProjectUserLookup,
-        ProjectUserIdentityStatus,
-        RedactedEmailMarker,
-        ProjectUserIdentityPresentation,
-        ProjectUserIdentity,
-        ProjectUserIdentityList,
-        ApplicationSession,
-        BrowserSession,
-        ProjectUserSessions,
-        ExpectedSessionRevision
-    )),
-    modifiers(&ControlSecurity)
-)]
-struct ControlApiDoc;
-
-struct ControlSecurity;
-
-impl Modify for ControlSecurity {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        openapi
-            .components
-            .get_or_insert_default()
-            .add_security_scheme(
-                "operator_api_key",
-                SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
-            );
-    }
+macro_rules! user {
+    ($suffix:literal) => {
+        concat!("/v1/projects/{project_id}/users/{user_id}", $suffix)
+    };
 }
+macro_rules! webhook { ($suffix:literal) => { concat!("/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}", $suffix) }; }
 
-/// Generates the complete Control-plane `OpenAPI` document.
+/// Returns the documented operator surface without Runtime or Server credential schemes.
 #[must_use]
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    let mut document = ControlApiDoc::openapi();
-    crate::add_response_to_operations(&mut document, "408", |_| {
-        crate::json_error_response(
-            "The request exceeded the Control listener time budget",
-            "ProblemDetails",
-            "application/problem+json",
-        )
-    });
-    document
-}
-
-#[cfg(test)]
-mod identity_inventory_tests {
-    use super::*;
-
-    #[test]
-    fn application_sync_contract_is_typed_bounded_and_control_only() {
-        let document = serde_json::to_value(openapi()).expect("serialize Control OpenAPI");
-        for path in [
-            "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints",
-            "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}",
-            "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/test",
-            "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/activate",
-            "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/secret-rotations",
-            "/v1/projects/{project_id}/applications/{application_id}/user-events",
-            "/v1/projects/{project_id}/applications/{application_id}/webhook-deliveries",
-            "/v1/projects/{project_id}/applications/{application_id}/webhook-deliveries/{delivery_id}/replay",
-        ] {
-            assert!(document["paths"][path].is_object(), "missing path: {path}");
-        }
-        assert_eq!(
-            document["components"]["schemas"]["CreateWebhookEndpointRequest"]["properties"]["secret"]
-                ["writeOnly"],
-            true
-        );
-        assert_eq!(
-            document["components"]["schemas"]["WebhookEndpointList"]["properties"]["items"]["maxItems"],
-            100
-        );
-        let endpoint = document["components"]["schemas"]["WebhookEndpoint"].to_string();
-        assert!(!endpoint.contains("secret_ref"));
-        assert!(!endpoint.contains("request_fingerprint"));
-        let runtime =
-            serde_json::to_value(crate::runtime::openapi()).expect("serialize Runtime OpenAPI");
-        assert!(
-            runtime["paths"]
-                ["/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints"]
-                .is_null()
-        );
-    }
-
-    #[test]
-    fn email_assignment_read_model_is_bounded_and_control_only() {
-        let document = serde_json::to_value(openapi()).expect("serialize Control OpenAPI");
-        let path = "/v1/projects/{project_id}/email-method/assignments";
-        assert!(document["paths"][path]["get"].is_object());
-        assert_eq!(
-            document["components"]["schemas"]["EmailAssignmentList"]["properties"]["items"]["maxItems"],
-            100
-        );
-        assert_eq!(
-            document["components"]["schemas"]["EmailAssignment"]["properties"]["security_revision"]
-                ["minimum"],
-            1
-        );
-        let runtime =
-            serde_json::to_value(crate::runtime::openapi()).expect("serialize Runtime OpenAPI");
-        assert!(runtime["paths"].get(path).is_none());
-    }
-
-    #[test]
-    fn identity_inventory_contract_is_bounded_redacted_and_control_only() {
-        let document = serde_json::to_value(openapi()).expect("serialize Control OpenAPI");
-        assert!(
-            document["paths"]
-                .get("/v1/projects/{project_id}/users/{user_id}/identities")
-                .is_some()
-        );
-        assert_eq!(
-            document["components"]["schemas"]["ProjectUserIdentityList"]["properties"]["items"]["maxItems"],
-            100
-        );
-        assert_eq!(
-            document["components"]["schemas"]["ProjectUserLookup"]["required"],
-            serde_json::json!(["user"])
-        );
-        let identity = document["components"]["schemas"]["ProjectUserIdentity"].to_string();
-        for forbidden in [
-            "issuer",
-            "subject",
-            "ciphertext",
-            "digest",
-            "alias",
-            "client_id",
-            "secret",
-            "credential",
-            "receipt",
-            "evidence",
-            "raw_email",
-        ] {
-            assert!(
-                !identity.contains(forbidden),
-                "safe inventory schema exposed forbidden field {forbidden}"
-            );
-        }
-        let runtime =
-            serde_json::to_value(crate::runtime::openapi()).expect("serialize Runtime OpenAPI");
-        assert!(
-            runtime["paths"]
-                .get("/v1/projects/{project_id}/users/{user_id}/identities")
-                .is_none()
-        );
-    }
+    let mut api = Contract::new::<ProblemDetails>("application/problem+json");
+    api.bearer("operator_api_key");
+    let key = Some("operator_api_key");
+    routes!(api;
+        Get "/.well-known/owlauth", "discoverControl", None, "200", _ => ServiceDescriptor;
+        Get "/v1/system", "getSystem", key, "200", _ => SystemCapabilities;
+        Get "/v1/projects", "listProjects", key, "200", _ => Projects, &[("cursor", false), ("limit", false), ("belongs_to", false)][..];
+        Post "/v1/projects", "createProject", key, "201", CreateProject => Project;
+        Get project!(""), "getProject", key, "200", _ => Project;
+        Patch project!(""), "updateProject", key, "200", UpdateProject => Project;
+        Delete project!(""), "deleteProject", key, "202", RevisionRequest => Project;
+        Get project!("/policy"), "getProjectPolicy", key, "200", _ => ProjectPolicy;
+        Put project!("/policy"), "updateProjectPolicy", key, "200", ProjectPolicyUpdate => ProjectPolicy;
+        Get project!("/overview"), "getProjectOverview", key, "200", _ => ProjectOverview;
+        Post project!("/enable"), "enableProject", key, "200", RevisionRequest => Project;
+        Post project!("/disable"), "disableProject", key, "200", RevisionRequest => Project;
+        Get project!("/applications"), "listApplications", key, "200", _ => Applications, PAGINATION;
+        Post project!("/applications"), "createApplication", key, "201", CreateApplication => Application;
+        Get app!(""), "getApplication", key, "200", _ => Application;
+        Patch app!(""), "updateApplication", key, "200", UpdateApplication => Application;
+        Delete app!(""), "deleteApplication", key, "204", RevisionRequest => _;
+        Get app!("/configuration"), "getApplicationConfiguration", key, "200", _ => ApplicationConfiguration;
+        Put app!("/configuration"), "updateApplicationConfiguration", key, "200", ApplicationConfigurationUpdate => ApplicationConfiguration;
+        Post app!("/disable"), "disableApplication", key, "200", RevisionRequest => Application;
+        Get project!("/signing-keys"), "listSigningKeys", key, "200", _ => SigningKeys, PAGINATION;
+        Post project!("/signing-keys/rotate"), "rotateSigningKey", key, "202", RotateSigningKey => SigningKeyRotation;
+        Post project!("/signing-keys/{key_id}/revoke"), "revokeSigningKey", key, "200", _ => SigningKey;
+        Get project!("/providers"), "listProviders", key, "200", _ => Providers, PAGINATION;
+        Post project!("/providers"), "createProvider", key, "201", CreateProvider => Provider;
+        Get provider!(""), "getProvider", key, "200", _ => Provider;
+        Patch provider!(""), "updateProvider", key, "200", UpdateProvider => Provider;
+        Delete provider!(""), "deleteProvider", key, "204", RevisionRequest => _;
+        Post project!("/providers/preflight"), "preflightProvider", key, "200", ProviderPreflight => ProviderPreflightResult;
+        Get project!("/provider-egress-policy"), "getProviderEgressPolicy", key, "200", _ => ProviderEgressPolicy;
+        Put project!("/provider-egress-policy"), "updateProviderEgressPolicy", key, "200", ProviderEgressPolicyUpdate => ProviderEgressPolicy;
+        Put app!("/providers/{provider_id}"), "assignProvider", key, "200", _ => ProviderAssignment;
+        Delete app!("/providers/{provider_id}"), "unassignProvider", key, "204", _ => _;
+        Post provider!("/replace-secret"), "replaceProviderSecret", key, "200", ReplaceProviderSecret => Provider;
+        Get project!("/server-keys"), "listServerKeys", key, "200", _ => ServerKeys, PAGINATION;
+        Post project!("/server-keys"), "createServerKey", key, "201", CreateServerKey => CreatedServerKey;
+        Get project!("/server-keys/{key_id}"), "getServerKey", key, "200", _ => ServerKey;
+        Post project!("/server-keys/{key_id}/revoke"), "revokeServerKey", key, "200", _ => ServerKey;
+        Get project!("/email-policy"), "getEmailPolicy", key, "200", _ => EmailPolicy;
+        Put project!("/email-policy"), "updateEmailPolicy", key, "200", EmailPolicyUpdate => EmailPolicy;
+        Get app!("/email-assignment"), "getEmailAssignment", key, "200", _ => EmailAssignment;
+        Put app!("/email-assignment"), "updateEmailAssignment", key, "200", EmailAssignmentUpdate => EmailAssignment;
+        Get project!("/smtp-configurations"), "listProjectSmtpConfigurations", key, "200", _ => SmtpConfigurations, PAGINATION;
+        Post project!("/smtp-configurations"), "createProjectSmtpConfiguration", key, "201", SmtpConfigUpdate => SmtpConfiguration;
+        Get project!("/smtp-configurations/{config_id}"), "getProjectSmtpConfiguration", key, "200", _ => SmtpConfiguration;
+        Patch project!("/smtp-configurations/{config_id}"), "updateProjectSmtpConfiguration", key, "200", SmtpConfigUpdate => SmtpConfiguration;
+        Delete project!("/smtp-configurations/{config_id}"), "deleteProjectSmtpConfiguration", key, "204", RevisionRequest => _;
+        Post project!("/smtp-configurations/{config_id}/test"), "testProjectSmtpConfiguration", key, "200", TestSmtpConfiguration => SmtpConfiguration;
+        Post project!("/smtp-configurations/{config_id}/activate"), "activateProjectSmtpConfiguration", key, "200", RevisionRequest => SmtpConfiguration;
+        Post project!("/smtp-configurations/{config_id}/disable"), "disableProjectSmtpConfiguration", key, "200", RevisionRequest => SmtpConfiguration;
+        Get "/v1/smtp-configurations", "listDeploymentSmtpConfigurations", key, "200", _ => SmtpConfigurations, PAGINATION;
+        Post "/v1/smtp-configurations", "createDeploymentSmtpConfiguration", key, "201", SmtpConfigUpdate => SmtpConfiguration;
+        Get "/v1/smtp-configurations/{config_id}", "getDeploymentSmtpConfiguration", key, "200", _ => SmtpConfiguration;
+        Patch "/v1/smtp-configurations/{config_id}", "updateDeploymentSmtpConfiguration", key, "200", SmtpConfigUpdate => SmtpConfiguration;
+        Delete "/v1/smtp-configurations/{config_id}", "deleteDeploymentSmtpConfiguration", key, "204", RevisionRequest => _;
+        Post "/v1/smtp-configurations/{config_id}/test", "testDeploymentSmtpConfiguration", key, "200", TestSmtpConfiguration => SmtpConfiguration;
+        Post "/v1/smtp-configurations/{config_id}/activate", "activateDeploymentSmtpConfiguration", key, "200", RevisionRequest => SmtpConfiguration;
+        Post "/v1/smtp-configurations/{config_id}/disable", "disableDeploymentSmtpConfiguration", key, "200", RevisionRequest => SmtpConfiguration;
+        Get project!("/users"), "listUsers", key, "200", _ => Users, PAGINATION;
+        Post project!("/users/lookup"), "lookupUserByEmail", key, "200", LookupUserByEmail => User;
+        Get user!(""), "getUser", key, "200", _ => User;
+        Get user!("/identities"), "listUserIdentities", key, "200", _ => UserIdentities, PAGINATION;
+        Post user!("/disable"), "disableUser", key, "200", RevisionRequest => User;
+        Post user!("/enable"), "enableUser", key, "200", RevisionRequest => User;
+        Get user!("/sessions"), "listUserSessions", key, "200", _ => UserSessions, PAGINATION;
+        Post user!("/application-sessions/{session_id}/revoke"), "revokeApplicationSession", key, "200", _ => UserSession;
+        Post user!("/browser-sessions/{session_id}/revoke"), "revokeBrowserSession", key, "200", _ => UserSession;
+        Post project!("/identity-mutation-intents"), "createIdentityMutationIntent", key, "201", CreateIdentityMutationIntent => CreatedIdentityMutationIntent;
+        Get project!("/identity-mutation-intents/{intent_id}"), "getIdentityMutationIntent", key, "200", _ => IdentityMutationIntent;
+        Post project!("/identity-mutation-intents/{intent_id}/cancel"), "cancelIdentityMutationIntent", key, "200", _ => IdentityMutationIntent;
+        Post project!("/identity-mutation-intents/{intent_id}/confirm"), "confirmIdentityMutationIntent", key, "200", _ => IdentityMutationIntent;
+        Get app!("/webhook-endpoints"), "listWebhookEndpoints", key, "200", _ => WebhookEndpoints, PAGINATION;
+        Post app!("/webhook-endpoints"), "createWebhookEndpoint", key, "201", CreateWebhookEndpoint => WebhookSecret;
+        Get webhook!(""), "getWebhookEndpoint", key, "200", _ => WebhookEndpoint;
+        Patch webhook!(""), "updateWebhookEndpoint", key, "200", UpdateWebhookEndpoint => WebhookEndpoint;
+        Delete webhook!(""), "deleteWebhookEndpoint", key, "204", RevisionRequest => _;
+        Post webhook!("/test"), "testWebhookEndpoint", key, "202", RevisionRequest => WebhookDelivery;
+        Post webhook!("/activate"), "activateWebhookEndpoint", key, "200", RevisionRequest => WebhookEndpoint;
+        Post webhook!("/disable"), "disableWebhookEndpoint", key, "200", RevisionRequest => WebhookEndpoint;
+        Post webhook!("/secret-rotations"), "rotateWebhookSecret", key, "201", RotateWebhookSecret => WebhookSecret;
+        Get app!("/webhook-events"), "listWebhookEvents", key, "200", _ => WebhookEvents, PAGINATION;
+        Get app!("/webhook-events/{event_id}"), "getWebhookEvent", key, "200", _ => WebhookEvent;
+        Get webhook!("/deliveries"), "listWebhookDeliveries", key, "200", _ => WebhookDeliveries, PAGINATION;
+        Get webhook!("/deliveries/{delivery_id}"), "getWebhookDelivery", key, "200", _ => WebhookDelivery;
+        Post webhook!("/deliveries/{delivery_id}/replay"), "replayWebhookDelivery", key, "202", _ => WebhookDelivery;
+    );
+    api.finish("OwlAuth Control API")
 }

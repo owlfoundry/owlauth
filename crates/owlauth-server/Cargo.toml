@@ -9,6 +9,10 @@ readme = "README.md"
 keywords = ["authentication", "identity", "self-hosted", "server"]
 categories = ["authentication", "web-programming::http-server"]
 
+[features]
+default = []
+hosted-web = ["dep:rust-embed"]
+
 [dependencies]
 async-trait = "0.1.91"
 axum = "0.8.9"
@@ -19,16 +23,17 @@ futures-util = { version = "0.3.31", default-features = false, features = ["std"
 getrandom = "0.4.3"
 hmac = "0.13.0"
 hkdf = "0.13.0"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
+ipnet = "2"
 jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust_crypto"] }
 owlauth-key-provider = { version = "=0.0.0-dev", path = "../owlauth-key-provider" }
 owlauth-types = { version = "=0.0.0-dev", path = "../owlauth-types" }
 reqwest = { version = "0.13.4", default-features = false, features = ["form", "rustls", "stream"] }
 rmcp = { version = "3.1.0", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
-rust-embed = { version = "8.11.0", features = ["debug-embed", "include-exclude"] }
+rust-embed = { version = "8.11.0", optional = true, features = ["debug-embed", "include-exclude"] }
 rustls = "0.23.42"
 tokio-rustls = "0.26.4"
 webpki-roots = "1.0.9"
-sea-orm = { version = "2.0.0", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-postgres", "with-json", "with-time", "with-uuid"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
@@ -55,7 +60,4 @@ serde_json = "1.0.151"
 sha2 = "0.11.0"
 
 [dev-dependencies]
-crc = "3.4.0"
-rcgen = "0.14.8"
-jsonwebtoken = { version = "11.0.0", features = ["rust_crypto", "use_pem"] }
 testcontainers = "0.28.0"

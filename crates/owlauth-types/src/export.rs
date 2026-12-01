@@ -1,119 +1,160 @@
-use std::{fmt, str::FromStr};
+//! Deterministic export of the typed `OpenAPI` documents.
+use std::str::FromStr;
 
-/// Public HTTP plane whose `OpenAPI` document should be exported.
+use utoipa::openapi::OpenApi;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OpenApiPlane {
-    /// Project Auth Runtime API.
     Runtime,
-    /// Project-scoped customer backend Server API.
     Server,
-    /// Deployment Control API.
     Control,
 }
 
-impl fmt::Display for OpenApiPlane {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Runtime => "runtime",
-            Self::Server => "server",
-            Self::Control => "control",
-        })
-    }
-}
-
 impl FromStr for OpenApiPlane {
-    type Err = ParseOpenApiPlaneError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
+    type Err = &'static str;
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        match input {
             "runtime" => Ok(Self::Runtime),
             "server" => Ok(Self::Server),
             "control" => Ok(Self::Control),
-            _ => Err(ParseOpenApiPlaneError),
+            _ => Err("expected OpenAPI plane: runtime, server, or control"),
         }
     }
 }
 
-/// Error returned for an unsupported `OpenAPI` plane name.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ParseOpenApiPlaneError;
-
-impl fmt::Display for ParseOpenApiPlaneError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("plane must be `runtime`, `server`, or `control`")
+impl OpenApiPlane {
+    #[must_use]
+    pub fn document(self) -> OpenApi {
+        match self {
+            Self::Runtime => crate::runtime::openapi(),
+            Self::Server => crate::server::openapi(),
+            Self::Control => crate::control::openapi(),
+        }
     }
 }
 
-impl std::error::Error for ParseOpenApiPlaneError {}
-
-/// Generates one complete plane-specific `OpenAPI` document as stable pretty JSON.
+/// Serializes one document using stable key ordering.
 ///
 /// # Errors
-///
-/// Returns a serialization error if the generated document cannot be encoded.
+/// Returns an error if the `OpenAPI` document cannot be serialized as JSON.
 pub fn to_pretty_json(plane: OpenApiPlane) -> Result<String, serde_json::Error> {
-    match plane {
-        OpenApiPlane::Runtime => {
-            let mut document = serde_json::to_value(crate::runtime::openapi())?;
-            require_contract_headers(&mut document);
-            serde_json::to_string_pretty(&document)
-        }
-        OpenApiPlane::Server => {
-            let mut document = serde_json::to_value(crate::server::openapi())?;
-            require_contract_headers(&mut document);
-            require_server_literal_discriminator(&mut document);
-            serde_json::to_string_pretty(&document)
-        }
-        OpenApiPlane::Control => crate::control::openapi().to_pretty_json(),
-    }
+    plane.document().to_pretty_json()
 }
 
-fn require_contract_headers(document: &mut serde_json::Value) {
-    // utoipa 5.5 models response Header Objects without the OpenAPI `required` field.
-    // Preserve the typed Rust declarations, then add that standard field at the one
-    // serialization boundary consumed by checked generated clients.
-    let Some(paths) = document
-        .get_mut("paths")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return;
-    };
-    for path in paths.values_mut() {
-        let Some(operations) = path.as_object_mut() else {
-            continue;
-        };
-        for operation in operations.values_mut() {
-            for (status, header) in [("401", "WWW-Authenticate")] {
-                let Some(value) = operation
-                    .get_mut("responses")
-                    .and_then(|responses| responses.get_mut(status))
-                    .and_then(|response| response.get_mut("headers"))
-                    .and_then(|headers| headers.get_mut(header))
-                    .and_then(serde_json::Value::as_object_mut)
-                else {
-                    continue;
-                };
-                value.insert("required".to_owned(), serde_json::Value::Bool(true));
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn exports_are_deterministic_openapi_31_and_all_refs_resolve() {
+        for plane in [
+            OpenApiPlane::Runtime,
+            OpenApiPlane::Server,
+            OpenApiPlane::Control,
+        ] {
+            let export = to_pretty_json(plane).unwrap();
+            assert_eq!(export, to_pretty_json(plane).unwrap());
+            let doc: Value = serde_json::from_str(&export).unwrap();
+            assert_eq!(doc["openapi"], "3.1.0");
+            assert!(doc["paths"]["/health"]["get"].is_object());
+            assert!(doc["paths"]["/ready"]["get"].is_object());
+            validate_refs(&doc, &doc);
+            let mut operations = std::collections::BTreeSet::new();
+            for (path, item) in doc["paths"].as_object().unwrap() {
+                for op in item.as_object().unwrap().values() {
+                    assert!(operations.insert(op["operationId"].as_str().unwrap()));
+                    for parameter in path
+                        .split('/')
+                        .filter_map(|p| p.strip_prefix('{').and_then(|p| p.strip_suffix('}')))
+                    {
+                        assert!(op["parameters"].as_array().unwrap().iter().any(
+                            |value| value["in"] == "path"
+                                && value["required"] == true
+                                && value["name"] == parameter
+                        ));
+                    }
+                }
             }
         }
     }
-}
 
-fn require_server_literal_discriminator(document: &mut serde_json::Value) {
-    for (schema, expected) in [
-        ("InactiveProjectToken", false),
-        ("ActiveProjectToken", true),
-    ] {
-        let Some(active) = document
-            .get_mut("components")
-            .and_then(|components| components.get_mut("schemas"))
-            .and_then(|schemas| schemas.get_mut(schema))
-            .and_then(|schema| schema.get_mut("properties"))
-            .and_then(|properties| properties.get_mut("active"))
-            .and_then(serde_json::Value::as_object_mut)
-        else {
-            continue;
-        };
-        active.insert("const".to_owned(), serde_json::Value::Bool(expected));
+    fn validate_refs(root: &Value, part: &Value) {
+        match part {
+            Value::Object(object) => {
+                if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+                    assert!(
+                        root.pointer(reference.strip_prefix('#').unwrap()).is_some(),
+                        "unresolved ref: {reference}"
+                    );
+                }
+                for value in object.values() {
+                    validate_refs(root, value);
+                }
+            }
+            Value::Array(array) => {
+                for value in array {
+                    validate_refs(root, value);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn each_plane_only_exposes_its_paths_credentials_and_error_schema() {
+        let parse = |plane| serde_json::from_str::<Value>(&to_pretty_json(plane).unwrap()).unwrap();
+        let runtime = parse(OpenApiPlane::Runtime);
+        let server = parse(OpenApiPlane::Server);
+        let control = parse(OpenApiPlane::Control);
+        for (doc, schemes, own, foreign) in [
+            (
+                &runtime,
+                &[
+                    "project_access_token",
+                    "interaction_cookie",
+                    "identity_proof_cookie",
+                    "logout_cookie",
+                ][..],
+                "RuntimeError",
+                ["ServerError", "ProblemDetails"],
+            ),
+            (
+                &server,
+                &["project_server_key"][..],
+                "ServerError",
+                ["RuntimeError", "ProblemDetails"],
+            ),
+            (
+                &control,
+                &["operator_api_key"][..],
+                "ProblemDetails",
+                ["RuntimeError", "ServerError"],
+            ),
+        ] {
+            let actual = doc["components"]["securitySchemes"].as_object().unwrap();
+            assert_eq!(actual.len(), schemes.len());
+            for scheme in schemes {
+                assert!(actual.contains_key(*scheme));
+            }
+            assert!(doc["components"]["schemas"][own].is_object());
+            for name in foreign {
+                assert!(doc["components"]["schemas"].get(name).is_none());
+            }
+        }
+        for path in runtime["paths"].as_object().unwrap().keys() {
+            assert!(
+                path.starts_with("/auth/")
+                    || path.starts_with("/v1/projects/{project_public_id}/auth/")
+                    || path.starts_with("/projects/{project_public_id}/")
+                    || matches!(path.as_str(), "/health" | "/ready")
+            );
+        }
+        assert_eq!(server["paths"].as_object().unwrap().len(), 7);
+        for path in control["paths"].as_object().unwrap().keys() {
+            assert!(!path.contains("/auth/"));
+            assert!(!path.contains("/tokens/introspect"));
+            assert!(!path.contains("acknowledge") && !path.contains("managed-"));
+        }
     }
 }

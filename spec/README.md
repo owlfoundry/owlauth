@@ -8,6 +8,19 @@ The server deliberately has one deployment-level operator trust model rather tha
 
 User guidance belongs in [`docs/`](../docs/). Language-neutral SDK behavior belongs in [`sdks/spec/`](../sdks/spec/). Generated OpenAPI documents are derived from Rust definitions in `crates/owlauth-types`.
 
+## v1 rewrite branch
+
+The Wave 1 v1 baseline owns the new PostgreSQL schema, environment contract,
+and HTTP operation inventory on this branch. The detailed chapters below still
+include v0 decisions. Where they differ, use the
+[server foundation handoff](../crates/owlauth-server/README.md),
+[initial migration](../crates/owlauth-server/migrations/0001_initial.sql), and
+[typed API contracts](../crates/owlauth-types/README.md). The v1 branch has no
+v0 in-place upgrade, managed renewable OAuth connections, server-key delivery
+acknowledgement, local secret reconciliation, or business triggers. Continue to
+apply independent plane credentials and pools, a single PostgreSQL authority,
+and the retained domain invariants described in the foundation handoff.
+
 ## Specification map
 
 | Spec                                                                                                                         | Owning concern                                                                                                                      |

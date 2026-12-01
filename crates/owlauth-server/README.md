@@ -1,101 +1,83 @@
-# owlauth-server
+# OwlAuth v1 server foundation
 
-The server library and executable for [OwlAuth](https://github.com/owlfoundry/owlauth), a self-hostable authentication and identity service.
+This rewrite branch uses a single clean PostgreSQL baseline. The Wave 1 binary
+serves liveness and readiness for Auth and Control, plus Control discovery and
+operator-authenticated system capabilities. The three OpenAPI documents define
+business operations for the next wave; their handlers are not installed yet.
 
-> **Beta:** `owlauth-server` is pre-1.0. APIs, configuration, and deployment requirements may change.
+## Start the foundation
 
-## Included
+Run `cargo run -p owlauth-server` with these settings. Use an empty PostgreSQL
+17 database for the first `auto` startup; use `verify` and restricted serving
+roles for subsequent deployments. The v0 schema is not an upgrade source.
 
-- PostgreSQL-backed Project, Application, user, identity, session, and token authority
-- GitHub, Google, custom OIDC, email OTP, and magic-link authentication
-- Hosted authentication pages and a management console
-- One Auth listener with isolated Runtime and Server API routers, plus an independent Control listener
-- Project signing-key lifecycle and PostgreSQL protected-material custody
-- User projections, signed webhooks, managed profiles, and background workers
-- Embedded SQL migrations and deterministic hosted-web assets
-- Optional full-authority remote MCP administration over reviewed Control operations
+| Environment variable (prefix `OWLAUTH_`) | Default or purpose |
+| --- | --- |
+| `MODE` | `all`, `auth`, or `control`; `all` starts both listeners |
+| `AUTH_LISTEN`, `CONTROL_LISTEN` | `127.0.0.1:8080`, `127.0.0.1:8081` |
+| `AUTH_URL`, `CONTROL_URL` | `http://localhost:8080`, `http://localhost:8081`; public HTTPS origins in non-local deployments |
+| `DEPLOYMENT_ID` | Required stable, non-secret custody and discovery identifier |
+| `DATABASE_URL` | Optional common PostgreSQL URL fallback for active roles |
+| `RUNTIME_DATABASE_URL`, `SERVER_DATABASE_URL`, `CONTROL_DATABASE_URL` | Override the fallback for the corresponding plane; only enabled planes require a URL |
+| `MIGRATION_MODE`, `MIGRATION_DATABASE_URL` | `verify` by default; `auto` uses the migration override or fallback |
+| `RUNTIME_POOL_SIZE`, `SERVER_POOL_SIZE`, `CONTROL_POOL_SIZE` | `20`, `10`, `10` |
+| `DB_ACQUIRE_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS`, `DB_IDLE_TRANSACTION_TIMEOUT_MS` | `3000`, `1000`, `5000`, `10000` |
+| `MIGRATION_STATEMENT_TIMEOUT_MS` | `60000` |
+| `RUNTIME_ROOT_KEYS`, `CUSTODY_ROOT_KEYS`, `SERVER_KEY_DIGEST_KEYS` | Required independent key rings, each `version:base64url` with 32-byte unpadded keys, comma-separated with the active write version first |
+| `CONTROL_API_KEY` | Required in Control mode; `owl_ctrl_v1_` followed by a distinct 32-byte unpadded base64url secret |
+| `REQUEST_TIMEOUT_MS`, `EGRESS_TIMEOUT_MS` | `15000`, `5000` |
+| `EGRESS_CA_FILE` | Optional PEM CA bundle added to public TLS roots for outbound connections |
+| `ALLOW_HTTP_LOOPBACK_PROVIDERS` | `false`; allows plain HTTP only for the `localhost` DNS name resolving exclusively to loopback |
+| `CONTROL_MCP_ENABLED` | `false`; reserved for Wave 2 wiring; Wave 1 does not advertise an MCP endpoint |
 
-OwlAuth uses OAuth/OIDC only for upstream identity federation. It is not a general-purpose downstream OAuth authorization server or provider-token broker.
+All enabled PostgreSQL URLs must name the same TCP host, port, and database.
+Use per-plane roles and a separate schema-owner migration role for deployment;
+the fallback is convenient for disposable development databases. Serving roles
+need read access to `public._sqlx_migrations` for startup verification.
 
-## Run locally
+Generate each root or operator secret independently using a cryptographic
+random generator. Distribute new and retained root versions to all relevant
+processes before switching writes to that version. For example, deploy `1:old,2:new`
+first and then `2:new,1:old`. Retain old versions while
+any persisted envelope or digest still references them. The versioned crypto
+primitives support overlapping reads; automated retirement is outside this
+milestone.
 
-From the repository root:
+The optional `hosted-web` Cargo feature validates prepared `web/dist` assets
+at build time. It is off by default. Existing v0 web clients, CLI, SDK, and
+repository-wide release tooling need their own migration to the v1 contracts.
 
-```bash
-make install
-cp .env.example .env
-make dev
-```
+## Wave 2 ownership and durable invariants
 
-The default development URLs are:
+- Runtime owns `db/{auth,sessions,identities}.rs`, `providers/{oidc,github}.rs`,
+  `service/{auth,sessions,identity_mutation}.rs` and `http/runtime.rs`. Use a
+  single transaction with project-scoped queries; lock both merge users in
+  ascending UUID order and enforce the cap of 64 distinct app bindings before
+  committing. Handoff/refresh digests select the persisted key version.
+- Control/Server API own `db/{control,server_api,audit}.rs`,
+  `service/{control,server_api}.rs` and `http/{control,server,mcp}.rs`. Control
+  handles stage deletion; record only credential-free idempotency results.
+  `signing_key_operations` is for external `StableOperation` reconciliation,
+  not locally generated signing keys or configuration secret replacement.
+- Delivery owns `db/outbox.rs`, `providers/{smtp,webhook_http}.rs`,
+  `service/{mail,webhooks}.rs`, `workers/mod.rs` and `maintenance.rs`. SMTP
+  selection admits the same project's configuration or the deployment default
+  only, and an in-flight challenge must match the selected SMTP security
+  revision. A magic transfer is part of its challenge. Webhook endpoints hold
+  one current secret and at most one expiring previous secret; do not rotate
+  again during an active overlap.
+- `crypto::providers` owns SPI registrations. Persist provider ID, provider
+  format, stable owner identity and generation alongside custody handles;
+  envelope root version and provider format version are independent.
+- `providers::egress` validates and pins destination addresses. HTTP adapters
+  must send via the returned request builder; SMTP must use the checked socket
+  addresses and retain the hostname for TLS verification.
 
-- Hosted authentication: <http://127.0.0.1:8080/auth/>
-- Management console: <http://127.0.0.1:8081/console/>
-- Auth readiness: <http://127.0.0.1:8080/ready>
-
-The fixed values in `.env.example` are public development credentials. Do not reuse them outside disposable local environments.
-
-## Configuration and operations
-
-OwlAuth rejects unknown `OWLAUTH_*` variables and validates the selected planes before binding listeners. Start with `.env.example`, then use the project documentation for production configuration and operations:
-
-- [Getting started](../../docs/guide/getting-started.md)
-- [Production deployment and operations](../../docs/guide/deployment.md)
-- [Architecture](../../docs/guide/architecture.md)
-- [Security](../../docs/guide/security.md)
-- [CLI and agent integrations](../../docs/guide/agent-integrations.md)
-- [Migration policy](migrations/README.md)
-
-### Per-endpoint HTTP budgets
-
-Each listener uses the seven variables below with `ENDPOINT` replaced by `AUTH` or `CONTROL`. They are independent from the separate Runtime, Server API, and Control PostgreSQL pool sizes and from `OWLAUTH_CONTROL_MCP_*` limits.
-
-| Variable                                    | Auth default | Control default | Accepted range |
-| ------------------------------------------- | -----------: | --------------: | -------------: |
-| `OWLAUTH_<ENDPOINT>_REQUEST_TIMEOUT_MS`     |        10000 |           10000 |       10–60000 |
-| `OWLAUTH_<ENDPOINT>_MAX_REQUEST_BYTES`      |      1048576 |         1048576 |     1–16777216 |
-| `OWLAUTH_<ENDPOINT>_MAX_IN_FLIGHT_REQUESTS` |          256 |              64 |         1–4096 |
-| `OWLAUTH_<ENDPOINT>_MAX_CONNECTIONS`        |          512 |             128 |         1–8192 |
-| `OWLAUTH_<ENDPOINT>_MAX_HEADER_COUNT`       |          128 |             128 |          1–512 |
-| `OWLAUTH_<ENDPOINT>_MAX_HEADER_BYTES`       |        65536 |           65536 |       1–262144 |
-| `OWLAUTH_<ENDPOINT>_MAX_URI_BYTES`          |         8192 |            8192 |        1–65536 |
-
-The Beta-era shared names `OWLAUTH_REQUEST_TIMEOUT_MS` and `OWLAUTH_MAX_REQUEST_BYTES` are removed, not aliases. Unknown `OWLAUTH_*` variables fail startup, so configure each enabled endpoint explicitly. Connection capacity is enforced for the complete accepted transport lifetime; body, deadline, in-flight request, and parsed request-shape bounds are endpoint-local. In-flight saturation waits within the same request deadline rather than returning an admission response; queue or handler expiry returns the plane's declared `408 request_timeout` envelope and does not prove that a dispatched mutation had no effect. Runtime and Server API retain distinct authentication, router state, PostgreSQL pools, and readiness inputs inside Auth. Header and URI checks occur after protocol parsing, so the ingress proxy or TLS terminator must also retain bounded parser settings.
-
-OwlAuth Core does not perform client-address or route-window traffic limiting. This release does not trust ambient `Forwarded` or `X-Forwarded-For` headers for authority and exposes no trusted-forwarding mode. A SaaS or operator-owned ingress owns generic traffic governance. See `.env.example` for the complete local values and the [deployment guide](../../docs/guide/deployment.md) for production posture.
-
-### Retention maintenance
-
-Run bounded PostgreSQL row retention from the released server binary or container:
-
-```bash
-OWLAUTH_POSTGRES_URL='postgres://...' \
-  owlauth-server maintenance prune --batch-size 1000
-```
-
-This command starts no listener, verifies the binary's exact SQLx migration history before any DML, uses PostgreSQL-authored cutoffs, and prints one JSON count report. It prunes only reviewed expired interaction/session/SMTP-test and webhook records; it does not delete append-only audit/key history, durable-resource idempotency or merge tombstones, identity-mutation create authority, or live resources. Schedule it through an operator-owned CronJob, systemd timer, or equivalent. See the [deployment guide](../../docs/guide/deployment.md#run-retention-maintenance) for the exact retention classes, SMTP-test idempotency horizon, and container invocation.
-
-## Development
+## Validate
 
 ```bash
-cargo test --workspace --all-features --locked
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-make web-check
-make web-build
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+OWLAUTH_REQUIRE_DOCKER=1 cargo test -p owlauth-server
 ```
-
-Export the Runtime, Server API, and Control OpenAPI documents with:
-
-```bash
-make openapi
-```
-
-## Package boundary
-
-`owlauth-server` owns the executable and its internal domain, application, persistence, provider, HTTP, migrations, and hosted-web composition. Public HTTP DTOs and OpenAPI definitions live in `owlauth-types`. SDKs and the CLI do not depend on this crate.
-
-The key-provider SPI is published separately as `owlauth-key-provider`.
-
-## License
-
-[BSD 3-Clause](LICENSE)
