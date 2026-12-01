@@ -27,3 +27,1469 @@ async fn ready(State(state): State<AuthReadiness>) -> impl axum::response::IntoR
     }
     super::readiness(result.is_ok())
 }
+
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    extract::{FromRequestParts, Path, Query, Request},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
+    middleware::{Next, from_fn_with_state},
+    response::{Html, IntoResponse, Response},
+    routing::post,
+};
+use owlauth_types::runtime::{
+    BrowserAction, BrowserLogoutPrepareRequest, EmailChallengeRequest, HandoffExchangeRequest,
+    LoginStartRequest, MagicConfirmRequest, NavigationResponse, OtpVerifyRequest, RefreshRequest,
+    SelectProviderRequest,
+};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{
+    db::{auth as db, sessions::unauthorized},
+    error::{AppError, ErrorKind},
+    service::auth::{
+        BrowserCookie, BrowserProof, Completion, PresentedEmail, Runtime, invalid, secret,
+    },
+};
+
+const INTERACTION: &str = "owl_interaction";
+const IDENTITY: &str = "owl_identity_proof";
+const BROWSER: &str = "owl_browser";
+const LOGOUT: &str = "owl_logout";
+
+#[derive(Clone)]
+struct RuntimeState(Arc<Runtime>);
+
+#[cfg_attr(not(test), expect(dead_code, reason = "wired in Wave 3 composition"))]
+pub(crate) fn full_router(runtime: Runtime, server: PgPool, timeout: Duration) -> Router {
+    let readiness = AuthReadiness {
+        runtime: runtime.pool.clone(),
+        server,
+    };
+    let state = RuntimeState(Arc::new(runtime));
+    let api = Router::new()
+        .route("/config", get(config))
+        .route("/login/start", post(start))
+        .route("/handoff/exchange", post(exchange))
+        .route("/sessions/refresh", post(refresh))
+        .route("/users/me", get(current_user))
+        .route("/sessions/logout", post(logout))
+        .route("/browser-logout/prepare", post(prepare_logout))
+        .route(
+            "/browser-logout/{preparation}/confirm",
+            post(confirm_logout),
+        )
+        .route(
+            "/interactions/{interaction}/provider",
+            post(select_provider),
+        )
+        .route(
+            "/interactions/{interaction}/email/challenges",
+            post(create_email),
+        )
+        .route("/interactions/{interaction}/email/otp/verify", post(otp))
+        .route(
+            "/interactions/{interaction}/email/magic/confirm",
+            post(magic),
+        )
+        .route("/interactions/{interaction}/session/reuse", post(reuse))
+        .route(
+            "/identity-mutations/{intent}/slots/{slot}/provider",
+            post(mutation_provider),
+        )
+        .route(
+            "/identity-mutations/{intent}/slots/{slot}/email/challenges",
+            post(mutation_email),
+        )
+        .route(
+            "/identity-mutations/{intent}/slots/{slot}/email/otp/verify",
+            post(mutation_otp),
+        )
+        .route(
+            "/identity-mutations/{intent}/slots/{slot}/email/magic/confirm",
+            post(mutation_magic),
+        )
+        .route(
+            "/identity-mutations/{intent}/confirm",
+            post(mutation_confirm),
+        );
+    let routes = Router::new()
+        .nest("/v1/projects/{project}/auth", api)
+        .layer(from_fn_with_state(state.clone(), cors))
+        .route("/projects/{project}/.well-known/jwks.json", get(jwks))
+        .route(
+            "/projects/{project}/auth/callback/{provider}",
+            get(callback),
+        )
+        .route("/auth/interactions/{interaction}", get(bootstrap))
+        .route("/auth/email/confirm/{challenge}", get(magic_page::<false>))
+        .route("/auth/browser-logout/{preparation}", get(bootstrap_logout))
+        .route("/auth/identity-mutations/{intent}", get(mutation_bootstrap))
+        .route(
+            "/auth/identity-mutations/email/confirm/{challenge}",
+            get(magic_page::<true>),
+        )
+        .with_state(state);
+    let health = Router::new()
+        .route("/health", get(super::health))
+        .route("/ready", get(ready))
+        .with_state(readiness);
+    super::shell(
+        routes.merge(health).merge(super::server::router()),
+        false,
+        timeout,
+    )
+}
+
+struct Meta {
+    method: Method,
+    headers: HeaderMap,
+    request_id: String,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Meta {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let context = parts.extensions.get::<super::RequestContext>();
+        Ok(Self {
+            method: parts.method.clone(),
+            headers: parts.headers.clone(),
+            request_id: context.map_or_else(String::new, |context| context.id.clone()),
+        })
+    }
+}
+
+impl Meta {
+    fn reply<T: IntoResponse>(&self, result: Result<T, AppError>) -> Response {
+        result.map_or_else(
+            |error| super::error::response(&error, super::Plane::Runtime, &self.request_id),
+            IntoResponse::into_response,
+        )
+    }
+
+    fn origin(&self) -> Option<&str> {
+        self.headers
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+    }
+
+    fn cookie(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|header| header.to_str().ok())
+            .flat_map(|line| line.split(';'))
+            .filter_map(|part| part.trim().split_once('='))
+            .find_map(|(key, value)| (key == name).then_some(value))
+    }
+
+    fn bearer(&self) -> Result<&str, AppError> {
+        self.headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split_once(' '))
+            .filter(|(scheme, value)| scheme.eq_ignore_ascii_case("Bearer") && !value.is_empty())
+            .map(|(_, value)| value)
+            .ok_or_else(unauthorized)
+    }
+
+    fn navigation(&self) -> Result<(), AppError> {
+        if self.method != Method::GET {
+            return Err(invalid("GET navigation required"));
+        }
+        for (name, expected) in [
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "document"),
+        ] {
+            if self
+                .headers
+                .get(name)
+                .is_some_and(|header| header != expected)
+            {
+                return Err(invalid("top-level navigation required"));
+            }
+        }
+        Ok(())
+    }
+
+    fn proof<'a>(
+        &'a self,
+        runtime: &Runtime,
+        name: &str,
+        csrf: &'a str,
+    ) -> Result<BrowserProof<'a>, AppError> {
+        if self.origin() != Some(runtime.origin.origin().ascii_serialization().as_str())
+            || self
+                .headers
+                .get("sec-fetch-site")
+                .is_some_and(|site| site != "same-origin")
+        {
+            return Err(AppError::new(
+                ErrorKind::Forbidden,
+                "same-origin browser proof required",
+            ));
+        }
+        Ok(BrowserProof {
+            cookie: self.cookie(name).ok_or_else(unauthorized)?,
+            csrf,
+        })
+    }
+}
+
+async fn cors(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(header) = request.headers().get(header::ORIGIN).cloned() else {
+        return next.run(request).await;
+    };
+    let meta = Meta {
+        method: request.method().clone(),
+        headers: request.headers().clone(),
+        request_id: request
+            .extensions()
+            .get::<super::RequestContext>()
+            .map_or_else(String::new, |context| context.id.clone()),
+    };
+    let Ok(origin) = header.to_str() else {
+        return meta.reply::<Response>(Err(invalid("invalid request origin")));
+    };
+    let path = request.uri().path();
+    let mut segments = path.split('/');
+    let (Some("v1"), Some("projects"), Some(project), Some("auth")) = (
+        segments.nth(1),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+    ) else {
+        return next.run(request).await;
+    };
+    let own = origin == runtime.origin.origin().ascii_serialization();
+    let browser_route = matches!(segments.next(), Some("interactions" | "identity-mutations"))
+        || path.ends_with("/confirm");
+    if !own {
+        match db::allowed_origin(&runtime.pool, project, origin).await {
+            Ok(true) if !browser_route => {}
+            Ok(_) => {
+                return meta.reply::<Response>(Err(AppError::new(
+                    ErrorKind::Forbidden,
+                    "origin not allowed",
+                )));
+            }
+            Err(error) => return meta.reply::<Response>(Err(error)),
+        }
+    }
+    let preflight = request.method() == Method::OPTIONS;
+    let mut response = if preflight {
+        if !request
+            .headers()
+            .get(header::ACCESS_CONTROL_REQUEST_METHOD)
+            .is_some_and(|method| method == "GET" || method == "POST")
+        {
+            return meta.reply::<Response>(Err(invalid("invalid CORS method")));
+        }
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    let headers = response.headers_mut();
+    headers.append(header::VARY, HeaderValue::from_static("Origin"));
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header);
+    if preflight {
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("authorization, content-type"),
+        );
+    }
+    response
+}
+
+fn secure_cookie(
+    response: &mut Response,
+    runtime: &Runtime,
+    name: &str,
+    value: &str,
+    path: &str,
+    max_age: i32,
+) {
+    let tls = if runtime.origin.scheme() == "https" {
+        "; Secure"
+    } else {
+        ""
+    };
+    let value =
+        format!("{name}={value}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={max_age}{tls}");
+    if let Ok(header) = HeaderValue::from_str(&value) {
+        response.headers_mut().append(header::SET_COOKIE, header);
+    }
+}
+
+fn browser_cookies(
+    response: &mut Response,
+    runtime: &Runtime,
+    project: &str,
+    previous: &BrowserCookie,
+    value: Option<&str>,
+) {
+    if matches!(previous, BrowserCookie::Retired) {
+        secure_cookie(response, runtime, BROWSER, "", "/", 0);
+    }
+    for path in [
+        "/auth".into(),
+        format!("/v1/projects/{project}/auth"),
+        format!("/projects/{project}/auth/callback"),
+    ] {
+        if matches!(previous, BrowserCookie::Retired) {
+            secure_cookie(response, runtime, BROWSER, "", &path, 0);
+        }
+        if let Some(value) = value {
+            secure_cookie(response, runtime, BROWSER, value, &path, 604_800);
+        }
+    }
+}
+
+fn hosted_headers(response: &mut Response) {
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
+        .headers_mut()
+        .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+}
+
+#[derive(Deserialize)]
+struct AppQuery {
+    application_id: String,
+}
+
+async fn config(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+    Query(query): Query<AppQuery>,
+) -> Response {
+    meta.reply(
+        runtime
+            .public_config(&project, &query.application_id, meta.origin())
+            .await
+            .map(Json),
+    )
+}
+
+async fn jwks(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+) -> Response {
+    meta.reply(runtime.jwks(&project).await.map(|keys| {
+        (
+            [
+                (header::CACHE_CONTROL, "public, max-age=60"),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
+            Json(keys),
+        )
+    }))
+}
+
+async fn start(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+    Json(input): Json<LoginStartRequest>,
+) -> Response {
+    meta.reply(
+        runtime
+            .start(&project, meta.origin(), input)
+            .await
+            .map(|started| (StatusCode::CREATED, Json(started))),
+    )
+}
+
+async fn bootstrap(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(handle): Path<String>,
+    meta: Meta,
+) -> Response {
+    let browser = runtime.browser_cookie(meta.cookie(BROWSER));
+    let result = async {
+        meta.navigation()?;
+        runtime
+            .bootstrap(&handle, meta.cookie(INTERACTION), &browser)
+            .await
+    }
+    .await;
+    let mut response = match result {
+        Ok(boot) => {
+            let id = boot.dto.interaction_id.clone();
+            let mut response = Json(boot.dto).into_response();
+            browser_cookies(&mut response, &runtime, &boot.project, &browser, None);
+            if let Some(binding) = boot.binding {
+                for path in [
+                    "/auth".into(),
+                    format!("/v1/projects/{}/auth/interactions/{id}", boot.project),
+                    format!("/projects/{}/auth/callback", boot.project),
+                ] {
+                    secure_cookie(&mut response, &runtime, INTERACTION, &binding, &path, 600);
+                }
+            }
+            response
+        }
+        Err(error) => {
+            let mut resp = meta.reply::<Response>(Err(error));
+            if matches!(browser, BrowserCookie::Retired) {
+                secure_cookie(&mut resp, &runtime, BROWSER, "", "/auth", 0);
+                secure_cookie(&mut resp, &runtime, BROWSER, "", "/", 0);
+            }
+            resp
+        }
+    };
+    hosted_headers(&mut response);
+    response
+}
+
+async fn select_provider(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, RouteId(id))): Path<(String, RouteId)>,
+    meta: Meta,
+    Json(input): Json<SelectProviderRequest>,
+) -> Response {
+    meta.reply(
+        async {
+            let proof = meta.proof(&runtime, INTERACTION, &input.csrf)?;
+            runtime
+                .select_provider(&project, id, proof, &input.provider_key)
+                .await
+                .map(|url| Json(NavigationResponse { url }))
+        }
+        .await,
+    )
+}
+
+async fn create_email(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, RouteId(id))): Path<(String, RouteId)>,
+    meta: Meta,
+    Json(input): Json<EmailChallengeRequest>,
+) -> Response {
+    meta.reply(
+        async {
+            let proof = meta.proof(&runtime, INTERACTION, &input.csrf)?;
+            runtime
+                .create_email(&project, id, proof, &input.email, input.method)
+                .await
+                .map(|email| (StatusCode::ACCEPTED, Json(email)))
+        }
+        .await,
+    )
+}
+
+async fn otp(
+    State(state): State<RuntimeState>,
+    Path((project, RouteId(id))): Path<(String, RouteId)>,
+    meta: Meta,
+    Json(input): Json<OtpVerifyRequest>,
+) -> Response {
+    login_email(
+        &state.0,
+        (project, id),
+        &meta,
+        &input.csrf,
+        &input.challenge_id,
+        &input.code,
+        "otp",
+    )
+    .await
+}
+
+async fn magic(
+    State(state): State<RuntimeState>,
+    Path((project, RouteId(id))): Path<(String, RouteId)>,
+    meta: Meta,
+    Json(input): Json<MagicConfirmRequest>,
+) -> Response {
+    login_email(
+        &state.0,
+        (project, id),
+        &meta,
+        &input.csrf,
+        &input.challenge_id,
+        &input.transfer_token,
+        "magic_link",
+    )
+    .await
+}
+
+async fn login_email(
+    runtime: &Runtime,
+    (project, id): (String, Uuid),
+    meta: &Meta,
+    csrf: &str,
+    challenge: &str,
+    value: &str,
+    method: &str,
+) -> Response {
+    let browser = runtime.browser_cookie(meta.cookie(BROWSER));
+    let result = async {
+        let proof = meta.proof(runtime, INTERACTION, csrf)?;
+        runtime
+            .verify_email(&project, id, proof, uuid(challenge)?, value, method)
+            .await
+    }
+    .await;
+    completion(runtime, meta, &project, &browser, result, false)
+}
+
+async fn reuse(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, RouteId(id))): Path<(String, RouteId)>,
+    meta: Meta,
+    Json(input): Json<BrowserAction>,
+) -> Response {
+    let browser = runtime.browser_cookie(meta.cookie(BROWSER));
+    let result = async {
+        let proof = meta.proof(&runtime, INTERACTION, &input.csrf)?;
+        runtime.reuse(&project, id, proof, &browser).await
+    }
+    .await;
+    completion(&runtime, &meta, &project, &browser, result, false)
+}
+
+#[derive(Deserialize)]
+struct CallbackQuery {
+    state: String,
+    code: Option<String>,
+    error: Option<String>,
+}
+
+async fn callback(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, provider)): Path<(String, String)>,
+    meta: Meta,
+    Query(input): Query<CallbackQuery>,
+) -> Response {
+    let browser = runtime.browser_cookie(meta.cookie(BROWSER));
+    let result = async {
+        meta.navigation()?;
+        if input.error.is_some() {
+            return Err(unauthorized());
+        }
+        runtime
+            .callback(
+                &project,
+                &provider,
+                &input.state,
+                input.code.as_deref().ok_or_else(unauthorized)?,
+                meta.cookie(INTERACTION),
+                meta.cookie(IDENTITY),
+            )
+            .await
+    }
+    .await;
+    completion(&runtime, &meta, &project, &browser, result, true)
+}
+
+fn completion(
+    runtime: &Runtime,
+    meta: &Meta,
+    project: &str,
+    browser: &BrowserCookie,
+    result: Result<Completion, AppError>,
+    redirect: bool,
+) -> Response {
+    let mut response = match result {
+        Ok(completed) => {
+            let mut response = if redirect {
+                (StatusCode::SEE_OTHER, [(header::LOCATION, completed.url)]).into_response()
+            } else {
+                Json(NavigationResponse { url: completed.url }).into_response()
+            };
+            browser_cookies(
+                &mut response,
+                runtime,
+                project,
+                browser,
+                completed.browser_cookie.as_deref(),
+            );
+            response
+        }
+        Err(error) => {
+            let mut response = meta.reply::<Response>(Err(error));
+            browser_cookies(&mut response, runtime, project, browser, None);
+            response
+        }
+    };
+    hosted_headers(&mut response);
+    response
+}
+
+async fn exchange(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+    Json(input): Json<HandoffExchangeRequest>,
+) -> Response {
+    meta.reply(
+        async {
+            runtime
+                .exchange(&project, input, meta.origin())
+                .await
+                .map(Json)
+        }
+        .await,
+    )
+}
+
+async fn refresh(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+    Json(input): Json<RefreshRequest>,
+) -> Response {
+    meta.reply(
+        async {
+            runtime
+                .refresh(&project, input, meta.origin())
+                .await
+                .map(Json)
+        }
+        .await,
+    )
+}
+
+async fn current_user(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+) -> Response {
+    meta.reply(
+        async {
+            runtime
+                .current_user(&project, meta.bearer()?, meta.origin())
+                .await
+                .map(Json)
+        }
+        .await,
+    )
+}
+
+async fn logout(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+) -> Response {
+    meta.reply(
+        async {
+            runtime
+                .logout(&project, meta.bearer()?, meta.origin())
+                .await
+                .map(|()| StatusCode::NO_CONTENT)
+        }
+        .await,
+    )
+}
+
+async fn prepare_logout(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+    Json(input): Json<BrowserLogoutPrepareRequest>,
+) -> Response {
+    meta.reply(
+        async {
+            runtime
+                .prepare_browser_logout(
+                    &project,
+                    meta.bearer()?,
+                    &input.redirect_uri,
+                    meta.origin(),
+                )
+                .await
+                .map(|prep| (StatusCode::CREATED, Json(prep)))
+        }
+        .await,
+    )
+}
+
+async fn bootstrap_logout(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(handle): Path<String>,
+    meta: Meta,
+) -> Response {
+    let browser = runtime.browser_cookie(meta.cookie(BROWSER));
+    let result = async {
+        meta.navigation()?;
+        runtime
+            .bootstrap_browser_logout(&handle, meta.cookie(LOGOUT), &browser)
+            .await
+    }
+    .await;
+    let mut response = meta.reply(result.map(|(dto, binding, project)| {
+        let mut response = Json(dto).into_response();
+        if let Some(binding) = binding {
+            secure_cookie(
+                &mut response,
+                &runtime,
+                LOGOUT,
+                &binding,
+                "/auth/browser-logout",
+                300,
+            );
+            secure_cookie(
+                &mut response,
+                &runtime,
+                LOGOUT,
+                &binding,
+                &format!("/v1/projects/{project}/auth/browser-logout"),
+                300,
+            );
+        }
+        response
+    }));
+    if matches!(browser, BrowserCookie::Retired) {
+        secure_cookie(&mut response, &runtime, BROWSER, "", "/auth", 0);
+    }
+    hosted_headers(&mut response);
+    response
+}
+
+async fn confirm_logout(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, RouteId(id))): Path<(String, RouteId)>,
+    meta: Meta,
+    Json(input): Json<BrowserAction>,
+) -> Response {
+    let browser = runtime.browser_cookie(meta.cookie(BROWSER));
+    let result = async {
+        let proof = meta.proof(&runtime, LOGOUT, &input.csrf)?;
+        runtime
+            .confirm_browser_logout(&project, id, proof, &browser)
+            .await
+    }
+    .await;
+    let clear = result.is_ok();
+    let mut response = meta.reply(result.map(|url| Json(NavigationResponse { url })));
+    if clear || matches!(browser, BrowserCookie::Retired) {
+        browser_cookies(
+            &mut response,
+            &runtime,
+            &project,
+            &BrowserCookie::Retired,
+            None,
+        );
+    }
+    response
+}
+
+async fn mutation_bootstrap(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(handle): Path<String>,
+    meta: Meta,
+) -> Response {
+    let result = async {
+        meta.navigation()?;
+        runtime
+            .bootstrap_mutation(&handle, meta.cookie(IDENTITY))
+            .await
+    }
+    .await;
+    let mut response = meta.reply(result.map(|(dto, binding)| {
+        let mut response = Json(dto).into_response();
+        if let Some(binding) = binding {
+            for path in ["/auth/identity-mutations", "/v1/projects", "/projects"] {
+                secure_cookie(&mut response, &runtime, IDENTITY, &binding, path, 600);
+            }
+        }
+        response
+    }));
+    hosted_headers(&mut response);
+    response
+}
+
+async fn mutation_provider(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
+    meta: Meta,
+    Json(input): Json<SelectProviderRequest>,
+) -> Response {
+    meta.reply(
+        async {
+            let proof = meta.proof(&runtime, IDENTITY, &input.csrf)?;
+            runtime
+                .select_mutation_provider(&project, id, slot, proof, &input.provider_key)
+                .await
+                .map(|url| Json(NavigationResponse { url }))
+        }
+        .await,
+    )
+}
+
+async fn mutation_email(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
+    meta: Meta,
+    Json(input): Json<EmailChallengeRequest>,
+) -> Response {
+    meta.reply(
+        async {
+            let proof = meta.proof(&runtime, IDENTITY, &input.csrf)?;
+            runtime
+                .create_mutation_email(&project, id, slot, proof, &input)
+                .await
+                .map(|reply| (StatusCode::ACCEPTED, Json(reply)))
+        }
+        .await,
+    )
+}
+
+async fn mutation_otp(
+    State(state): State<RuntimeState>,
+    Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
+    meta: Meta,
+    Json(input): Json<OtpVerifyRequest>,
+) -> Response {
+    mutation_verify(
+        &state.0,
+        (project, id, slot),
+        &meta,
+        &input.csrf,
+        &input.challenge_id,
+        &input.code,
+        "otp",
+    )
+    .await
+}
+
+async fn mutation_magic(
+    State(state): State<RuntimeState>,
+    Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
+    meta: Meta,
+    Json(input): Json<MagicConfirmRequest>,
+) -> Response {
+    mutation_verify(
+        &state.0,
+        (project, id, slot),
+        &meta,
+        &input.csrf,
+        &input.challenge_id,
+        &input.transfer_token,
+        "magic_link",
+    )
+    .await
+}
+
+async fn mutation_verify(
+    runtime: &Runtime,
+    (project, id, slot): (String, Uuid, Uuid),
+    meta: &Meta,
+    csrf: &str,
+    challenge: &str,
+    value: &str,
+    method: &'static str,
+) -> Response {
+    meta.reply(
+        async {
+            let proof = meta.proof(runtime, IDENTITY, csrf)?;
+            runtime
+                .verify_mutation_email(
+                    &project,
+                    id,
+                    slot,
+                    proof,
+                    PresentedEmail {
+                        id: uuid(challenge)?,
+                        method,
+                        value,
+                    },
+                )
+                .await
+                .map(Json)
+        }
+        .await,
+    )
+}
+
+async fn mutation_confirm(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path((project, RouteId(id))): Path<(String, RouteId)>,
+    meta: Meta,
+    Json(input): Json<BrowserAction>,
+) -> Response {
+    meta.reply(
+        async {
+            let proof = meta.proof(&runtime, IDENTITY, &input.csrf)?;
+            runtime
+                .confirm_mutation(&project, id, proof)
+                .await
+                .map(Json)
+        }
+        .await,
+    )
+}
+
+async fn magic_page<const MUTATION: bool>(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(RouteId(challenge)): Path<RouteId>,
+    meta: Meta,
+) -> Response {
+    let result = async {
+        meta.navigation()?;
+        let cookie = meta.cookie(if MUTATION { IDENTITY } else { INTERACTION }).ok_or_else(unauthorized)?;
+        let page = runtime.magic_page(challenge, MUTATION, cookie).await?;
+        let data = serde_json::to_string(&page).map_err(crate::service::auth::internal)?.replace('<', "\\u003c");
+        let nonce = secret()?;
+        let mut response = Html(format!(r#"<!doctype html><meta charset="utf-8"><title>Verify email</title>
+<button id="continue" type="button">Continue</button><p id="result" role="status"></p>
+<script nonce="{nonce}">
+const page = {data};
+let proof = location.hash.slice(1);
+history.replaceState(null, "", location.pathname);
+const button = document.getElementById("continue");
+button.disabled = !proof;
+button.onclick = async () => {{
+  button.disabled = true;
+  const transfer_token = proof;
+  proof = "";
+  try {{
+    const response = await fetch(page.action, {{method: "POST", headers: {{"Content-Type": "application/json"}},
+      body: JSON.stringify({{challenge_id: page.challenge_id, csrf: page.csrf, transfer_token}})}});
+    if (!response.ok) throw new Error();
+    const reply = await response.json();
+    location.assign(page.after || reply.url);
+  }} catch {{ document.getElementById("result").textContent = "This link could not be verified."; }}
+}};
+</script>"#)).into_response();
+        let csp = format!("default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+        response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).map_err(crate::service::auth::internal)?);
+        Ok::<_, AppError>(response)
+    }.await;
+    let mut response = meta.reply(result);
+    hosted_headers(&mut response);
+    response
+}
+
+fn uuid(value: &str) -> Result<Uuid, AppError> {
+    Uuid::parse_str(value).map_err(|_| invalid("invalid identifier"))
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct RouteId(Uuid);
+
+impl TryFrom<String> for RouteId {
+    type Error = uuid::Error;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Uuid::parse_str(&value).map(Self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use axum::body::{Body, to_bytes};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use owlauth_key_provider::{
+        ConfigurationSecretSealer, ContextVersion, DeploymentId, FieldPurpose, MaterialId,
+        MaterialKind, OperationId, OwnerId, OwnerKind, ProjectId, ProtectionContext,
+        ProtectionContextParts, ProviderFormatVersion, ProviderId, ProvisionSigningKeyRequest,
+        Scope, SealSecretRequest, SecretPlaintext, SigningAlgorithm, SigningKeyProvisioner,
+    };
+    use owlauth_types::control::ProviderKind;
+    use serde_json::{Value, json};
+    use sha2::{Digest as _, Sha256};
+    use tower::ServiceExt;
+    use url::Url;
+
+    use crate::{
+        ProviderRegistrations,
+        crypto::{SoftwareCustodyProvider, VersionedKeyRing},
+        db::sessions::tests::{app, keys, pg},
+        providers::{
+            SystemClock, UpstreamAuthRequest, UpstreamIdentity, UpstreamProof,
+            UpstreamProviderClient, egress::EgressPolicy,
+        },
+    };
+
+    struct Upstream;
+
+    #[async_trait]
+    impl UpstreamProviderClient for Upstream {
+        async fn preflight(
+            &self,
+            _: ProviderKind,
+            _: &Url,
+            _: &EgressPolicy,
+        ) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn authorization_url(
+            &self,
+            request: UpstreamAuthRequest,
+            _: &EgressPolicy,
+        ) -> Result<Url, AppError> {
+            let mut url = Url::parse("https://upstream.example/authorize").unwrap();
+            url.query_pairs_mut().append_pair("state", &request.state);
+            Ok(url)
+        }
+        async fn verify(
+            &self,
+            proof: UpstreamProof,
+            _: &EgressPolicy,
+        ) -> Result<UpstreamIdentity, AppError> {
+            assert_eq!(proof.code.as_str(), "mock-code");
+            assert_eq!(proof.client_secret.as_str(), "mock-secret");
+            Ok(UpstreamIdentity {
+                issuer: "https://github.com".into(),
+                subject: "mock-account".into(),
+                name: None,
+                avatar_url: None,
+                locale: None,
+                verified_email: None,
+            })
+        }
+    }
+
+    fn runtime(pool: &PgPool, keys: VersionedKeyRing, custody: ProviderRegistrations) -> Router {
+        full_router(
+            Runtime {
+                pool: pool.clone(),
+                keys,
+                clock: Arc::new(SystemClock),
+                upstream: Arc::new(Upstream),
+                custody: Arc::new(custody),
+                deployment: DeploymentId::new("test").unwrap(),
+                origin: Url::parse("https://auth.example").unwrap(),
+            },
+            pool.clone(),
+            Duration::from_secs(5),
+        )
+    }
+
+    async fn request(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        cookie: Option<&str>,
+        json: Option<Value>,
+    ) -> Response {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(value) = cookie {
+            req = req.header(header::COOKIE, value);
+        }
+        let body = if let Some(json) = json {
+            req = req
+                .header(header::ORIGIN, "https://auth.example")
+                .header(header::CONTENT_TYPE, "application/json");
+            Body::from(json.to_string())
+        } else {
+            Body::empty()
+        };
+        router
+            .clone()
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn body(response: Response) -> Value {
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            panic!("{status}: {error}: {}", String::from_utf8_lossy(&bytes))
+        })
+    }
+
+    fn cookies(resp: &Response) -> impl Iterator<Item = &str> {
+        resp.headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap())
+    }
+
+    async fn start_and_bootstrap(router: &Router) -> (String, String, String) {
+        let started = request(router, Method::POST, "/v1/projects/prj_test/auth/login/start", None,
+            Some(json!({"application_id":"app_test","publishable_key":"pk_test","redirect_uri":"https://app.example/cb",
+                "pkce_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest("v".repeat(43))),"state":"state"}))).await;
+        assert_eq!(started.status(), StatusCode::CREATED);
+        let hosted = Url::parse(body(started).await["hosted_url"].as_str().unwrap()).unwrap();
+        let stale = format!("{BROWSER}=99.{}", "A".repeat(43));
+        let head = request(router, Method::HEAD, hosted.path(), Some(&stale), None).await;
+        assert_eq!(head.status(), StatusCode::BAD_REQUEST);
+        let boot = request(router, Method::GET, hosted.path(), Some(&stale), None).await;
+        assert_eq!(boot.status(), StatusCode::OK);
+        assert!(
+            cookies(&boot)
+                .any(|value| value.starts_with("owl_browser=;") && value.contains("Max-Age=0"))
+        );
+        let binding = cookies(&boot)
+            .find(|value| value.starts_with("owl_interaction="))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let dto = body(boot).await;
+        assert_eq!(dto["session_reuse_available"], false);
+        (
+            format!(
+                "/v1/projects/prj_test/auth/interactions/{}",
+                dto["interaction_id"].as_str().unwrap()
+            ),
+            dto["csrf"].as_str().unwrap().into(),
+            format!("{binding}; {stale}"),
+        )
+    }
+
+    async fn add_github(pool: &PgPool, project: Uuid, app: Uuid) -> ProviderRegistrations {
+        let provider = Uuid::new_v4();
+        let id = ProviderId::new("software").unwrap();
+        let software = Arc::new(SoftwareCustodyProvider::new(id.clone(), keys("custody", 1)));
+        let context = ProtectionContext::new(ProtectionContextParts {
+            version: ContextVersion::V1,
+            deployment_id: DeploymentId::new("test").unwrap(),
+            scope: Scope::Project(ProjectId::new(project.to_string()).unwrap()),
+            material_id: MaterialId::new(provider.to_string()).unwrap(),
+            material_kind: MaterialKind::ConfigurationSecret,
+            owner_kind: OwnerKind::new("provider-configuration").unwrap(),
+            owner_id: OwnerId::new(provider.to_string()).unwrap(),
+            generation: 1,
+            field_purpose: FieldPurpose::new("client-secret").unwrap(),
+            provider_id: id.clone(),
+            provider_format_version: ProviderFormatVersion::new(1).unwrap(),
+        })
+        .unwrap();
+        let sealed = software
+            .seal(SealSecretRequest {
+                context,
+                plaintext: SecretPlaintext::new(b"mock-secret").unwrap(),
+            })
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id,secret_envelope,
+            secret_provider_id,secret_format_version) VALUES($1,$2,'github','github','GitHub','https://github.com','client',$3,'software',1)")
+            .bind(project).bind(provider).bind(sealed.envelope.expose(<[u8]>::to_vec)).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO application_provider_assignments(project_id,application_id,provider_id) VALUES($1,$2,$3)")
+            .bind(project).bind(app).bind(provider).execute(pool).await.unwrap();
+        let mut registrations = ProviderRegistrations::new();
+        registrations
+            .register_secret_opener(id.clone(), software.clone())
+            .unwrap();
+        add_signer(pool, project, id, &software).await;
+        registrations
+            .register_runtime_signer(ProviderId::new("software").unwrap(), software)
+            .unwrap();
+        registrations
+    }
+
+    async fn add_signer(
+        pool: &PgPool,
+        project: Uuid,
+        id: ProviderId,
+        software: &SoftwareCustodyProvider,
+    ) {
+        let key_row = Uuid::new_v4();
+        let context = ProtectionContext::new(ProtectionContextParts {
+            version: ContextVersion::V1,
+            deployment_id: DeploymentId::new("test").unwrap(),
+            scope: Scope::Project(ProjectId::new(project.to_string()).unwrap()),
+            material_id: MaterialId::new(key_row.to_string()).unwrap(),
+            material_kind: MaterialKind::SigningKey,
+            owner_kind: OwnerKind::new("project-signing-key").unwrap(),
+            owner_id: OwnerId::new("test-key").unwrap(),
+            generation: 1,
+            field_purpose: FieldPurpose::new("signing-key").unwrap(),
+            provider_id: id,
+            provider_format_version: ProviderFormatVersion::new(1).unwrap(),
+        })
+        .unwrap();
+        let result = software
+            .provision(ProvisionSigningKeyRequest {
+                operation_id: OperationId::new(key_row.to_string()).unwrap(),
+                algorithm: SigningAlgorithm::Ed25519,
+                context,
+            })
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO project_signing_keys(project_id,id,key_id,provider_id,provider_format_version,signing_handle,public_key,status)
+            VALUES ($1,$2,'test-key','software',1,$3,$4,'active')").bind(project).bind(key_row).bind(result.handle.expose(<[u8]>::to_vec))
+            .bind(result.public_key.as_bytes()).execute(pool).await.unwrap();
+    }
+
+    async fn exchange_and_refresh(router: &Router, destination: &str, pool: &PgPool) {
+        let url = Url::parse(destination).unwrap();
+        let (_, handoff) = url
+            .query_pairs()
+            .find(|(key, _)| key == "handoff_code")
+            .unwrap();
+        let before: i64 = sqlx::query_scalar("SELECT count(*) FROM application_user_bindings")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(before, 0);
+        let base = "/v1/projects/prj_test/auth";
+        let wrong = request(router,Method::POST,&format!("{base}/handoff/exchange"),None,
+            Some(json!({"application_id":"app_test","handoff_code":handoff,"pkce_verifier":"w".repeat(43)}))).await;
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        let tokens = request(router,Method::POST,&format!("{base}/handoff/exchange"),None,
+            Some(json!({"application_id":"app_test","handoff_code":handoff,"pkce_verifier":"v".repeat(43)}))).await;
+        assert_eq!(tokens.status(), StatusCode::OK);
+        let tokens = body(tokens).await;
+        let current = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("{base}/users/me"))
+                    .header(
+                        header::AUTHORIZATION,
+                        format!("Bearer {}", tokens["access_token"].as_str().unwrap()),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(current.status(), StatusCode::OK);
+        let current = body(current).await;
+        assert_eq!(current["project_id"], "prj_test");
+        assert_eq!(current["application_id"], "app_test");
+        let next = request(
+            router,
+            Method::POST,
+            &format!("{base}/sessions/refresh"),
+            None,
+            Some(json!({"application_id":"app_test","refresh_token":tokens["refresh_token"]})),
+        )
+        .await;
+        assert_eq!(next.status(), StatusCode::OK);
+        assert_ne!(body(next).await["refresh_token"], tokens["refresh_token"]);
+    }
+
+    #[tokio::test]
+    async fn retired_cookie_is_cleared_on_bootstrap_and_successful_callback() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, app) = app(&pool).await;
+        let custody = add_github(&pool, project, app).await;
+        let router = runtime(&pool, keys("runtime", 2), custody);
+        let (prefix, csrf, cookie) = start_and_bootstrap(&router).await;
+        let selected = request(
+            &router,
+            Method::POST,
+            &format!("{prefix}/provider"),
+            Some(&cookie),
+            Some(json!({"provider_key":"github","csrf":csrf})),
+        )
+        .await;
+        assert_eq!(selected.status(), StatusCode::OK);
+        let chosen = Url::parse(body(selected).await["url"].as_str().unwrap()).unwrap();
+        let state = chosen
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .unwrap()
+            .1;
+        let callback_path =
+            format!("/projects/prj_test/auth/callback/github?state={state}&code=mock-code");
+        let head = request(&router, Method::HEAD, &callback_path, Some(&cookie), None).await;
+        assert_eq!(head.status(), StatusCode::BAD_REQUEST);
+        let mut other_user = pool.begin().await.unwrap();
+        sqlx::query("INSERT INTO project_users(project_id,id) VALUES($1,$2)")
+            .bind(project)
+            .bind(Uuid::new_v4())
+            .execute(&mut *other_user)
+            .await
+            .unwrap();
+        let callback = tokio::time::timeout(
+            Duration::from_secs(2),
+            request(&router, Method::GET, &callback_path, Some(&cookie), None),
+        )
+        .await
+        .unwrap();
+        other_user.rollback().await.unwrap();
+        assert_eq!(callback.status(), StatusCode::SEE_OTHER);
+        assert!(
+            callback.headers()[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .starts_with("https://app.example/cb?handoff_code=")
+        );
+        assert!(
+            cookies(&callback)
+                .any(|value| value.starts_with("owl_browser=;") && value.contains("Max-Age=0"))
+        );
+        assert!(cookies(&callback).any(|value| value.starts_with("owl_browser=2.")));
+        exchange_and_refresh(
+            &router,
+            callback.headers()[header::LOCATION].to_str().unwrap(),
+            &pool,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn compromised_smtp_invalidates_email_proof_already_in_flight() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, _) = app(&pool).await;
+        let relay = Uuid::new_v4();
+        sqlx::query("INSERT INTO smtp_configurations(id,project_id,name,host,port,tls_mode,sender_address,status)
+            VALUES($1,$2,'Test','smtp.example',465,'implicit_tls','test@example.com','active')")
+            .bind(relay).bind(project).execute(&pool).await.unwrap();
+        let keys = keys("runtime", 2);
+        let router = runtime(&pool, keys.clone(), ProviderRegistrations::new());
+        let (prefix, csrf, cookie) = start_and_bootstrap(&router).await;
+        let sent = request(
+            &router,
+            Method::POST,
+            &format!("{prefix}/email/challenges"),
+            Some(&cookie),
+            Some(json!({"email":"User@Example.COM","method":"otp","csrf":csrf})),
+        )
+        .await;
+        assert_eq!(sent.status(), StatusCode::ACCEPTED);
+        let dto = body(sent).await;
+        let (job,envelope): (Uuid,Vec<u8>) = sqlx::query_as("SELECT id,payload_envelope FROM mail_jobs WHERE project_id=$1 AND smtp_security_revision=1")
+            .bind(project).fetch_one(&pool).await.unwrap();
+        let bytes = keys
+            .open(
+                b"mail-job-payload",
+                &[project.as_bytes(), job.as_bytes()],
+                &envelope,
+            )
+            .unwrap();
+        let message: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(message["recipient"], "user@example.com");
+        let code = message["text_body"]
+            .as_str()
+            .unwrap()
+            .split_ascii_whitespace()
+            .find(|part| {
+                part.trim_end_matches('.').len() == 6
+                    && part
+                        .trim_end_matches('.')
+                        .bytes()
+                        .all(|c| c.is_ascii_digit())
+            })
+            .unwrap()
+            .trim_end_matches('.');
+        sqlx::query("UPDATE smtp_configurations SET status='compromised',security_revision=security_revision+1 WHERE id=$1")
+            .bind(relay).execute(&pool).await.unwrap();
+        let verify = request(
+            &router,
+            Method::POST,
+            &format!("{prefix}/email/otp/verify"),
+            Some(&cookie),
+            Some(json!({"challenge_id":dto["challenge_id"],"code":code,"csrf":csrf})),
+        )
+        .await;
+        assert_eq!(verify.status(), StatusCode::UNAUTHORIZED);
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM project_users WHERE project_id=$1")
+                .bind(project)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn hosted_mutation_confirmation_leaves_identity_and_control_intent_unchanged() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, _) = app(&pool).await;
+        let user = Uuid::new_v4();
+        let identity = Uuid::new_v4();
+        let intent = Uuid::new_v4();
+        let bootstrap = "B".repeat(43);
+        let keys = keys("runtime", 1);
+        let digest = keys
+            .digest(
+                1,
+                b"mutation-bootstrap",
+                &[project.as_bytes(), intent.as_bytes()],
+                bootstrap.as_bytes(),
+            )
+            .unwrap();
+        sqlx::query("INSERT INTO project_users(project_id,id) VALUES ($1,$2)")
+            .bind(project)
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO user_identities(project_id,id,user_id,provider_issuer,provider_subject,kind,primary_profile)
+            VALUES ($1,$2,$3,'https://github.com','mock-account','github',true)").bind(project).bind(identity).bind(user).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO identity_mutation_intents(project_id,id,kind,user_id,identity_id,project_revision,user_revision,bootstrap_digest,bootstrap_digest_version,expires_at)
+            VALUES ($1,$2,'unlink',$3,$4,1,1,$5,1,now()+interval '1 minute')").bind(project).bind(intent).bind(user).bind(identity).bind(digest.as_slice()).execute(&pool).await.unwrap();
+        let slot = Uuid::new_v4();
+        sqlx::query("INSERT INTO identity_mutation_slots(project_id,id,intent_id,ordinal,purpose,expected_user_id,expected_identity_id,expected_identity_revision)
+            VALUES($1,$2,$3,1,'existing_identity',$4,$5,1)").bind(project).bind(slot).bind(intent).bind(user).bind(identity).execute(&pool).await.unwrap();
+        let router = runtime(&pool, keys, ProviderRegistrations::new());
+        let boot = request(
+            &router,
+            Method::GET,
+            &format!("/auth/identity-mutations/{intent}.{bootstrap}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(boot.status(), StatusCode::OK);
+        let browser = cookies(&boot)
+            .find(|h| h.starts_with("owl_identity_proof="))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let csrf = body(boot).await["csrf"].clone();
+        let confirm = format!("/v1/projects/prj_test/auth/identity-mutations/{intent}/confirm");
+        let pending = request(
+            &router,
+            Method::POST,
+            &confirm,
+            Some(&browser),
+            Some(json!({"csrf":csrf})),
+        )
+        .await;
+        assert_eq!(pending.status(), StatusCode::UNAUTHORIZED);
+        sqlx::query("UPDATE identity_mutation_slots SET verified_at=now(),verified_identity_id=$3,proof_issuer='https://github.com',
+            proof_subject='mock-account',proof_profile=$4 WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(slot).bind(identity).bind(json!({"kind":"github","provider":null,"profile":{}})).execute(&pool).await.unwrap();
+        let ready = request(
+            &router,
+            Method::POST,
+            &confirm,
+            Some(&browser),
+            Some(json!({"csrf":csrf})),
+        )
+        .await;
+        assert_eq!(ready.status(), StatusCode::OK);
+        assert_eq!(
+            body(ready).await,
+            json!({"intent_id":intent.to_string(),"status":"pending","surviving_user_id":null})
+        );
+        let unchanged: (String, bool) = sqlx::query_as(
+            "SELECT status,EXISTS(SELECT 1 FROM user_identities WHERE project_id=$1 AND id=$3)
+            FROM identity_mutation_intents WHERE project_id=$1 AND id=$2",
+        )
+        .bind(project)
+        .bind(intent)
+        .bind(identity)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(unchanged, ("pending".into(), true));
+    }
+}
