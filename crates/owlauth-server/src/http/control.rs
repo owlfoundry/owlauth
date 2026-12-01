@@ -1,19 +1,27 @@
-//! Control HTTP ownership. The operator bearer never enters Auth HTTP state.
+//! Control operations are compiled from the reviewed operator contract.
 use axum::{
     Json, Router,
-    extract::{Extension, State},
-    http::HeaderMap,
+    extract::{DefaultBodyLimit, Extension, MatchedPath, Path, Query, Request, State},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{MethodFilter, get, on},
 };
 use owlauth_types::control::{ServiceDescriptor, SystemCapabilities};
+use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::time::Duration;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use url::Url;
+use uuid::Uuid;
 
-use super::{Plane, middleware::RequestContext};
+use super::{
+    Plane,
+    middleware::RequestContext,
+    server::{authorization, credential, read_json},
+};
 use crate::{
     config::ControlApiKey,
     error::{AppError, ErrorKind},
+    service::control::{Call, ControlService, Query as ControlQuery},
 };
 
 #[derive(Clone)]
@@ -21,6 +29,7 @@ struct ControlState {
     pool: PgPool,
     key: ControlApiKey,
     descriptor: ServiceDescriptor,
+    capabilities: Vec<String>,
 }
 
 pub(crate) fn router(
@@ -29,17 +38,83 @@ pub(crate) fn router(
     descriptor: ServiceDescriptor,
     timeout: Duration,
 ) -> Router {
-    let routes = Router::new()
+    super::shell(
+        base(ControlState {
+            pool,
+            key,
+            descriptor,
+            capabilities: base_capabilities(),
+        }),
+        true,
+        timeout,
+    )
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "wired in Wave 3 composition"))]
+pub(crate) fn full_router(
+    service: ControlService,
+    key: ControlApiKey,
+    mut descriptor: ServiceDescriptor,
+    control_url: &Url,
+    mcp_enabled: bool,
+    timeout: Duration,
+) -> Router {
+    let mut capabilities = base_capabilities();
+    capabilities.extend(
+        [
+            "projects",
+            "applications",
+            "signing_keys",
+            "providers",
+            "server_keys",
+            "email",
+            "smtp",
+            "users",
+            "identity_mutation",
+            "webhooks",
+        ]
+        .map(str::to_owned),
+    );
+    let catalog = Arc::new(catalog());
+    if mcp_enabled {
+        let mut endpoint = control_url.clone();
+        endpoint.set_path(&format!("{}/mcp", control_url.path().trim_end_matches('/')));
+        descriptor.mcp_url = Some(endpoint.to_string());
+        capabilities.push("mcp".into());
+    } else {
+        descriptor.mcp_url = None;
+    }
+    let api = business_routes(service.clone(), key.clone(), &catalog);
+    let mut routes = base(ControlState {
+        pool: service.pool,
+        key: key.clone(),
+        descriptor,
+        capabilities,
+    })
+    .merge(api);
+    if mcp_enabled {
+        let mcp = super::mcp::router(
+            super::shell(routes.clone(), true, timeout),
+            key,
+            control_url,
+            catalog,
+        );
+        routes = routes.merge(mcp);
+    }
+    super::shell(routes, true, timeout)
+}
+
+fn base_capabilities() -> Vec<String> {
+    vec!["health".into(), "discovery".into(), "system".into()]
+}
+
+fn base(state: ControlState) -> Router {
+    Router::new()
         .route("/health", get(super::health))
         .route("/ready", get(ready))
         .route("/.well-known/owlauth", get(discovery))
         .route("/v1/system", get(system))
-        .with_state(ControlState {
-            pool,
-            key,
-            descriptor,
-        });
-    super::shell(routes, true, timeout)
+        .with_state(state)
 }
 
 async fn ready(State(state): State<ControlState>) -> impl IntoResponse {
@@ -50,8 +125,15 @@ async fn ready(State(state): State<ControlState>) -> impl IntoResponse {
     super::readiness(result.is_ok())
 }
 
-async fn discovery(State(state): State<ControlState>) -> Json<ServiceDescriptor> {
-    Json(state.descriptor)
+async fn discovery(State(state): State<ControlState>) -> Json<Value> {
+    let mut descriptor = serde_json::to_value(&state.descriptor).expect("descriptor serializes");
+    if state.descriptor.mcp_url.is_none() {
+        descriptor
+            .as_object_mut()
+            .expect("object descriptor")
+            .remove("mcp_url");
+    }
+    Json(descriptor)
 }
 
 async fn system(
@@ -59,23 +141,947 @@ async fn system(
     Extension(ctx): Extension<RequestContext>,
     headers: HeaderMap,
 ) -> Response {
-    let bearer = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|header| header.to_str().ok())
-        .and_then(|header| header.split_once(' '))
-        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-        .map(|(_, credential)| credential);
-    if !bearer.is_some_and(|bearer| state.key.matches(bearer)) {
-        return super::error::response(
-            &AppError::new(ErrorKind::Unauthorized, "Control credential"),
-            Plane::Control,
-            &ctx.id,
-        );
+    if let Err(error) = authentication(&state.key, &headers) {
+        return super::error::response(&error, Plane::Control, &ctx.id);
     }
     Json(SystemCapabilities {
         deployment_id: state.descriptor.instance_id,
         api_version: "v1".into(),
-        capabilities: vec!["health".into(), "discovery".into(), "system".into()],
+        capabilities: state.capabilities,
     })
     .into_response()
+}
+
+pub(super) fn authentication(key: &ControlApiKey, headers: &HeaderMap) -> Result<(), AppError> {
+    if authorization(headers).is_some_and(|header| key.matches(credential(header))) {
+        Ok(())
+    } else {
+        Err(AppError::new(ErrorKind::Unauthorized, "Control credential"))
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Operation {
+    pub id: String,
+    pub method: Method,
+    pub path: String,
+    pub body_schema: Option<Value>,
+    pub parameters: Vec<(String, bool, bool)>, // name, path parameter, required
+    status: u16,
+}
+
+pub(super) fn catalog() -> Vec<Operation> {
+    let api = serde_json::to_value(owlauth_types::control::openapi())
+        .expect("Control OpenAPI serializes");
+    let paths = api["paths"].as_object().expect("contract paths");
+    let mut entries = Vec::new();
+    for (path, routes) in paths {
+        if !path.starts_with("/v1/") {
+            continue;
+        }
+        for (method, doc) in routes.as_object().expect("contract path") {
+            let Ok(method) = Method::from_bytes(method.to_ascii_uppercase().as_bytes()) else {
+                continue;
+            };
+            let Some(id) = doc["operationId"].as_str() else {
+                continue;
+            };
+            let status = doc["responses"]
+                .as_object()
+                .expect("contract responses")
+                .keys()
+                .find_map(|key| {
+                    key.parse::<u16>()
+                        .ok()
+                        .filter(|code| (200..300).contains(code))
+                })
+                .expect("contract success");
+            let parameters = doc["parameters"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|parameter| {
+                    let location = parameter["in"].as_str()?;
+                    if !matches!(location, "query" | "path") {
+                        return None;
+                    }
+                    Some((
+                        parameter["name"].as_str()?.into(),
+                        location == "path",
+                        parameter["required"].as_bool().unwrap_or_default(),
+                    ))
+                })
+                .collect();
+            let schema = &doc["requestBody"]["content"]["application/json"]["schema"];
+            let body_schema = if schema.is_null() {
+                None
+            } else {
+                Some(expand_schema(schema, &api, 0))
+            };
+            entries.push(Operation {
+                id: id.into(),
+                method,
+                path: path.clone(),
+                body_schema,
+                parameters,
+                status,
+            });
+        }
+    }
+    entries.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    entries
+}
+
+fn expand_schema(schema: &Value, api: &Value, depth: u8) -> Value {
+    if depth >= 16 {
+        return json!({});
+    }
+    if let Some(target) = schema["$ref"]
+        .as_str()
+        .and_then(|v| v.strip_prefix('#'))
+        .and_then(|ptr| api.pointer(ptr))
+    {
+        return expand_schema(target, api, depth + 1);
+    }
+    match schema {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), expand_schema(value, api, depth + 1)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|value| expand_schema(value, api, depth + 1))
+                .collect(),
+        ),
+        _ => schema.clone(),
+    }
+}
+
+#[derive(Clone)]
+struct Business {
+    service: ControlService,
+    key: ControlApiKey,
+    operations: BTreeMap<(String, Method), Operation>,
+}
+
+fn business_routes(service: ControlService, key: ControlApiKey, catalog: &[Operation]) -> Router {
+    let mut routes = Router::new();
+    let mut operations = BTreeMap::new();
+    for op in catalog.iter().filter(|op| op.id != "getSystem") {
+        let method = MethodFilter::try_from(op.method.clone()).expect("Control HTTP method");
+        routes = routes.route(&op.path, on(method, dispatch));
+        operations.insert((op.path.clone(), op.method.clone()), op.clone());
+    }
+    routes
+        .layer(DefaultBodyLimit::max(256 * 1024))
+        .with_state(Business {
+            service,
+            key,
+            operations,
+        })
+}
+
+async fn dispatch(
+    State(state): State<Business>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(params): Path<BTreeMap<String, String>>,
+    path: MatchedPath,
+    request: Request,
+) -> Response {
+    let result = invoke(&state, &ctx, params, path.as_str(), request).await;
+    result.unwrap_or_else(|e| super::error::response(&e, Plane::Control, &ctx.id))
+}
+
+async fn invoke(
+    state: &Business,
+    ctx: &RequestContext,
+    params: BTreeMap<String, String>,
+    path: &str,
+    request: Request,
+) -> Result<Response, AppError> {
+    authentication(&state.key, request.headers())?;
+    let bad = || AppError::new(ErrorKind::Invalid, "Control request");
+    let method = if request.method() == Method::HEAD {
+        Method::GET
+    } else {
+        request.method().clone()
+    };
+    let op = state
+        .operations
+        .get(&(path.to_owned(), method))
+        .ok_or_else(|| AppError::new(ErrorKind::NotFound, "Control route"))?;
+    let Query(query) = Query::<ControlQuery>::try_from_uri(request.uri()).map_err(|_| bad())?;
+    let mut header = request.headers().get_all("idempotency-key").iter();
+    let idempotency = header
+        .next()
+        .map(|v| v.to_str().map_err(|_| bad()))
+        .transpose()?;
+    if header.next().is_some()
+        || idempotency.is_some_and(|key| {
+            key.is_empty()
+                || key.len() > 128
+                || !key.bytes().all(|c| c.is_ascii_graphic() && c != b',')
+        })
+    {
+        return Err(bad());
+    }
+    let read_only = op.method == Method::GET
+        || matches!(op.id.as_str(), "lookupUserByEmail" | "preflightProvider");
+    let idempotency = idempotency
+        .filter(|_| {
+            !read_only && op.method == Method::POST && !op.id.starts_with("test")
+                || op.id == "testWebhookEndpoint"
+        })
+        .map(str::to_owned);
+    let body = if op.body_schema.is_some() {
+        read_json(request).await?
+    } else {
+        Value::Null
+    };
+    let (status, body) = state
+        .service
+        .invoke(Call {
+            operation: op.id.clone(),
+            params,
+            query,
+            status: op.status,
+            read_only,
+            idempotency,
+            request_id: Uuid::parse_str(&ctx.id).map_err(|_| bad())?,
+            body,
+        })
+        .await?;
+    let status = StatusCode::from_u16(status).map_err(|_| bad())?;
+    Ok(if status == StatusCode::NO_CONTENT {
+        status.into_response()
+    } else {
+        (status, Json(body)).into_response()
+    })
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use crate::{
+        ActiveProvider, ProviderRegistrations,
+        config::{Config, ControlApiKey},
+        crypto::SoftwareCustodyProvider,
+        db::{
+            migrate::{MigrationMode, migrate},
+            pool::{PoolLimits, connect_pool},
+        },
+        error::{AppError, ErrorKind},
+        providers::{
+            MailOutcome, MailTransport, SmtpTarget, UpstreamAuthRequest, UpstreamIdentity,
+            UpstreamProof, UpstreamProviderClient, egress::EgressPolicy,
+        },
+        service::{control::ControlService, server_api::EmailData},
+    };
+    use async_trait::async_trait;
+    use axum::{
+        Router,
+        body::{Body, to_bytes},
+        http::{Method, Request},
+    };
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use owlauth_key_provider::{ProviderFormatVersion, ProviderId};
+    use owlauth_types::control::{ProviderKind, ServiceDescriptor};
+    use serde_json::{Value, json};
+    use sqlx::{PgPool, postgres::PgConnectOptions};
+    use std::{
+        process::Command,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+    use testcontainers::{
+        ContainerAsync, GenericImage, ImageExt,
+        core::{IntoContainerPort, WaitFor},
+        runners::AsyncRunner,
+    };
+    use tower::ServiceExt as _;
+    use url::Url;
+
+    pub(in crate::http) const TIMEOUT: Duration = Duration::from_secs(5);
+    pub(in crate::http) const AUTH: &str = "https://auth.test/";
+    pub(in crate::http) const CONTROL: &str = "https://control.test/";
+
+    // The production config loader owns operator credential construction. An isolated test
+    // subprocess supplies its environment without changing env from a multithreaded test binary.
+    pub(in crate::http) fn config(test: &str) -> Option<Config> {
+        const CHILD: &str = "OWLAUTH_TRACK2_HTTP_TEST_CHILD";
+        let ring = |b| format!("1:{}", URL_SAFE_NO_PAD.encode([b; 32]));
+        if std::env::var(CHILD).as_deref() == Ok(test) {
+            return Some(Config::from_env().unwrap());
+        }
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env(CHILD, test)
+            .env("OWLAUTH_MODE", "all")
+            .env("OWLAUTH_MIGRATION_MODE", "verify")
+            .env("OWLAUTH_AUTH_URL", AUTH)
+            .env("OWLAUTH_CONTROL_URL", CONTROL)
+            .env("OWLAUTH_DEPLOYMENT_ID", "track2-test")
+            .env(
+                "OWLAUTH_DATABASE_URL",
+                "postgres://owlauth:track2@localhost/owl",
+            )
+            .env_remove("OWLAUTH_RUNTIME_DATABASE_URL")
+            .env_remove("OWLAUTH_CONTROL_DATABASE_URL")
+            .env_remove("OWLAUTH_SERVER_DATABASE_URL")
+            .env("OWLAUTH_RUNTIME_ROOT_KEYS", ring(1))
+            .env("OWLAUTH_CUSTODY_ROOT_KEYS", ring(2))
+            .env("OWLAUTH_SERVER_KEY_DIGEST_KEYS", ring(3))
+            .env("OWLAUTH_CONTROL_API_KEY", operator())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        None
+    }
+
+    pub(in crate::http) fn operator() -> String {
+        format!("owl_ctrl_v1_{}", URL_SAFE_NO_PAD.encode([4; 32]))
+    }
+
+    pub(in crate::http) async fn postgres() -> Option<(ContainerAsync<GenericImage>, PgPool)> {
+        let container = GenericImage::new("postgres", "17-bookworm")
+            .with_exposed_port(5432.tcp())
+            .with_wait_for(WaitFor::message_on_stdout(
+                "PostgreSQL init process complete; ready for start up.",
+            ))
+            .with_wait_for(WaitFor::message_on_stderr(
+                "database system is ready to accept connections",
+            ))
+            .with_env_var("POSTGRES_PASSWORD", "owlauth_test")
+            .with_env_var("POSTGRES_USER", "owlauth")
+            .with_env_var("POSTGRES_DB", "owlauth")
+            .start()
+            .await;
+        let container = match container {
+            Ok(container) => container,
+            Err(error) => {
+                assert!(
+                    std::env::var("OWLAUTH_REQUIRE_DOCKER").as_deref() != Ok("1"),
+                    "PostgreSQL container: {error}"
+                );
+                eprintln!("skipping PostgreSQL integration test: {error}");
+                return None;
+            }
+        };
+        let options = PgConnectOptions::new_without_pgpass()
+            .host(&container.get_host().await.unwrap().to_string())
+            .port(container.get_host_port_ipv4(5432).await.unwrap())
+            .username("owlauth")
+            .password("owlauth_test")
+            .database("owlauth");
+        let limits = PoolLimits {
+            acquire: TIMEOUT,
+            lock: Duration::from_millis(300),
+            statement: TIMEOUT,
+            idle_transaction: TIMEOUT,
+        };
+        migrate(&options, limits, MigrationMode::Auto)
+            .await
+            .unwrap();
+        let pool = connect_pool(&options, 5, limits, "track2-http-test")
+            .await
+            .unwrap();
+        Some((container, pool))
+    }
+
+    pub(in crate::http) fn service(
+        config: Config,
+        pool: PgPool,
+    ) -> (ControlService, ControlApiKey, Arc<TestMail>) {
+        let id = ProviderId::new("software").unwrap();
+        let software = Arc::new(SoftwareCustodyProvider::new(
+            id.clone(),
+            config.custody_root_keys,
+        ));
+        let mut registry = ProviderRegistrations::new();
+        registry
+            .register_signing_provisioner(id.clone(), software.clone())
+            .unwrap();
+        registry
+            .register_secret_sealer(id.clone(), software.clone())
+            .unwrap();
+        registry
+            .register_secret_opener(id.clone(), software)
+            .unwrap();
+        let active = ActiveProvider::new(id, ProviderFormatVersion::new(1).unwrap());
+        registry.select_active_signing_provider(active.clone());
+        registry.select_active_secret_provider(active);
+        let mail = Arc::new(TestMail(AtomicBool::new(false)));
+        (
+            ControlService {
+                pool,
+                registrations: Arc::new(registry),
+                deployment_id: config.deployment_id,
+                auth_url: config.auth_url,
+                server_keys: config.server_key_digest_keys,
+                email: EmailData(config.runtime_root_keys),
+                upstream: Arc::new(TestProvider),
+                mail: mail.clone(),
+            },
+            config.control_api_key.unwrap(),
+            mail,
+        )
+    }
+
+    pub(in crate::http) fn router(
+        service: ControlService,
+        key: ControlApiKey,
+        mcp: bool,
+    ) -> Router {
+        super::full_router(
+            service,
+            key,
+            ServiceDescriptor {
+                schema_version: "1".into(),
+                product: "owlauth-server".into(),
+                instance_id: "track2-test".into(),
+                api_base_url: format!("{CONTROL}v1/"),
+                api_versions: vec!["v1".into()],
+                credential_class: "operator-api-key".into(),
+                mcp_url: None,
+            },
+            &Url::parse(CONTROL).unwrap(),
+            mcp,
+            TIMEOUT,
+        )
+    }
+
+    pub(in crate::http) struct TestMail(AtomicBool);
+    #[async_trait]
+    impl MailTransport for TestMail {
+        async fn send(
+            &self,
+            target: SmtpTarget,
+            message: lettre::Message,
+            _policy: &EgressPolicy,
+        ) -> Result<MailOutcome, AppError> {
+            assert_eq!(target.hostname, "smtp.example.com");
+            assert_eq!(target.credentials.unwrap().1.as_str(), "smtp-password");
+            assert!(
+                String::from_utf8(message.formatted())
+                    .unwrap()
+                    .contains("OwlAuth SMTP verification")
+            );
+            Ok(if self.0.load(Ordering::Relaxed) {
+                MailOutcome::Sent
+            } else {
+                MailOutcome::PostDataAmbiguous
+            })
+        }
+    }
+    struct TestProvider;
+    #[async_trait]
+    impl UpstreamProviderClient for TestProvider {
+        async fn preflight(
+            &self,
+            kind: ProviderKind,
+            issuer: &Url,
+            _policy: &EgressPolicy,
+        ) -> Result<(), AppError> {
+            assert_eq!(kind, ProviderKind::Oidc);
+            assert_eq!(issuer.as_str(), "https://issuer.example.com/");
+            Ok(())
+        }
+        async fn authorization_url(
+            &self,
+            _: UpstreamAuthRequest,
+            _: &EgressPolicy,
+        ) -> Result<Url, AppError> {
+            Err(AppError::new(
+                ErrorKind::Internal,
+                "unexpected provider call",
+            ))
+        }
+        async fn verify(
+            &self,
+            _: UpstreamProof,
+            _: &EgressPolicy,
+        ) -> Result<UpstreamIdentity, AppError> {
+            Err(AppError::new(
+                ErrorKind::Internal,
+                "unexpected provider call",
+            ))
+        }
+    }
+
+    pub(in crate::http) async fn request(
+        app: &Router,
+        method: Method,
+        path: &str,
+        credential: &str,
+        body: Value,
+        headers: &[(&str, &str)],
+    ) -> (u16, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json");
+        if !credential.is_empty() {
+            builder = builder.header("authorization", format!("Bearer {credential}"));
+        }
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let response = app
+            .clone()
+            .oneshot(
+                builder
+                    .body(if body.is_null() {
+                        Body::empty()
+                    } else {
+                        Body::from(body.to_string())
+                    })
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let raw = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let value = if raw.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&raw)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&raw).into_owned()))
+        };
+        (status, value)
+    }
+
+    async fn control(app: &Router, method: Method, path: &str, body: Value, status: u16) -> Value {
+        let result = request(app, method, path, &operator(), body, &[]).await;
+        assert_eq!(result.0, status, "{path}: {}", result.1);
+        result.1
+    }
+
+    #[tokio::test]
+    #[expect(clippy::too_many_lines, reason = "end-to-end Control journey")]
+    async fn full_control_lifecycle() {
+        let Some(conf) = config("http::control::tests::full_control_lifecycle") else {
+            return;
+        };
+        let Some((_db, pool)) = postgres().await else {
+            return;
+        };
+        let (service, key, mail) = service(conf, pool.clone());
+        let email = service.email.clone();
+        let app = router(service, key, false);
+        let (status, project) = request(
+            &app,
+            Method::POST,
+            "/v1/projects",
+            &operator(),
+            json!({"name":"Demo","belongs_to":"org"}),
+            &[("idempotency-key", "create-project")],
+        )
+        .await;
+        assert_eq!(status, 201, "{project}");
+        let repeat = request(
+            &app,
+            Method::POST,
+            "/v1/projects",
+            &operator(),
+            json!({"name":"Demo","belongs_to":"org"}),
+            &[("idempotency-key", "create-project")],
+        )
+        .await;
+        assert_eq!(repeat, (201, project.clone()));
+        assert_eq!(
+            request(
+                &app,
+                Method::POST,
+                "/v1/projects",
+                &operator(),
+                json!({"name":"Other"}),
+                &[("idempotency-key", "create-project")]
+            )
+            .await
+            .0,
+            409
+        );
+        let page = control(
+            &app,
+            Method::GET,
+            "/v1/projects?belongs_to=org&limit=1",
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(page["items"][0]["id"], project["id"]);
+        let base = format!("/v1/projects/{}", project["id"].as_str().unwrap());
+        let apps = format!("{base}/applications");
+        let created=control(&app,Method::POST,&apps,json!({"name":"Client","allowed_origins":["https://client.example.com"],"redirect_uris":["https://client.example.com/callback"],"projection_fields":["verified_email"]}),201).await;
+        assert!(
+            created["publishable_keys"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("owl_pk_")
+        );
+        let a = format!("{apps}/{}", created["id"].as_str().unwrap());
+        let p=control(&app,Method::POST,&format!("{base}/providers"),json!({"key":"demo","kind":"oidc","display_name":"OIDC","issuer":"https://issuer.example.com/","client_id":"client","client_secret":"test-client-secret","scopes":["openid"]}),201).await;
+        assert!(!p.to_string().contains("test-client-secret"));
+        let pd = p["id"].as_str().unwrap();
+        control(
+            &app,
+            Method::PUT,
+            &format!("{a}/providers/{pd}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(
+            control(
+                &app,
+                Method::POST,
+                &format!("{base}/providers/preflight"),
+                json!({"kind":"oidc","issuer":"https://issuer.example.com/"}),
+                200
+            )
+            .await["allowed"],
+            true
+        );
+        let signing = control(
+            &app,
+            Method::GET,
+            &format!("{base}/signing-keys"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(signing["items"][0]["status"], "active");
+        let rotate = control(
+            &app,
+            Method::POST,
+            &format!("{base}/signing-keys/rotate"),
+            json!({}),
+            202,
+        )
+        .await;
+        assert_eq!(rotate["key"]["status"], "active");
+        let keys = format!("{base}/server-keys");
+        let hdr = [("idempotency-key", "one-time-key")];
+        let (status, key) = request(
+            &app,
+            Method::POST,
+            &keys,
+            &operator(),
+            json!({"name":"Backend"}),
+            &hdr,
+        )
+        .await;
+        assert_eq!(status, 201, "{key}");
+        assert!(
+            key["credential"]
+                .as_str()
+                .unwrap()
+                .starts_with("owl_sk_v1_")
+        );
+        let replay = request(
+            &app,
+            Method::POST,
+            &keys,
+            &operator(),
+            json!({"name":"Backend"}),
+            &hdr,
+        )
+        .await;
+        assert_eq!(replay.0, 409);
+        assert!(!replay.1.to_string().contains("owl_sk_v1_"));
+        let kid = key["key"]["key_id"].as_str().unwrap();
+        assert!(
+            control(
+                &app,
+                Method::POST,
+                &format!("{keys}/{kid}/revoke"),
+                Value::Null,
+                200
+            )
+            .await["revoked_at"]
+                .is_string()
+        );
+        let policy=control(&app,Method::PUT,&format!("{base}/email-policy"),json!({"enabled":true,"otp_enabled":true,"magic_link_enabled":false,"expected_revision":1}),200).await;
+        assert_eq!(policy["enabled"], true);
+        let smtp=control(&app,Method::POST,&format!("{base}/smtp-configurations"),json!({"name":"Development","host":"smtp.example.com","port":465,"tls_mode":"implicit_tls","sender_address":"no-reply@example.com","username":"demo","password":"smtp-password"}),201).await;
+        let s = format!(
+            "{base}/smtp-configurations/{}",
+            smtp["id"].as_str().unwrap()
+        );
+        let body = json!({"recipient":"test@example.com","expected_revision":1});
+        assert_eq!(
+            control(&app, Method::POST, &format!("{s}/test"), body.clone(), 200).await["last_test_status"],
+            "failed"
+        );
+        control(
+            &app,
+            Method::POST,
+            &format!("{s}/activate"),
+            json!({"expected_revision":1}),
+            409,
+        )
+        .await;
+        mail.0.store(true, Ordering::Relaxed);
+        assert_eq!(
+            control(&app, Method::POST, &format!("{s}/test"), body, 200).await["last_test_status"],
+            "succeeded"
+        );
+        assert_eq!(
+            control(
+                &app,
+                Method::POST,
+                &format!("{s}/activate"),
+                json!({"expected_revision":1}),
+                200
+            )
+            .await["status"],
+            "active"
+        );
+        let endpoint=control(&app,Method::POST,&format!("{a}/webhook-endpoints"),json!({"url":"https://receiver.example.com/events","event_types":["user.projection.created"]}),201).await;
+        let e = format!(
+            "{a}/webhook-endpoints/{}",
+            endpoint["endpoint"]["id"].as_str().unwrap()
+        );
+        let rotated = control(
+            &app,
+            Method::POST,
+            &format!("{e}/secret-rotations"),
+            json!({"expected_revision":1,"overlap_seconds":60}),
+            201,
+        )
+        .await;
+        assert_ne!(endpoint["secret"], rotated["secret"]);
+        control(
+            &app,
+            Method::POST,
+            &format!("{e}/secret-rotations"),
+            json!({"expected_revision":2,"overlap_seconds":60}),
+            409,
+        )
+        .await;
+        let delivery = control(
+            &app,
+            Method::POST,
+            &format!("{e}/test"),
+            json!({"expected_revision":2}),
+            202,
+        )
+        .await;
+        let replay = control(
+            &app,
+            Method::POST,
+            &format!("{e}/deliveries/{}/replay", delivery["id"].as_str().unwrap()),
+            Value::Null,
+            202,
+        )
+        .await;
+        assert_eq!(replay["replay_of"], delivery["id"]);
+        identity_lifecycle(
+            &app,
+            &pool,
+            &email,
+            uuid::Uuid::parse_str(project["id"].as_str().unwrap()).unwrap(),
+        )
+        .await;
+        let disabled = control(
+            &app,
+            Method::POST,
+            &format!("{base}/disable"),
+            json!({"expected_revision":2}),
+            200,
+        )
+        .await;
+        assert_eq!(disabled["status"], "disabled");
+        let deleted = control(
+            &app,
+            Method::DELETE,
+            &base,
+            json!({"expected_revision":3}),
+            202,
+        )
+        .await;
+        assert_eq!(deleted["status"], "deleting");
+        assert!(deleted["deletion_requested_at"].is_string());
+        let audits: Vec<String> =
+            sqlx::query_scalar("SELECT action FROM audit_events ORDER BY created_at")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            audits
+                .iter()
+                .filter(|action| action.as_str() == "createProject")
+                .count(),
+            1
+        );
+        assert!(audits.iter().any(|action| action == "deleteProject"));
+        let stored:String=sqlx::query_scalar("SELECT response_body::text FROM control_idempotency_records WHERE operation='createServerKey'").fetch_one(&pool).await.unwrap();
+        assert!(!stored.contains(key["credential"].as_str().unwrap()));
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exercise link, unlink, and merge against one fixture"
+    )]
+    async fn identity_lifecycle(
+        app: &Router,
+        pool: &PgPool,
+        email: &EmailData,
+        project: uuid::Uuid,
+    ) {
+        use uuid::Uuid;
+        let user = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let identity = Uuid::new_v4();
+        let other_identity = Uuid::new_v4();
+        sqlx::query("INSERT INTO project_users(project_id,id) VALUES($1,$2),($1,$3)")
+            .bind(project)
+            .bind(user)
+            .bind(other)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO user_identities(project_id,id,user_id,provider_issuer,provider_subject,kind,primary_profile)
+            VALUES($1,$2,$3,'https://issuer.example.com','first','oidc',true),($1,$4,$5,'https://issuer.example.com','second','oidc',true)")
+            .bind(project).bind(identity).bind(user).bind(other_identity).bind(other).execute(pool).await.unwrap();
+        let base = format!("/v1/projects/{project}");
+        let collection = format!("{base}/identity-mutation-intents");
+        let create = control(
+            app,
+            Method::POST,
+            &collection,
+            json!({"kind":"link","user_id":user.to_string()}),
+            201,
+        )
+        .await;
+        let link = Uuid::parse_str(create["intent"]["id"].as_str().unwrap()).unwrap();
+        let proof = create["hosted_url"]
+            .as_str()
+            .unwrap()
+            .rsplit_once('.')
+            .unwrap()
+            .1;
+        let digest = email
+            .0
+            .digest(
+                1,
+                b"mutation-bootstrap",
+                &[project.as_bytes(), link.as_bytes()],
+                proof.as_bytes(),
+            )
+            .unwrap();
+        let stored: Vec<u8> = sqlx::query_scalar(
+            "SELECT bootstrap_digest FROM identity_mutation_intents WHERE project_id=$1 AND id=$2",
+        )
+        .bind(project)
+        .bind(link)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, digest);
+        let confirm = format!("{collection}/{link}/confirm");
+        control(app, Method::POST, &confirm, Value::Null, 409).await;
+        let slot:Uuid=sqlx::query_scalar("SELECT id FROM identity_mutation_slots WHERE project_id=$1 AND intent_id=$2 AND ordinal=2").bind(project).bind(link).fetch_one(pool).await.unwrap();
+        let material = email
+            .0
+            .seal(
+                b"mutation-email",
+                &[project.as_bytes(), slot.as_bytes()],
+                b"link@example.com",
+            )
+            .unwrap();
+        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=$3,verified_at=now() WHERE project_id=$1 AND intent_id=$2 AND ordinal=1")
+            .bind(project).bind(link).bind(identity).execute(pool).await.unwrap();
+        sqlx::query("UPDATE identity_mutation_slots SET proof_issuer='urn:owlauth:email',proof_subject='link-proof',proof_profile=$3,verified_email_envelope=$4,verified_at=now()
+            WHERE project_id=$1 AND id=$2").bind(project).bind(slot).bind(json!({"kind":"email","provider":null,"profile":{}})).bind(material).execute(pool).await.unwrap();
+        assert_eq!(
+            control(app, Method::POST, &confirm, Value::Null, 200).await["status"],
+            "confirmed"
+        );
+        let lookup = format!("{base}/users/lookup");
+        assert_eq!(
+            control(
+                app,
+                Method::POST,
+                &lookup,
+                json!({"email":"link@example.com"}),
+                200
+            )
+            .await["id"],
+            user.to_string()
+        );
+        let added: Uuid = sqlx::query_scalar(
+            "SELECT id FROM user_identities WHERE project_id=$1 AND user_id=$2 AND kind='email'",
+        )
+        .bind(project)
+        .bind(user)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let create = control(
+            app,
+            Method::POST,
+            &collection,
+            json!({"kind":"unlink","user_id":user.to_string(),"identity_id":added.to_string()}),
+            201,
+        )
+        .await;
+        let unlink = Uuid::parse_str(create["intent"]["id"].as_str().unwrap()).unwrap();
+        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=$3,verified_at=now() WHERE project_id=$1 AND intent_id=$2")
+            .bind(project).bind(unlink).bind(added).execute(pool).await.unwrap();
+        control(
+            app,
+            Method::POST,
+            &format!("{collection}/{unlink}/confirm"),
+            Value::Null,
+            200,
+        )
+        .await;
+        control(
+            app,
+            Method::POST,
+            &lookup,
+            json!({"email":"link@example.com"}),
+            404,
+        )
+        .await;
+        let create = control(
+            app,
+            Method::POST,
+            &collection,
+            json!({"kind":"merge","user_id":user.to_string(),"other_user_id":other.to_string()}),
+            201,
+        )
+        .await;
+        let merge = Uuid::parse_str(create["intent"]["id"].as_str().unwrap()).unwrap();
+        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=CASE WHEN ordinal=1 THEN $3 ELSE $4 END,verified_at=now() WHERE project_id=$1 AND intent_id=$2")
+            .bind(project).bind(merge).bind(identity).bind(other_identity).execute(pool).await.unwrap();
+        control(
+            app,
+            Method::POST,
+            &format!("{collection}/{merge}/confirm"),
+            Value::Null,
+            200,
+        )
+        .await;
+        let tombstone = control(
+            app,
+            Method::GET,
+            &format!("{base}/users/{other}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(tombstone["status"], "merged");
+        assert_eq!(tombstone["merged_into_user_id"], user.to_string());
+    }
 }
