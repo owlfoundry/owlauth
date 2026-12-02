@@ -1,0 +1,247 @@
+import { useState } from "react";
+
+import {
+  Button,
+  CopyValue,
+  DataTable,
+  Section,
+  SideSheet,
+  SpecList,
+  Timestamp,
+} from "../../../shared/ui";
+import { IdempotencyAttempt, read, write } from "../../api/client";
+import type { Schema } from "../../api/client";
+import { appParams, deliveriesPath, deliveryPath, eventPath, eventsPath } from "../../api/paths";
+import { cursorQuery, keys, usePages, useRead } from "../../api/queries";
+import { useUnlocked } from "../../app/ControlSessionProvider";
+import { DecisionDialog } from "../../components/Command";
+import { LoadMore, NoRows, Resource, ResourceStatus } from "../../components/Resources";
+import type { WebhookScope } from "./WebhooksPanel";
+
+export function WebhookEvents({ projectId, applicationId }: WebhookScope) {
+  const params = appParams(projectId, applicationId);
+  const key = keys.resource(projectId, "application", applicationId, "webhook-events");
+  const list = usePages(key, (api, signal, cursor) =>
+    read(api.GET(eventsPath, { signal, params: { ...params, query: cursorQuery(cursor) } })),
+  );
+  const [selected, setSelected] = useState<string | null>(null);
+  const detail = useRead(
+    [...key, selected ?? ""],
+    (api, signal) =>
+      read(
+        api.GET(eventPath, {
+          signal,
+          params: { path: { ...params.path, event_id: selected ?? "" } },
+        }),
+      ),
+    selected !== null,
+  );
+  return (
+    <Section title="Webhook events">
+      <Resource request={list}>
+        {list.items.length === 0 ? (
+          <NoRows label="events" />
+        ) : (
+          <DataTable<Schema<"WebhookEvent">>
+            label="Webhook events"
+            rows={list.items}
+            rowKey={(entry) => entry.id}
+            columns={[
+              {
+                id: "type",
+                header: "Event type",
+                rowHeader: true,
+                cell: (entry) => entry.event_type,
+              },
+              { id: "id", header: "Event ID", cell: (entry) => <CopyValue value={entry.id} /> },
+              {
+                id: "created",
+                header: "Created",
+                cell: (entry) => <Timestamp value={entry.created_at} />,
+              },
+              {
+                id: "view",
+                header: "Actions",
+                cell: (entry) => (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setSelected(entry.id);
+                    }}
+                  >
+                    Inspect payload
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        )}
+        <LoadMore page={list} />
+      </Resource>
+      {selected !== null && (
+        <SideSheet
+          open
+          side="right"
+          title="Event payload"
+          onClose={() => {
+            setSelected(null);
+          }}
+        >
+          <Resource request={detail}>
+            {detail.data && (
+              <pre className="overflow-auto whitespace-pre-wrap break-all rounded-md border border-owl-border bg-owl-sidebar p-4 font-mono text-xs">
+                {JSON.stringify(detail.data.payload, null, 2)}
+              </pre>
+            )}
+          </Resource>
+        </SideSheet>
+      )}
+    </Section>
+  );
+}
+
+export function WebhookDeliveries({
+  projectId,
+  applicationId,
+  endpointId,
+}: WebhookScope & { readonly endpointId: string }) {
+  const { api, queries } = useUnlocked();
+  const params = { path: { ...appParams(projectId, applicationId).path, endpoint_id: endpointId } };
+  const key = keys.resource(projectId, "application", applicationId, "deliveries", endpointId);
+  const list = usePages(
+    key,
+    (client, signal, cursor) =>
+      read(
+        client.GET(deliveriesPath, { signal, params: { ...params, query: cursorQuery(cursor) } }),
+      ),
+    true,
+    true,
+  );
+  const [selected, setSelected] = useState<string | null>(null);
+  const [replay, setReplay] = useState<{ id: string; attempt: IdempotencyAttempt } | null>(null);
+  const detail = useRead(
+    [...key, selected ?? ""],
+    (client, signal) =>
+      read(
+        client.GET(deliveryPath, {
+          signal,
+          params: { path: { ...params.path, delivery_id: selected ?? "" } },
+        }),
+      ),
+    selected !== null,
+  );
+  return (
+    <Section
+      title="Webhook deliveries"
+      description="Replay enqueues a distinct delivery for the same event and endpoint."
+    >
+      <Resource request={list}>
+        {list.items.length === 0 ? (
+          <NoRows label="deliveries" />
+        ) : (
+          <DataTable<Schema<"WebhookDelivery">>
+            label="Webhook deliveries"
+            rows={list.items}
+            rowKey={(entry) => entry.id}
+            columns={[
+              {
+                id: "id",
+                header: "Delivery",
+                rowHeader: true,
+                cell: (entry) => (
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => {
+                      setSelected(entry.id);
+                    }}
+                  >
+                    {entry.id}
+                  </Button>
+                ),
+              },
+              {
+                id: "status",
+                header: "Status",
+                cell: (entry) => <ResourceStatus value={entry.status} />,
+              },
+              { id: "attempts", header: "Attempts", cell: (entry) => entry.attempts },
+              {
+                id: "next",
+                header: "Next attempt",
+                cell: (entry) => <Timestamp value={entry.next_attempt_at} />,
+              },
+              {
+                id: "replay",
+                header: "Actions",
+                cell: (entry) => (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setReplay({ id: entry.id, attempt: new IdempotencyAttempt() });
+                    }}
+                  >
+                    Replay
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        )}
+        <LoadMore page={list} />
+      </Resource>
+      {selected !== null && (
+        <SideSheet
+          open
+          side="right"
+          title="Delivery details"
+          onClose={() => {
+            setSelected(null);
+          }}
+        >
+          <Resource request={detail}>
+            {detail.data && (
+              <SpecList
+                rows={[
+                  { id: "id", term: "Delivery ID", value: <CopyValue value={detail.data.id} /> },
+                  { id: "event", term: "Event ID", value: detail.data.event_id },
+                  {
+                    id: "status",
+                    term: "Status",
+                    value: <ResourceStatus value={detail.data.status} />,
+                  },
+                  {
+                    id: "http",
+                    term: "Last HTTP status",
+                    value: detail.data.last_http_status ?? "—",
+                  },
+                  { id: "replay", term: "Replay of", value: detail.data.replay_of ?? "—" },
+                ]}
+              />
+            )}
+          </Resource>
+        </SideSheet>
+      )}
+      {replay && (
+        <DecisionDialog
+          decision={{
+            title: "Replay webhook delivery?",
+            label: "Replay delivery",
+            action: async () => {
+              await write(
+                api.POST(`${deliveryPath}/replay`, {
+                  params: { path: { ...params.path, delivery_id: replay.id } },
+                  headers: replay.attempt.headers,
+                }),
+              );
+              await queries.invalidateQueries({ queryKey: key });
+            },
+          }}
+          onClose={() => {
+            setReplay(null);
+          }}
+        />
+      )}
+    </Section>
+  );
+}
