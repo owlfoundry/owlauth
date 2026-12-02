@@ -1,0 +1,123 @@
+import { X } from "lucide-react";
+import { useEffect } from "react";
+import type { ReactNode } from "react";
+
+import { Button } from "./Button";
+
+export type FeedbackTone = "info" | "success" | "warning" | "danger";
+const tones: Record<FeedbackTone, string> = {
+  info: "border-owl-info-border bg-owl-info-soft text-owl-info",
+  success: "border-owl-success-border bg-owl-success-soft text-owl-success",
+  warning: "border-owl-warning-border bg-owl-warning-soft text-owl-warning",
+  danger: "border-owl-danger-border bg-owl-danger-soft text-owl-danger",
+};
+
+export function StatusBadge({
+  label,
+  tone,
+}: {
+  readonly label: string;
+  readonly tone?: FeedbackTone;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-2 rounded-sm border px-2 py-0.5 font-mono text-xs ${tone === undefined ? "border-owl-border bg-owl-sidebar text-owl-muted" : tones[tone]}`}
+    >
+      <span
+        aria-hidden="true"
+        className={`owl-status-dot size-2 shrink-0 bg-current ${tone === "success" ? "rounded-full" : tone === "warning" ? "rotate-45" : ""}`}
+      />
+      {label}
+    </span>
+  );
+}
+
+export function InlineAlert({
+  tone = "info",
+  title,
+  actions,
+  children,
+}: {
+  readonly tone?: FeedbackTone;
+  readonly title?: string;
+  readonly actions?: ReactNode;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <div className={`rounded-md border px-4 py-3 text-sm ${tones[tone]}`}>
+      <div role={tone === "danger" || tone === "warning" ? "alert" : "status"}>
+        {title !== undefined && <p className="font-semibold">{title}</p>}
+        {children}
+      </div>
+      {actions != null && <div className="mt-2 flex flex-wrap gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export interface Toast {
+  readonly id: string;
+  readonly title: string;
+  readonly message?: string;
+  readonly tone?: FeedbackTone;
+  /** Use null for persistent notifications. Errors also require an in-context surface. */
+  readonly durationMs?: number | null;
+}
+
+interface ToastItemProps {
+  readonly toast: Toast;
+  readonly onDismiss: (id: string) => void;
+}
+
+export function ToastItem({ toast, onDismiss }: ToastItemProps) {
+  const { id, durationMs = 6_000, tone = "info", title, message } = toast;
+  useEffect(() => {
+    if (durationMs === null) return;
+    const timer = window.setTimeout(() => {
+      onDismiss(id);
+    }, durationMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [durationMs, id, onDismiss]);
+
+  return (
+    <li
+      className={`pointer-events-auto flex items-start justify-between gap-3 rounded-md border px-4 py-3 shadow-sm ${tones[tone]}`}
+    >
+      <div role="status" aria-atomic="true">
+        <p className="text-sm font-semibold">{title}</p>
+        {message !== undefined && <p className="mt-1 text-sm">{message}</p>}
+      </div>
+      <Button
+        variant="quiet"
+        size="sm"
+        iconOnly
+        aria-label={`Dismiss ${title}`}
+        onClick={() => {
+          onDismiss(id);
+        }}
+      >
+        <X size={16} aria-hidden="true" />
+      </Button>
+    </li>
+  );
+}
+
+export function ToastViewport({
+  toasts,
+  onDismiss,
+}: {
+  readonly toasts: readonly Toast[];
+  readonly onDismiss: (id: string) => void;
+}) {
+  return (
+    <ol
+      aria-label="Notifications"
+      className="pointer-events-none fixed inset-x-4 bottom-4 z-50 grid max-h-[calc(100dvh-2rem)] gap-2 overflow-y-auto sm:left-auto sm:w-96"
+    >
+      {toasts.slice(0, 4).map((toast) => (
+        <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
+      ))}
+    </ol>
+  );
+}

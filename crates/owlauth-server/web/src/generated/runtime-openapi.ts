@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_browser_logout"];
+        get: operations["bootstrapBrowserLogout"];
         put?: never;
         post?: never;
         delete?: never;
@@ -27,7 +27,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_email_magic_confirmation"];
+        get: operations["openEmailMagicLink"];
         put?: never;
         post?: never;
         delete?: never;
@@ -43,7 +43,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_identity_mutation"];
+        get: operations["bootstrapIdentityMutation"];
         put?: never;
         post?: never;
         delete?: never;
@@ -59,7 +59,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_identity_mutation_magic_confirmation"];
+        get: operations["openIdentityProofMagicLink"];
         put?: never;
         post?: never;
         delete?: never;
@@ -75,23 +75,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_hosted_interaction"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/managed-reauthorizations/{interaction}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_hosted_managed_reauthorization"];
+        get: operations["bootstrapInteraction"];
         put?: never;
         post?: never;
         delete?: never;
@@ -107,7 +91,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_liveness"];
+        get: operations["liveness"];
         put?: never;
         post?: never;
         delete?: never;
@@ -123,7 +107,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_project_jwks"];
+        get: operations["getJwks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -139,7 +123,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["complete_provider_callback"];
+        get: operations["providerCallback"];
         put?: never;
         post?: never;
         delete?: never;
@@ -155,7 +139,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_readiness"];
+        get: operations["readiness"];
         put?: never;
         post?: never;
         delete?: never;
@@ -173,7 +157,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["confirm_browser_logout"];
+        post: operations["confirmBrowserLogout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -189,7 +173,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["prepare_browser_logout"];
+        post: operations["prepareBrowserLogout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -203,25 +187,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_public_application_config"];
+        get: operations["getPublicApplicationConfig"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/projects/{project_public_id}/auth/email/magic/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["confirm_email_magic"];
         delete?: never;
         options?: never;
         head?: never;
@@ -237,7 +205,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["exchange_handoff"];
+        post: operations["exchangeHandoff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -253,14 +221,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["confirm_identity_mutation"];
+        post: operations["confirmIdentityMutation"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/proofs/{proof_slot}/email/challenges": {
+    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/challenges": {
         parameters: {
             query?: never;
             header?: never;
@@ -269,14 +237,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["begin_identity_mutation_email_challenge"];
+        post: operations["createIdentityProofEmailChallenge"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/proofs/{proof_slot}/email/link/verify": {
+    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/magic/confirm": {
         parameters: {
             query?: never;
             header?: never;
@@ -285,14 +253,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["verify_identity_mutation_email_link"];
+        post: operations["confirmIdentityProofMagicLink"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/proofs/{proof_slot}/email/otp/verify": {
+    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/otp/verify": {
         parameters: {
             query?: never;
             header?: never;
@@ -301,14 +269,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["verify_identity_mutation_email_otp"];
+        post: operations["verifyIdentityProofOtp"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/proofs/{proof_slot}/method": {
+    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/provider": {
         parameters: {
             query?: never;
             header?: never;
@@ -317,7 +285,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["select_identity_mutation_method"];
+        post: operations["selectIdentityProofProvider"];
         delete?: never;
         options?: never;
         head?: never;
@@ -333,7 +301,23 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["begin_email_challenge"];
+        post: operations["createEmailChallenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/magic/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirmEmailMagicLink"];
         delete?: never;
         options?: never;
         head?: never;
@@ -349,14 +333,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["verify_email_otp"];
+        post: operations["verifyEmailOtp"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/resend": {
+    "/v1/projects/{project_public_id}/auth/interactions/{interaction}/provider": {
         parameters: {
             query?: never;
             header?: never;
@@ -365,39 +349,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["resend_email_challenge"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/select": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["select_email"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/projects/{project_public_id}/auth/interactions/{interaction}/method": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["select_provider"];
+        post: operations["selectProvider"];
         delete?: never;
         options?: never;
         head?: never;
@@ -413,7 +365,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["confirm_session_reuse"];
+        post: operations["reuseBrowserSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -429,23 +381,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["start_login"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/projects/{project_public_id}/auth/managed-reauthorizations/{interaction}/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["start_managed_reauthorization"];
+        post: operations["startLogin"];
         delete?: never;
         options?: never;
         head?: never;
@@ -461,7 +397,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["logout_application_session"];
+        post: operations["logoutSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -477,7 +413,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["refresh_session"];
+        post: operations["refreshSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -491,7 +427,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_current_user"];
+        get: operations["getCurrentUser"];
         put?: never;
         post?: never;
         delete?: never;
@@ -504,200 +440,73 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        BeginEmailChallengeRequest: {
+        BrowserAction: {
             csrf: string;
-            email: string;
-            /** Format: int64 */
-            expected_revision: number;
         };
-        BeginIdentityMutationEmailChallengeRequest: {
+        BrowserLogoutBootstrap: {
             csrf: string;
-            email: string;
-            /** Format: int64 */
-            expected_revision: number;
+            expires_at: string;
+            preparation_id: string;
+            project_name: string;
+            project_public_id: string;
         };
-        BrowserLogoutPreparationResponse: {
+        BrowserLogoutPreparation: {
             expires_at: string;
             hosted_url: string;
         };
-        BrowserLogoutResponse: {
-            csrf: string;
-            expires_at: string;
-            project_id: string;
-            /** Format: int64 */
-            revision: number;
-        };
-        CompletionResponse: {
-            completed: boolean;
-        };
-        ConfirmBrowserLogoutRequest: {
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-        };
-        ConfirmEmailMagicRequest: {
-            challenge_id: string;
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-            /** Format: int32 */
-            generation: number;
-            proof: string;
-            transaction_id: string;
-        };
-        ConfirmHostedIdentityMutationRequest: {
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-        };
-        ConfirmSessionReuseRequest: {
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-        };
-        CredentialPairResponse: {
-            access_token: string;
-            application_id: string;
-            /** Format: int64 */
-            expires_in: number;
-            project_id: string;
-            projection: components["schemas"]["UserProjection"];
-            /** Format: int64 */
-            projection_revision: number;
-            /** Format: int64 */
-            refresh_generation: number;
-            refresh_token: string;
-            session_expires_at: string;
-            session_id: string;
-            token_type: string;
-            user_id: string;
+        BrowserLogoutPrepareRequest: {
+            redirect_uri: string;
         };
         CurrentUserResponse: {
             application_id: string;
             authenticated_at: string;
             project_id: string;
             projection: components["schemas"]["UserProjection"];
-            /** Format: int64 */
-            projection_revision: number;
             session_expires_at: string;
             user_id: string;
         };
-        EmailChallengeAcceptedResponse: {
-            accepted: boolean;
+        EmailChallengeRequest: {
+            csrf: string;
+            email: string;
+            method: components["schemas"]["EmailProofMode"];
+        };
+        EmailChallengeResponse: {
             challenge_id: string;
             expires_at: string;
-            /** Format: int32 */
-            generation: number;
-            proof_modes: components["schemas"]["EmailProofMode"][];
-            /** Format: int64 */
-            revision: number;
         };
         /** @enum {string} */
         EmailProofMode: "otp" | "magic_link";
-        EmailProofResponse: {
-            application_type?: null | components["schemas"]["HostedApplicationType"];
-            completed: boolean;
-            redirect_url?: string | null;
-        };
         HandoffExchangeRequest: {
             application_id: string;
-            handoff: string;
+            handoff_code: string;
             pkce_verifier: string;
-            publishable_key: string;
         };
-        /** @description Minimal response returned by listener liveness and readiness probes. */
         HealthResponse: {
-            /** @description Stable probe status. Successful probes return `ok`. */
-            status: string;
+            status: components["schemas"]["HealthStatus"];
         };
         /** @enum {string} */
-        HostedApplicationType: "web" | "native";
-        HostedIdentityMutationResponse: {
-            /** Format: int64 */
-            revision: number;
-            status: components["schemas"]["HostedIdentityMutationStatus"];
-        };
-        /** @enum {string} */
-        HostedIdentityMutationStatus: "pending_proof" | "ready" | "expired" | "cancelled";
-        HostedInteractionResponse: {
-            application_display_name: string;
+        HealthStatus: "ok" | "unavailable";
+        InteractionBootstrap: {
             application_id: string;
-            application_type: components["schemas"]["HostedApplicationType"];
+            application_name: string;
             csrf: string;
-            email_available: boolean;
             email_proof_modes: components["schemas"]["EmailProofMode"][];
             expires_at: string;
-            pending_email_challenge?: null | components["schemas"]["HostedPendingEmailChallenge"];
-            presentation_hint?: string | null;
-            project_display_name: string;
-            project_id: string;
-            providers: components["schemas"]["HostedProvider"][];
-            /** Format: int64 */
-            revision: number;
+            interaction_id: string;
+            project_name: string;
+            project_public_id: string;
+            providers: components["schemas"]["PublicProvider"][];
             session_reuse_available: boolean;
-            status: components["schemas"]["HostedInteractionStatus"];
+            status: components["schemas"]["InteractionStatus"];
         };
         /** @enum {string} */
-        HostedInteractionStatus: "awaiting_method_selection" | "email_address_entry" | "email_challenge_pending" | "provider_authorization_started" | "provider_exchange_in_progress" | "authenticated" | "handoff_issued" | "completed" | "failed" | "expired";
-        HostedPendingEmailChallenge: {
-            challenge_id: string;
-            expires_at: string;
-            /** Format: int32 */
-            generation: number;
-            proof_modes: components["schemas"]["EmailProofMode"][];
-        };
-        HostedProvider: {
-            display_name: string;
-            key: string;
-            kind: components["schemas"]["ProviderKind"];
-        };
-        /** @enum {string} */
-        IdentityKind: "provider" | "email";
-        IdentityMutationEmailChallengeResponse: {
-            accepted: boolean;
-            challenge_id: string;
-            expires_at: string;
-            /** Format: int32 */
-            generation: number;
-            proof_modes: components["schemas"]["EmailProofMode"][];
-            /** Format: int64 */
-            revision: number;
-        };
-        /** @enum {string} */
-        IdentityMutationMethodKind: "provider" | "email";
-        IdentityMutationMethodResponse: {
-            /** @enum {string} */
-            method_kind: "provider";
-            result: components["schemas"]["NavigationResponse"];
-        } | {
-            /** @enum {string} */
-            method_kind: "email";
-            result: components["schemas"]["IdentityMutationProofStateResponse"];
-        };
-        /** @enum {string} */
-        IdentityMutationProofState: "email_address_entry" | "email_challenge_pending" | "provider_authorization_started" | "provider_exchange_in_progress" | "proved" | "expired";
-        IdentityMutationProofStateResponse: {
-            /** Format: int64 */
-            revision: number;
-            state: components["schemas"]["IdentityMutationProofState"];
-        };
-        /** @enum {string} */
-        JwkCurve: "Ed25519";
-        /** @enum {string} */
-        JwkKeyType: "OKP";
+        InteractionStatus: "started" | "verified" | "consumed" | "cancelled";
         JwksDocument: {
             keys: components["schemas"]["PublicJwk"][];
-            /** Format: int64 */
-            revision: number;
-            /** Format: int64 */
-            signing_epoch: number;
         };
-        /** @enum {string} */
-        JwkUse: "sig";
         LoginStartRequest: {
             application_id: string;
             pkce_challenge: string;
-            presentation_hint?: string | null;
             publishable_key: string;
             redirect_uri: string;
             state: string;
@@ -706,30 +515,63 @@ export interface components {
             expires_at: string;
             hosted_url: string;
         };
+        MagicConfirmRequest: {
+            challenge_id: string;
+            csrf: string;
+            transfer_token: string;
+        };
+        MutationBootstrap: {
+            csrf: string;
+            email_proof_modes: components["schemas"]["EmailProofMode"][];
+            expires_at: string;
+            intent_id: string;
+            kind: components["schemas"]["MutationKind"];
+            project_name: string;
+            project_public_id: string;
+            providers: components["schemas"]["PublicProvider"][];
+            slots: components["schemas"]["MutationSlot"][];
+            status: components["schemas"]["MutationStatus"];
+        };
+        /** @enum {string} */
+        MutationKind: "link" | "unlink" | "merge";
+        MutationResult: {
+            intent_id: string;
+            status: components["schemas"]["MutationStatus"];
+            surviving_user_id?: string | null;
+        };
+        MutationSlot: {
+            id: string;
+            purpose: components["schemas"]["SlotPurpose"];
+            verified: boolean;
+        };
+        MutationSlotResult: {
+            slot: components["schemas"]["MutationSlot"];
+        };
+        /** @enum {string} */
+        MutationStatus: "pending" | "confirmed" | "cancelled";
         NavigationResponse: {
             url: string;
         };
+        OtpVerifyRequest: {
+            challenge_id: string;
+            code: string;
+            csrf: string;
+        };
         /** @enum {string} */
-        ProviderKind: "oidc" | "google" | "github";
+        ProviderKind: "oidc" | "github";
         PublicApplicationConfig: {
-            application_display_name: string;
-            application_public_id: string;
-            /** @description True only while this Runtime can complete the durable email flow. */
-            email_available: boolean;
-            email_magic_link_enabled: boolean;
-            email_otp_enabled: boolean;
-            login_available: boolean;
-            project_display_name: string;
-            project_public_id: string;
+            application_id: string;
+            application_name: string;
+            email_proof_modes: components["schemas"]["EmailProofMode"][];
+            project_id: string;
             providers: components["schemas"]["PublicProvider"][];
-            publishable_keys: string[];
         };
         PublicJwk: {
-            alg: components["schemas"]["SigningAlgorithm"];
-            crv: components["schemas"]["JwkCurve"];
+            alg: string;
+            crv: string;
             kid: string;
-            kty: components["schemas"]["JwkKeyType"];
-            use: components["schemas"]["JwkUse"];
+            kty: string;
+            use: string;
             x: string;
         };
         PublicProvider: {
@@ -739,7 +581,6 @@ export interface components {
         };
         RefreshRequest: {
             application_id: string;
-            publishable_key: string;
             refresh_token: string;
         };
         RuntimeError: {
@@ -747,77 +588,28 @@ export interface components {
             message: string;
             request_id: string;
         };
-        SelectEmailRequest: {
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-        };
-        SelectEmailResponse: {
-            /** Format: int64 */
-            revision: number;
-            status: components["schemas"]["HostedInteractionStatus"];
-        };
-        SelectIdentityMutationMethodRequest: {
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-            /** @description Assertion of the immutable method selected by Control for this exact proof slot. */
-            method_kind: components["schemas"]["IdentityMutationMethodKind"];
-        };
         SelectProviderRequest: {
             csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
             provider_key: string;
         };
+        SessionTokens: {
+            access_token: string;
+            /** Format: int32 */
+            expires_in: number;
+            refresh_token: string;
+            session_expires_at: string;
+            token_type: string;
+        };
         /** @enum {string} */
-        SigningAlgorithm: "EdDSA";
-        StartManagedReauthorizationRequest: {
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-        };
+        SlotPurpose: "existing_identity" | "new_identity";
         UserProjection: {
-            created_at: string;
-            display_name: string | null;
-            locale: string | null;
-            picture_url: string | null;
+            display_name?: string | null;
+            locale?: string | null;
+            picture_url?: string | null;
             /** Format: int64 */
-            projection_revision: number;
-            projection_schema: string;
-            status: string;
-            updated_at: string;
+            revision: number;
             user_id: string;
-            /** Format: int64 */
-            user_revision: number;
-            verified_email: string | null;
-        };
-        VerifyEmailOtpRequest: {
-            challenge_id: string;
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-            /** Format: int32 */
-            generation: number;
-            otp: string;
-        };
-        VerifyIdentityMutationEmailLinkRequest: {
-            challenge_id: string;
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-            /** Format: int32 */
-            generation: number;
-            token: string;
-        };
-        VerifyIdentityMutationEmailOtpRequest: {
-            challenge_id: string;
-            csrf: string;
-            /** Format: int64 */
-            expected_revision: number;
-            /** Format: int32 */
-            generation: number;
-            otp: string;
+            verified_email?: string | null;
         };
     };
     responses: never;
@@ -828,7 +620,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    get_browser_logout: {
+    bootstrapBrowserLogout: {
         parameters: {
             query?: never;
             header?: never;
@@ -839,101 +631,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Hosted browser-logout confirmation HTML */
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["BrowserLogoutBootstrap"];
                     "text/html": string;
                 };
             };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": unknown;
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-        };
-    };
-    get_email_magic_confirmation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                challenge_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Generic fragment-only magic-link confirmation shell */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": unknown;
-                };
-            };
-        };
-    };
-    get_identity_mutation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                intent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Hosted identity-mutation HTML */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -942,6 +650,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -950,15 +668,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": unknown;
-                };
-            };
+            /** @description Conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -967,29 +677,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-        };
-    };
-    get_identity_mutation_magic_confirmation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                challenge_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Generic fragment-only identity-mutation magic-link confirmation shell */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            400: {
+            /** @description Too many requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -997,7 +686,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            404: {
+            /** @description Internal error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1005,184 +695,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": unknown;
-                };
-            };
-        };
-    };
-    get_hosted_interaction: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                interaction: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Hosted Authentication HTML */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": unknown;
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-        };
-    };
-    get_hosted_managed_reauthorization: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                interaction: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Hosted managed-reauthorization HTML */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": unknown;
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-        };
-    };
-    get_liveness: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The listener event loop is responsive */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HealthResponse"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-        };
-    };
-    get_project_jwks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_public_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JwksDocument"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1193,10 +706,458 @@ export interface operations {
             };
         };
     };
-    complete_provider_callback: {
+    openEmailMagicLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+        };
+    };
+    bootstrapIdentityMutation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                intent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutationBootstrap"];
+                    "text/html": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+        };
+    };
+    openIdentityProofMagicLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+        };
+    };
+    bootstrapInteraction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                interaction: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InteractionBootstrap"];
+                    "text/html": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+        };
+    };
+    liveness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Listener is responsive */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    getJwks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_public_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JwksDocument"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+        };
+    };
+    providerCallback: {
         parameters: {
             query: {
-                code: string;
+                code?: string;
+                error?: string;
                 state: string;
             };
             header?: never;
@@ -1208,13 +1169,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to the exact stored Application callback */
+            /** @description Continue in the browser */
             303: {
                 headers: {
+                    Location?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1223,6 +1186,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1231,15 +1204,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
+            /** @description Conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1248,6 +1213,25 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1258,7 +1242,7 @@ export interface operations {
             };
         };
     };
-    get_readiness: {
+    readiness: {
         parameters: {
             query?: never;
             header?: never;
@@ -1267,7 +1251,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The listener can admit business traffic */
+            /** @description Listener is responsive */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1276,16 +1260,7 @@ export interface operations {
                     "application/json": components["schemas"]["HealthResponse"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description A listener-critical dependency is unavailable */
+            /** @description Listener is not ready */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1296,7 +1271,7 @@ export interface operations {
             };
         };
     };
-    confirm_browser_logout: {
+    confirmBrowserLogout: {
         parameters: {
             query?: never;
             header?: never;
@@ -1308,18 +1283,38 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConfirmBrowserLogoutRequest"];
+                "application/json": components["schemas"]["BrowserAction"];
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompletionResponse"];
+                    "application/json": components["schemas"]["NavigationResponse"];
                 };
             };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1328,8 +1323,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Resource not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1337,6 +1332,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1345,39 +1341,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-        };
-    };
-    prepare_browser_logout: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_public_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserLogoutPreparationResponse"];
-                };
-            };
-            401: {
-                headers: {
-                    /** @description Bearer authentication challenge */
-                    "WWW-Authenticate": string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Too many requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1385,6 +1350,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1395,7 +1370,106 @@ export interface operations {
             };
         };
     };
-    get_public_application_config: {
+    prepareBrowserLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_public_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserLogoutPrepareRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserLogoutPreparation"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Credentials are missing or invalid */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+        };
+    };
+    getPublicApplicationConfig: {
         parameters: {
             query: {
                 application_id: string;
@@ -1408,6 +1482,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1416,6 +1491,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicApplicationConfig"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1424,6 +1500,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1432,8 +1518,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1441,6 +1527,25 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1451,65 +1556,7 @@ export interface operations {
             };
         };
     };
-    confirm_email_magic: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_public_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfirmEmailMagicRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EmailProofResponse"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-        };
-    };
-    exchange_handoff: {
+    exchangeHandoff: {
         parameters: {
             query?: never;
             header?: never;
@@ -1524,14 +1571,16 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CredentialPairResponse"];
+                    "application/json": components["schemas"]["SessionTokens"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1540,8 +1589,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1549,6 +1598,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1557,6 +1616,25 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1567,7 +1645,7 @@ export interface operations {
             };
         };
     };
-    confirm_identity_mutation: {
+    confirmIdentityMutation: {
         parameters: {
             query?: never;
             header?: never;
@@ -1579,18 +1657,20 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConfirmHostedIdentityMutationRequest"];
+                "application/json": components["schemas"]["BrowserAction"];
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HostedIdentityMutationResponse"];
+                    "application/json": components["schemas"]["MutationResult"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1599,6 +1679,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1607,6 +1697,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1615,8 +1706,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1624,7 +1715,26 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            409: {
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1634,31 +1744,33 @@ export interface operations {
             };
         };
     };
-    begin_identity_mutation_email_challenge: {
+    createIdentityProofEmailChallenge: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 intent: string;
                 project_public_id: string;
-                proof_slot: string;
+                slot: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BeginIdentityMutationEmailChallengeRequest"];
+                "application/json": components["schemas"]["EmailChallengeRequest"];
             };
         };
         responses: {
+            /** @description Success */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IdentityMutationEmailChallengeResponse"];
+                    "application/json": components["schemas"]["EmailChallengeResponse"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1667,6 +1779,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1675,6 +1797,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1683,8 +1806,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1692,7 +1815,26 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            409: {
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1702,31 +1844,33 @@ export interface operations {
             };
         };
     };
-    verify_identity_mutation_email_link: {
+    confirmIdentityProofMagicLink: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 intent: string;
                 project_public_id: string;
-                proof_slot: string;
+                slot: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["VerifyIdentityMutationEmailLinkRequest"];
+                "application/json": components["schemas"]["MagicConfirmRequest"];
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IdentityMutationProofStateResponse"];
+                    "application/json": components["schemas"]["MutationSlotResult"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1735,6 +1879,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1743,6 +1897,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1751,8 +1906,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1760,7 +1915,26 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            409: {
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1770,31 +1944,33 @@ export interface operations {
             };
         };
     };
-    verify_identity_mutation_email_otp: {
+    verifyIdentityProofOtp: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 intent: string;
                 project_public_id: string;
-                proof_slot: string;
+                slot: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["VerifyIdentityMutationEmailOtpRequest"];
+                "application/json": components["schemas"]["OtpVerifyRequest"];
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IdentityMutationProofStateResponse"];
+                    "application/json": components["schemas"]["MutationSlotResult"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1803,6 +1979,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1811,6 +1997,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1819,8 +2006,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1828,7 +2015,26 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            409: {
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1838,31 +2044,33 @@ export interface operations {
             };
         };
     };
-    select_identity_mutation_method: {
+    selectIdentityProofProvider: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 intent: string;
                 project_public_id: string;
-                proof_slot: string;
+                slot: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SelectIdentityMutationMethodRequest"];
+                "application/json": components["schemas"]["SelectProviderRequest"];
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IdentityMutationMethodResponse"];
+                    "application/json": components["schemas"]["NavigationResponse"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1871,6 +2079,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1879,6 +2097,7 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1887,8 +2106,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1896,7 +2115,26 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            409: {
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1906,7 +2144,7 @@ export interface operations {
             };
         };
     };
-    begin_email_challenge: {
+    createEmailChallenge: {
         parameters: {
             query?: never;
             header?: never;
@@ -1918,18 +2156,20 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BeginEmailChallengeRequest"];
+                "application/json": components["schemas"]["EmailChallengeRequest"];
             };
         };
         responses: {
+            /** @description Success */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EmailChallengeAcceptedResponse"];
+                    "application/json": components["schemas"]["EmailChallengeResponse"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1938,6 +2178,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1946,8 +2196,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Resource not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1955,7 +2205,35 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1965,7 +2243,7 @@ export interface operations {
             };
         };
     };
-    verify_email_otp: {
+    confirmEmailMagicLink: {
         parameters: {
             query?: never;
             header?: never;
@@ -1977,18 +2255,20 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["VerifyEmailOtpRequest"];
+                "application/json": components["schemas"]["MagicConfirmRequest"];
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EmailProofResponse"];
+                    "application/json": components["schemas"]["NavigationResponse"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1997,6 +2277,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2005,8 +2295,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Resource not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2014,7 +2304,35 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2024,7 +2342,7 @@ export interface operations {
             };
         };
     };
-    resend_email_challenge: {
+    verifyEmailOtp: {
         parameters: {
             query?: never;
             header?: never;
@@ -2036,77 +2354,38 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BeginEmailChallengeRequest"];
+                "application/json": components["schemas"]["OtpVerifyRequest"];
             };
         };
         responses: {
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EmailChallengeAcceptedResponse"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-        };
-    };
-    select_email: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                interaction: string;
-                project_public_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SelectEmailRequest"];
-            };
-        };
-        responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SelectEmailResponse"];
+                    "application/json": components["schemas"]["NavigationResponse"];
                 };
             };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2115,8 +2394,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Resource not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2124,7 +2403,35 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2134,7 +2441,7 @@ export interface operations {
             };
         };
     };
-    select_provider: {
+    selectProvider: {
         parameters: {
             query?: never;
             header?: never;
@@ -2150,6 +2457,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2158,6 +2466,7 @@ export interface operations {
                     "application/json": components["schemas"]["NavigationResponse"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2166,6 +2475,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2174,8 +2493,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Resource not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2183,7 +2502,35 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2193,7 +2540,7 @@ export interface operations {
             };
         };
     };
-    confirm_session_reuse: {
+    reuseBrowserSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -2205,10 +2552,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ConfirmSessionReuseRequest"];
+                "application/json": components["schemas"]["BrowserAction"];
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2217,6 +2565,25 @@ export interface operations {
                     "application/json": components["schemas"]["NavigationResponse"];
                 };
             };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Browser context is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2225,8 +2592,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Resource not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2234,7 +2601,35 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2244,7 +2639,7 @@ export interface operations {
             };
         };
     };
-    start_login: {
+    startLogin: {
         parameters: {
             query?: never;
             header?: never;
@@ -2259,6 +2654,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Success */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -2267,6 +2663,7 @@ export interface operations {
                     "application/json": components["schemas"]["LoginStartResponse"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2275,6 +2672,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Resource not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2283,8 +2690,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2292,6 +2699,25 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2302,66 +2728,7 @@ export interface operations {
             };
         };
     };
-    start_managed_reauthorization: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                interaction: string;
-                project_public_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartManagedReauthorizationRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NavigationResponse"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RuntimeError"];
-                };
-            };
-        };
-    };
-    logout_application_session: {
+    logoutSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -2372,26 +2739,34 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: {
+            /** @description Success */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompletionResponse"];
+                    "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Credentials are missing or invalid */
             401: {
                 headers: {
-                    /** @description Bearer authentication challenge */
-                    "WWW-Authenticate": string;
+                    "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2399,6 +2774,43 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2409,7 +2821,7 @@ export interface operations {
             };
         };
     };
-    refresh_session: {
+    refreshSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -2424,14 +2836,16 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CredentialPairResponse"];
+                    "application/json": components["schemas"]["SessionTokens"];
                 };
             };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2440,8 +2854,8 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2449,6 +2863,16 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2457,6 +2881,25 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -2467,7 +2910,7 @@ export interface operations {
             };
         };
     };
-    get_current_user: {
+    getCurrentUser: {
         parameters: {
             query?: never;
             header?: never;
@@ -2478,6 +2921,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Success */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2486,18 +2930,27 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentUserResponse"];
                 };
             };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Credentials are missing or invalid */
             401: {
                 headers: {
-                    /** @description Bearer authentication challenge */
-                    "WWW-Authenticate": string;
+                    "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
-            /** @description The request exceeded the Runtime listener time budget */
-            408: {
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2505,6 +2958,43 @@ export interface operations {
                     "application/json": components["schemas"]["RuntimeError"];
                 };
             };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeError"];
+                };
+            };
+            /** @description Temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

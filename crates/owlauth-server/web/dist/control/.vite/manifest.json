@@ -1,11 +1,23 @@
 {
+  "../../../node_modules/.pnpm/@fontsource-variable+inter@5.3.0/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2": {
+    "file": "assets/control-Dx4kXJAl.woff2",
+    "src": "../../../node_modules/.pnpm/@fontsource-variable+inter@5.3.0/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"
+  },
+  "../../../node_modules/.pnpm/@fontsource-variable+jetbrains-mono@5.3.0/node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2": {
+    "file": "assets/control-B9CIFXIH.woff2",
+    "src": "../../../node_modules/.pnpm/@fontsource-variable+jetbrains-mono@5.3.0/node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"
+  },
   "src/control/main.tsx": {
-    "file": "assets/control-IsQYFkbw.js",
+    "file": "assets/control-CR8Xh1bn.js",
     "name": "main",
     "src": "src/control/main.tsx",
     "isEntry": true,
     "css": [
-      "assets/control-B1J_rydp.css"
+      "assets/control-DQ_Pu-Sf.css"
+    ],
+    "assets": [
+      "assets/control-Dx4kXJAl.woff2",
+      "assets/control-B9CIFXIH.woff2"
     ]
   }
 }

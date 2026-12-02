@@ -15,7 +15,6 @@ const MIME = new Map([
 ]);
 const TEXT_EXTENSIONS = new Set([".css", ".js", ".json", ".svg"]);
 const FORBIDDEN_JAVASCRIPT = [
-  ["source map", /(?:sourceMappingURL|sourceURL)\s*=/u],
   ["inline data program", /(?:text|application)\/javascript\s*;\s*base64/iu],
   ["string-to-code API", /\b(?:eval|Function)\s*\(/u],
   ["worker API", /\b(?:SharedWorker|Worker)\s*\(|serviceWorker\s*\.\s*register/u],
@@ -71,87 +70,118 @@ function collectClosure(manifest, plane) {
     typeof manifest === "object" && manifest !== null && !Array.isArray(manifest),
     `${plane} Vite manifest must be an object`,
   );
-  const records = Object.entries(manifest);
-  const entries = records.filter(([, record]) => record?.isEntry === true);
+  const records = new Map(Object.entries(manifest));
+  const entries = [];
+  for (const [key, record] of records) {
+    invariant(
+      record !== null && typeof record === "object" && !Array.isArray(record),
+      `${plane} invalid manifest record: ${key}`,
+    );
+    invariant(
+      record.isEntry === undefined || typeof record.isEntry === "boolean",
+      `${plane} invalid isEntry flag: ${key}`,
+    );
+    invariant(
+      record.isDynamicEntry === undefined || record.isDynamicEntry === false,
+      `${plane} dynamic imports are not admitted: ${key}`,
+    );
+    for (const field of ["css", "assets", "imports", "dynamicImports"]) {
+      invariant(
+        record[field] === undefined ||
+          (Array.isArray(record[field]) &&
+            record[field].every((value) => typeof value === "string" && value.length > 0)),
+        `${plane} invalid manifest ${field}: ${key}`,
+      );
+    }
+    invariant(!record.dynamicImports?.length, `${plane} dynamic imports are not admitted: ${key}`);
+    if (record.isEntry) entries.push(key);
+  }
+
+  const entryKey = `src/${plane}/main.tsx`;
   invariant(
-    entries.length === 1,
-    `${plane} Vite manifest must contain exactly one entry; found ${entries.length}`,
+    entries.length === 1 && entries[0] === entryKey,
+    `${plane} Vite manifest must contain exactly one entry at ${entryKey}`,
   );
 
-  const [entryKey, entryRecord] = entries[0];
-  invariant(
-    entryKey === `src/${plane}/main.tsx`,
-    `${plane} manifest entry key is unexpected: ${entryKey}`,
-  );
+  const active = new Set();
   const visited = new Set();
   const files = new Set();
-  const scripts = [];
-  const stylesheets = [];
+  const scripts = new Set();
+  const stylesheets = new Set();
 
-  function visit(key) {
-    invariant(!visited.has(key), `${plane} manifest contains a repeated or cyclic import: ${key}`);
-    const record = manifest[key];
+  function ownedFile(value) {
+    const file = canonicalRelativeFile(value, `${plane} emitted file`);
+    const prefix = `assets/${plane}-`;
     invariant(
-      typeof record === "object" && record !== null && !Array.isArray(record),
-      `${plane} manifest references a missing record: ${key}`,
-    );
-    visited.add(key);
-    invariant(
-      !Array.isArray(record.dynamicImports) || record.dynamicImports.length === 0,
-      `${plane} dynamic imports are not admitted`,
-    );
-
-    const file = canonicalRelativeFile(record.file, `${plane} emitted file`);
-    invariant(
-      file.startsWith(`assets/${plane}-`),
+      file.startsWith(prefix),
       `${plane} manifest names a cross-plane or unowned file: ${file}`,
     );
-    invariant(!files.has(file), `${plane} manifest contains duplicate output file: ${file}`);
+    invariant(!file.endsWith(".map"), `Source map is forbidden: ${file}`);
+    invariant(
+      /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/u.test(file.slice(prefix.length)),
+      `Asset is not fingerprinted: ${file}`,
+    );
+    return file;
+  }
+
+  function visit(key) {
+    invariant(!active.has(key), `${plane} manifest contains a cyclic import: ${key}`);
+    if (visited.has(key)) return;
+    const record = records.get(key);
+    invariant(record !== undefined, `${plane} manifest references a missing record: ${key}`);
+    active.add(key);
+
+    const file = ownedFile(record.file);
+    invariant(file.endsWith(".js"), `${plane} manifest chunk is not JavaScript: ${file}`);
+    invariant(!scripts.has(file), `${plane} manifest contains a duplicate chunk file: ${file}`);
     files.add(file);
-    scripts.push(file);
+    scripts.add(file);
 
     for (const css of record.css ?? []) {
-      const cssFile = canonicalRelativeFile(css, `${plane} CSS file`);
-      invariant(
-        cssFile.startsWith(`assets/${plane}-`),
-        `${plane} manifest names a cross-plane CSS file: ${cssFile}`,
-      );
-      invariant(
-        !files.has(cssFile),
-        `${plane} manifest contains duplicate output file: ${cssFile}`,
-      );
+      const cssFile = ownedFile(css);
+      invariant(cssFile.endsWith(".css"), `${plane} manifest stylesheet is not CSS: ${cssFile}`);
       files.add(cssFile);
-      stylesheets.push(cssFile);
+      stylesheets.add(cssFile);
     }
     for (const asset of record.assets ?? []) {
-      const assetFile = canonicalRelativeFile(asset, `${plane} asset file`);
+      const assetFile = ownedFile(asset);
       invariant(
-        assetFile.startsWith(`assets/${plane}-`),
-        `${plane} manifest names a cross-plane asset: ${assetFile}`,
-      );
-      invariant(
-        !files.has(assetFile),
-        `${plane} manifest contains duplicate output file: ${assetFile}`,
+        !assetFile.endsWith(".js"),
+        `${plane} JavaScript must be declared as a chunk: ${assetFile}`,
       );
       files.add(assetFile);
     }
     for (const imported of record.imports ?? []) visit(imported);
+    active.delete(key);
+    visited.add(key);
   }
 
   visit(entryKey);
-  invariant(visited.size === records.length, `${plane} manifest contains unreachable records`);
-  return { entry: entryRecord.file, files: [...files].sort(), scripts, stylesheets };
+  // Vite emits metadata-only records for CSS assets already reached through a chunk.
+  for (const [key, record] of records) {
+    if (visited.has(key)) continue;
+    const file = ownedFile(record.file);
+    invariant(
+      files.has(file) &&
+        !file.endsWith(".js") &&
+        !record.imports?.length &&
+        !record.css?.length &&
+        !record.assets?.length,
+      `${plane} manifest contains an unreachable record: ${key}`,
+    );
+  }
+  return {
+    entry: records.get(entryKey).file,
+    files: [...files].sort(),
+    scripts: [...scripts],
+    stylesheets: [...stylesheets],
+  };
 }
 
 function validateFileContent(relative, bytes) {
   const extension = path.posix.extname(relative);
   const mime = MIME.get(extension);
   invariant(mime !== undefined, `No reviewed MIME mapping for ${relative}`);
-  invariant(!relative.endsWith(".map"), `Source map is forbidden: ${relative}`);
-  invariant(
-    /-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/u.test(relative),
-    `Asset is not fingerprinted: ${relative}`,
-  );
   if (TEXT_EXTENSIONS.has(extension)) {
     const text = bytes.toString("utf8");
     invariant(
@@ -159,6 +189,10 @@ function validateFileContent(relative, bytes) {
       `Text asset is not valid UTF-8: ${relative}`,
     );
     invariant(!text.includes("\u0000"), `Text asset contains NUL: ${relative}`);
+    invariant(
+      !/(?:sourceMappingURL|sourceURL)\s*=/u.test(text),
+      `Source map is forbidden: ${relative}`,
+    );
     if (extension === ".js") {
       for (const [description, pattern] of FORBIDDEN_JAVASCRIPT) {
         invariant(!pattern.test(text), `${relative} contains forbidden ${description}`);

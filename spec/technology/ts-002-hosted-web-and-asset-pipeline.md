@@ -14,8 +14,8 @@
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | UI language and library | strict TypeScript and React 19                                                                                                    |
 | Routing                 | no general Runtime router initially; React Router 8 Declarative mode for the Console with explicit `basename`                     |
-| Forms and state         | semantic native forms, application-owned hooks and bounded state machines; no default form, server-cache, or global-state library |
-| Styling                 | external CSS Modules plus CSS custom properties                                                                                   |
+| Forms and state         | semantic native forms, plane-local React Hook Form 7 and TanStack Query 5 where appropriate; application-owned protocol state |
+| Styling                 | external Tailwind CSS 4, shared semantic CSS tokens, and self-hosted Latin variable fonts                                                                                   |
 | Build                   | Vite 8 with two explicit configs, entry graphs, output roots, and manifests                                                       |
 | Browser client          | separate OpenAPI 3.1 documents; `openapi-typescript` 7 type generation plus `openapi-fetch` 0.17                                  |
 | Binary embedding        | two `rust-embed` 8 derive types with embedding enabled in debug/test/release and an OwlAuth-owned Axum adapter                    |
@@ -35,7 +35,7 @@ shared  -> neither plane
 
 React is used only as a browser UI library. OwlAuth does not select React Server Components, React/Router framework mode, SSR, Server Actions as a server protocol, or a Node.js production runtime. The Runtime Hosted UI starts without a general router. The Console uses only React Router Declarative mode below its configured `console/` base.
 
-CSS-in-JS, inline style attributes, Tailwind as the base system, raw HTML sinks, runtime template compilation, remote imports, third-party executable/style/font assets, workers, service workers, and runtime plugins are outside the selected profile. React Hook Form, TanStack Query, Redux, MSW, or another form/cache/global-state/mock dependency requires evidence from implemented workflow complexity and an explicit dependency review; none is selected speculatively.
+Tailwind scans only the owning plane and shared source for each build. Inter and JetBrains Mono are bundled as same-origin, fingerprinted Latin weight fonts; shared icons are rendered as local SVG components. CSS-in-JS, inline style attributes, raw HTML sinks, runtime template compilation, remote assets and imports, workers, service workers, and runtime plugins are outside the selected profile. Forms and query state stay plane-local, never own protocol decisions, and never persist credentials or cache Control operator keys. Redux, MSW, and browser-persisted query caches are not selected.
 
 ### Plane-specific contracts and clients
 
@@ -51,14 +51,14 @@ Hosted Web MUST NOT import or bundle the independently versioned `@owlauth/clien
 
 ### Vite manifest and public-base contract
 
-Each Vite build has exactly one custom JavaScript entry and writes to a plane-owned output root with its own `.vite/manifest.json`; this is not one multi-page build that may extract shared chunks. Vite-authored development HTML is not shipped. Rust follows the entry's transitive manifest `imports` and `css` closure and generates the production shell with only external module, preload, and stylesheet references.
+Each Vite build has exactly one custom JavaScript entry and writes to a plane-owned output root with its own `.vite/manifest.json`; this is not one multi-page build that may extract shared chunks. Vite-authored development HTML is not shipped. The postbuild step follows the entry's transitive `imports`, `css`, and `assets`, deduplicating Vite metadata records for files already in the closure. Rust renders the production shell using only eager external module, preload, and stylesheet references; the full closure also allowlists assets fetched on demand, such as fonts.
 
 Build output uses relocatable relative asset references. Rust prepends only the validated immutable configured plane base to normalized manifest paths. It does not infer an authority or prefix from `Host`, forwarding headers, browser location heuristics, or build-time deployment environment. It emits no `<base>` and no inline runtime-configuration script. A fixed safe meta field may communicate the non-secret configured base path to client code. In addition, an eligible no-store Runtime top-level document MAY attach the exact bounded server-authored Hosted bootstrap through allowlisted, attribute-escaped, non-executable meta fields; this contextual document is not part of the executable asset closure.
 
 A repository-owned deterministic postbuild step consumes each Vite manifest and emits a versioned normalized server manifest. It MUST:
 
 - prove exactly one plane entry and a closed set of relative canonical files below that plane's output root;
-- reject absolute URLs, authority, traversal, encoded separators, backslashes, queries/fragments, missing or duplicate files, MIME disagreement, cross-plane names/imports, source maps, unlisted output, and runtime-remote code;
+- reject absolute URLs, authority, traversal, encoded separators, backslashes, queries/fragments, missing files, duplicate normalized paths, MIME disagreement, cross-plane names/imports, source maps, unlisted output, and runtime-remote code;
 - reject inline handlers/styles, string-to-code APIs, worker/service-worker registration, and other output forbidden by spec 09; and
 - record the canonical asset MIME, byte length, and digest needed for embedding and validation.
 

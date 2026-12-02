@@ -1,0 +1,216 @@
+/* Import only the Latin weight files; the package-level styles include every subset. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2")
+    format("woff2");
+}
+
+:root {
+  --owl-canvas: #f7faf9;
+  --owl-sidebar: #f1f5f3;
+  --owl-surface: #ffffff;
+  --owl-surface-subtle: #f7faf9;
+  --owl-surface-hover: #edf4f1;
+  --owl-border: #d6e1dd;
+  --owl-border-strong: #83978f;
+  --owl-ink: #13201c;
+  --owl-muted: #4f625b;
+  --owl-subtle: #586a63;
+  --owl-accent: #0f766e;
+  --owl-accent-hover: #0b5f59;
+  --owl-accent-soft: #dff4ef;
+  --owl-accent-border: #99d5cc;
+  --owl-danger: #b42318;
+  --owl-danger-soft: #fff1f0;
+  --owl-danger-border: #e6a6a1;
+  --owl-warning: #7a5200;
+  --owl-warning-soft: #fff8e1;
+  --owl-warning-border: #dfc477;
+  --owl-info: #175cd3;
+  --owl-info-soft: #eff6ff;
+  --owl-info-border: #9fc3f5;
+  --owl-success: #067647;
+  --owl-success-soft: #ecfdf3;
+  --owl-success-border: #8ccab0;
+}
+
+@theme {
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+@theme inline {
+  --color-owl-canvas: var(--owl-canvas);
+  --color-owl-sidebar: var(--owl-sidebar);
+  --color-owl-surface: var(--owl-surface);
+  --color-owl-surface-subtle: var(--owl-surface-subtle);
+  --color-owl-surface-hover: var(--owl-surface-hover);
+  --color-owl-border: var(--owl-border);
+  --color-owl-border-strong: var(--owl-border-strong);
+  --color-owl-ink: var(--owl-ink);
+  --color-owl-muted: var(--owl-muted);
+  --color-owl-subtle: var(--owl-subtle);
+  --color-owl-accent: var(--owl-accent);
+  --color-owl-accent-hover: var(--owl-accent-hover);
+  --color-owl-accent-soft: var(--owl-accent-soft);
+  --color-owl-accent-border: var(--owl-accent-border);
+  --color-owl-danger: var(--owl-danger);
+  --color-owl-danger-soft: var(--owl-danger-soft);
+  --color-owl-danger-border: var(--owl-danger-border);
+  --color-owl-warning: var(--owl-warning);
+  --color-owl-warning-soft: var(--owl-warning-soft);
+  --color-owl-warning-border: var(--owl-warning-border);
+  --color-owl-info: var(--owl-info);
+  --color-owl-info-soft: var(--owl-info-soft);
+  --color-owl-info-border: var(--owl-info-border);
+  --color-owl-success: var(--owl-success);
+  --color-owl-success-soft: var(--owl-success-soft);
+  --color-owl-success-border: var(--owl-success-border);
+}
+
+@layer base {
+  body {
+    background: var(--owl-canvas);
+    color: var(--owl-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--owl-accent);
+    outline-offset: 2px;
+  }
+
+  body:has(dialog[open]) {
+    overflow: hidden;
+  }
+}
+
+@layer components {
+  .owl-technical-grid {
+    background-color: var(--owl-canvas);
+    background-image:
+      linear-gradient(rgb(131 151 143 / 13%) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(131 151 143 / 13%) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  .owl-marker-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--owl-muted);
+    font: 600 0.72rem/1.4 var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .owl-marker-label::before {
+    flex: 0 0 7px;
+    height: 7px;
+    border: 1px solid var(--owl-accent);
+    content: "";
+  }
+
+  .owl-plate-mark {
+    width: fit-content;
+    padding: 5px;
+    background:
+      conic-gradient(from 90deg at 1px 1px, transparent 25%, var(--owl-accent) 0) top left,
+      conic-gradient(from 180deg at calc(100% - 1px) 1px, transparent 25%, var(--owl-accent) 0) top
+        right,
+      conic-gradient(from 0deg at 1px calc(100% - 1px), transparent 25%, var(--owl-accent) 0) bottom
+        left,
+      conic-gradient(
+          from 270deg at calc(100% - 1px) calc(100% - 1px),
+          transparent 25%,
+          var(--owl-accent) 0
+        )
+        bottom right;
+    background-repeat: no-repeat;
+    background-size: 7px 7px;
+  }
+
+  .owl-dialog {
+    --owl-dialog-width: 34rem;
+    position: fixed;
+    inset: 0;
+    width: min(var(--owl-dialog-width), calc(100% - 2rem));
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--owl-border-strong);
+    border-radius: 0.5rem;
+    background: var(--owl-surface);
+    color: var(--owl-ink);
+  }
+
+  .owl-dialog[data-size="sm"] {
+    --owl-dialog-width: 26rem;
+  }
+
+  .owl-dialog[data-size="lg"] {
+    --owl-dialog-width: 52rem;
+  }
+
+  .owl-dialog::backdrop {
+    background: rgb(19 32 28 / 42%);
+    backdrop-filter: blur(2px);
+  }
+
+  .owl-dialog[data-side] {
+    width: min(var(--owl-dialog-width), 100%);
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .owl-dialog[data-side="left"] {
+    inset-inline-end: auto;
+  }
+
+  .owl-dialog[data-side="right"] {
+    inset-inline-start: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .owl-spinner {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
+
+  .owl-dialog {
+    border-color: CanvasText;
+  }
+
+  .owl-dialog::backdrop {
+    backdrop-filter: none;
+  }
+
+  .owl-plate-mark {
+    outline: 1px solid CanvasText;
+  }
+
+  .owl-status-dot,
+  .owl-switch-thumb {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

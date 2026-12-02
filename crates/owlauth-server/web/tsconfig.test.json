@@ -6,5 +6,9 @@
     "types": ["vitest/globals", "@testing-library/jest-dom"]
   },
   "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test-setup.ts"],
-  "references": [{ "path": "./tsconfig.runtime.json" }, { "path": "./tsconfig.control.json" }]
+  "references": [
+    { "path": "./tsconfig.runtime.json" },
+    { "path": "./tsconfig.control.json" },
+    { "path": "./tsconfig.shared.json" }
+  ]
 }

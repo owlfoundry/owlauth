@@ -1,26 +1,38 @@
 {
   "schemaVersion": 1,
   "plane": "control",
-  "entry": "assets/control-IsQYFkbw.js",
+  "entry": "assets/control-CR8Xh1bn.js",
   "scripts": [
-    "assets/control-IsQYFkbw.js"
+    "assets/control-CR8Xh1bn.js"
   ],
   "stylesheets": [
-    "assets/control-B1J_rydp.css"
+    "assets/control-DQ_Pu-Sf.css"
   ],
-  "assetSetSha256": "23c0c77a960df4d87d3fc5551b2d16b91e1d58c6874c6ec0ce7e3a3bbf74bd27",
+  "assetSetSha256": "1f4b40eea82e9a52a9469af5dc341bb4809d08dfbf6b86da3e2304cdb56dfbea",
   "files": [
     {
-      "path": "assets/control-B1J_rydp.css",
-      "mime": "text/css; charset=utf-8",
-      "bytes": 31289,
-      "sha256": "c1fc7240bee9c2baca5da1153494dac6f5d6d9dbf0ea56178b9035c4bdf25132"
+      "path": "assets/control-B9CIFXIH.woff2",
+      "mime": "font/woff2",
+      "bytes": 40404,
+      "sha256": "18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e"
     },
     {
-      "path": "assets/control-IsQYFkbw.js",
+      "path": "assets/control-CR8Xh1bn.js",
       "mime": "text/javascript; charset=utf-8",
-      "bytes": 491316,
-      "sha256": "4c1f13c0d94b8e4aff6eb2214766abf0a98e23cf7a266589825197291f366f32"
+      "bytes": 191121,
+      "sha256": "e99a8b026a637e6fab6b02d9728e3a4d0ad184c0baa60fead96cf867ec3635fc"
+    },
+    {
+      "path": "assets/control-DQ_Pu-Sf.css",
+      "mime": "text/css; charset=utf-8",
+      "bytes": 20111,
+      "sha256": "874dabaf269bcd1d5e4a82a5692db3539b6603ac07137ca99a7262b0750656b8"
+    },
+    {
+      "path": "assets/control-Dx4kXJAl.woff2",
+      "mime": "font/woff2",
+      "bytes": 48256,
+      "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62"
     }
   ]
 }
