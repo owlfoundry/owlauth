@@ -1,100 +1,49 @@
 # OwlAuth
 
-OwlAuth is a self-hostable authentication and identity service for applications. It provides hosted sign-in, upstream OIDC providers, passwordless email, sessions, tokens, user management, and SDKs from one deployment.
+OwlAuth is self-hosted authentication and identity infrastructure backed by PostgreSQL. Related Applications can share a Project user directory and use GitHub, OIDC, or passwordless email for sign-in. The Runtime handles login, sessions, JWTs, and identity proof. Application backends use a Project-key API for identity reads and token introspection. Operators administer Projects, keys, SMTP, and signed webhooks through Control.
 
-> **Beta:** OwlAuth is pre-1.0. APIs and deployment requirements may change.
+The v1 backend, Control CLI, and TypeScript, Python, and Rust Runtime SDKs are implemented. The Hosted Auth UI and Control Console are being rebuilt against the v1 OpenAPI contracts. OwlAuth remains Beta. The v1 baseline is for a fresh database, not an in-place upgrade from v0. Your application owns product authorization, including memberships, roles, billing, and resource access.
 
-## Features
+## Run locally
 
-- Isolated Projects with shared users across related Applications
-- GitHub, Google, and custom OIDC sign-in
-- Passwordless email with OTP and magic links
-- Hosted authentication pages and a management console
-- Project-scoped sessions, refresh tokens, JWTs, and signing-key rotation
-- User disable/re-enable, identity linking, and managed profile synchronization
-- Revisioned user projections and signed webhooks
-- TypeScript, Python, and Rust SDKs
-- Self-hosted PostgreSQL authority with no external cache dependency
+Install Rust, Node.js, `pnpm`, `uv`, Docker, and Docker Compose. From a new checkout:
 
-OwlAuth handles authentication. Your application remains responsible for product authorization such as organizations, memberships, roles, billing, and resource access.
-
-## Quick start
-
-Requirements: Rust, Node.js, Python, `uv`, `pnpm`, Docker, and Docker Compose.
-
-```bash
+```sh
 make install
 cp .env.example .env
 make dev
 ```
 
-The default development URLs are:
+Auth listens on port `8080` and Control on `8081` by default. Check `/ready` on both. Use the [getting started guide](docs/guide/getting-started.md) to create a Project and Application with the CLI. The example keys are public and only for disposable development. Stop the process and run `make dev-down` when finished.
 
-- Hosted authentication: <http://127.0.0.1:8080/auth/>
-- Management console: <http://127.0.0.1:8081/console/>
-- Auth readiness: <http://127.0.0.1:8080/ready>
+## Integrate
 
-The development Control key is the `OWLAUTH_CONTROL_API_KEY` value in `.env`. The example keys are public test values and must not be used outside disposable local environments.
+- [Deployment](docs/guide/deployment.md) and [security](docs/guide/security.md)
+- [Architecture and API boundaries](docs/guide/architecture.md)
+- [Runtime SDKs](docs/guide/sdks.md): `@owlauth/client` (TypeScript), `owlauth-client` (Python and Rust)
+- [CLI and remote Control MCP](docs/guide/agent-integrations.md), and the [CLI command guide](crates/owlauth-cli/README.md)
+- [Building a SaaS](docs/guide/building-saas.md): Server API reads and webhook consumers
+- [Server specification](spec/README.md), [SDK specification](sdks/spec/README.md), and [contribution guide](CONTRIBUTING.md)
 
-Stop the server with `Ctrl-C`, then remove the development services with:
+## Development targets
 
-```bash
-make dev-down
-```
-
-## Documentation
-
-- [User and deployment documentation](https://owlauth-docs.owlfoundry.org)
-- [Getting started](docs/guide/getting-started.md)
-- [Deployment](docs/guide/deployment.md)
-- [Architecture](docs/guide/architecture.md)
-- [Security](docs/guide/security.md)
-- [SDKs](docs/guide/sdks.md)
-- [CLI and agent integrations](docs/guide/agent-integrations.md)
-- [Building a SaaS with OwlAuth](docs/guide/building-saas.md)
-- [Contributing](CONTRIBUTING.md)
-
-Detailed design and protocol decisions live in [`spec/`](spec/README.md) and [`sdks/spec/`](sdks/spec/README.md).
-
-## Development
-
-Run the standard repository checks:
-
-```bash
-make check
-make test
-make build
-```
-
-Useful additional targets:
-
-```bash
-make web-e2e
-make package-check
-make test-containers
-```
-
-Container-backed Rust tests skip locally when Docker is unavailable; CI requires them.
-
-## CLI
-
-Unix-like systems:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/owlfoundry/owlauth/main/scripts/install.sh | sh
-```
-
-Windows PowerShell:
-
-```powershell
-irm https://raw.githubusercontent.com/owlfoundry/owlauth/main/scripts/install.ps1 | iex
-```
-
-See the [CLI guide](docs/guide/agent-integrations.md) for profiles, authentication, and update behavior.
-
-## Packages
-
-OwlAuth publishes the server and CLI as Rust crates, the server image at `ghcr.io/owlfoundry/owlauth`, and Runtime SDKs for TypeScript, Python, and Rust. See the [documentation](https://owlauth-docs.owlfoundry.org) for current package names and release details.
+| Target | Purpose |
+| --- | --- |
+| `make install` | Fetch locked dependencies. |
+| `make format` | Format Rust and Python (`cargo fmt --all`, `uv run ruff format sdks/python`). |
+| `make check` | Check Rust formatting and Clippy (`-D warnings`), export OpenAPI, type-check the TypeScript SDK, check Python with Ruff (lint and format), and verify release dev sentinels and Markdown links. |
+| `make test` | Run Rust workspace, TypeScript and Python SDK, and script/release-tooling tests. |
+| `make test-pg` | Run `OWLAUTH_REQUIRE_DOCKER=1 cargo test --workspace --all-features --locked`. |
+| `make test-scripts` | Test installers, dev environment, and release tooling. |
+| `make package-check` | Smoke-test Rust crate and SDK distributions. |
+| `make build` | Build release `owlauth-server` and `owlauth` (package `owlauth-cli`). |
+| `make openapi` | Export `target/openapi/{runtime,server,control}.json`. |
+| `make docker-build` | Build and smoke-test the server container image. |
+| `make docs` / `make docs-build` | Serve or build the VitePress docs. |
+| `make dev` / `make dev-check` | Start the backend and local database, or preflight tools and `.env` without starting services. |
+| `make dev-up` / `make dev-down` | Start or stop local PostgreSQL. |
+| `make dev-reset` | Recreate PostgreSQL and delete local data. |
+| `make dev-logs` / `make dev-status` / `make dev-postgres` | Follow database logs, check the service, or open `psql`. |
 
 ## License
 

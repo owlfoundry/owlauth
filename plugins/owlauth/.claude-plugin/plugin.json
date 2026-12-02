@@ -1,7 +1,7 @@
 {
   "name": "owlauth",
   "version": "0.0.1",
-  "description": "Integrate applications and developer tooling with OwlAuth Project Auth and its public SDK boundaries.",
+  "description": "Integrate OwlAuth v1 Runtime SDKs, Project Server API, CLI, and remote Control MCP.",
   "author": {
     "name": "OwlFoundry",
     "url": "https://github.com/owlfoundry"

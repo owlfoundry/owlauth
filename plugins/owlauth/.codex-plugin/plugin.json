@@ -1,7 +1,7 @@
 {
   "name": "owlauth",
   "version": "0.0.1",
-  "description": "Integrate applications and developer tooling with OwlAuth Project Auth and its public SDK boundaries.",
+  "description": "Integrate OwlAuth v1 Runtime SDKs, Project Server API, CLI, and remote Control MCP.",
   "author": {
     "name": "OwlFoundry",
     "url": "https://github.com/owlfoundry"
@@ -13,8 +13,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "OwlAuth Integration",
-    "shortDescription": "OwlAuth Project Auth and SDK integration guidance",
-    "longDescription": "Guides Project Auth, SDK, and agent integration while preserving Runtime and Control boundaries and accurately representing pre-alpha CLI and MCP availability.",
+    "shortDescription": "OwlAuth v1 application and operator integration guidance",
+    "longDescription": "Guides Runtime SDK integration, Project server-key reads, and operator workflows through the discovery-pinned CLI and optional remote Control MCP.",
     "developerName": "OwlFoundry",
     "category": "Developer Tools",
     "capabilities": ["Read"],

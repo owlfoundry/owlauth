@@ -1,6 +1,6 @@
 # Security policy
 
-OwlAuth is Beta security-sensitive software and does not yet provide a stable security-support window or production support commitment. The delivered self-hosted scope includes Project login, persistence, sessions and token issuance, an Auth endpoint with isolated Runtime and Server API surfaces plus an independent Control API, hosted web surfaces, an optional remote Control MCP endpoint, and first-party protocol SDKs. Pre-1.0 interfaces, configuration, and operational requirements may change. Operators must independently harden and validate the complete deployment, including TLS/proxy policy, secrets, database roles, egress, observability, upgrades, and a tested PostgreSQL/external-store/key backup, PITR, and restore program.
+OwlAuth is Beta. The v1 backend separates Runtime, Project-key Server API, and operator Control. The Control CLI, optional remote Control MCP, and first-party Runtime SDKs use their respective boundaries. The Hosted Auth UI and Control Console are being rebuilt. Operators own TLS, egress, database grants, monitoring, and tested PostgreSQL and key recovery.
 
 ## Reporting a vulnerability
 
@@ -19,9 +19,7 @@ Do not include real provider secrets, Project tokens, refresh tokens, Project se
 
 ## Security model
 
-The target security invariants are documented in the [server architecture specifications](spec/README.md), especially the [Project authentication flow](spec/03-project-auth-flows-and-security-invariants.md), [operations and key lifecycle](spec/06-operations-configuration-and-security.md), and [cross-plane resilience](spec/08-consistency-resilience-and-plane-separation.md). SDK handling rules are defined in [`sdks/spec/07-security.md`](sdks/spec/07-security.md).
-
-Those documents define the authoritative security requirements for delivered and future behavior. Neither implementation, repository tests, nor exact-artifact SDK evidence is security certification for a deployment.
+See [Runtime authentication](spec/03-project-auth-flows-and-security-invariants.md), [operations and key lifecycle](spec/06-operations-configuration-and-security.md), [cross-plane consistency](spec/08-consistency-resilience-and-plane-separation.md), and the [Runtime SDK specification](sdks/spec/README.md). Passing repository tests does not certify a deployment.
 
 ## Supported versions
 

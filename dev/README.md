@@ -1,57 +1,19 @@
 # Local development infrastructure
 
-`dev/compose.yml` runs the disposable infrastructure used by local OwlAuth development:
+[`compose.yml`](compose.yml) runs PostgreSQL 17 on `127.0.0.1:5432` by default, with a named data volume and public development credentials.
 
-- PostgreSQL 17 on `127.0.0.1:5432`.
+From the repository root, on a fresh checkout:
 
-The service binds to loopback by default and use named Docker volumes. The default credentials are intentionally development-only.
-
-To run the complete OwlAuth application from the repository root:
-
-```bash
+```sh
 make install
 cp .env.example .env
 make dev
 ```
 
-`make dev-check` validates the current local environment, required tools, Docker daemon, and Compose
-v2 without starting services. `make dev` runs that preflight, rebuilds the embedded web assets,
-starts this infrastructure, and runs the combined Auth and Control process in the foreground using
-PostgreSQL-resident protected material. Startup logs print the Auth Hosted UI, Auth readiness, and
-Control Console URLs.
+`make dev-check` verifies `.env`, tools, Docker, and Compose without starting services. `make dev` clears inherited `OWLAUTH_*` settings, loads the root `.env`, starts PostgreSQL, and runs the Auth and Control backend in the foreground. Check `http://127.0.0.1:8080/ready` and `http://127.0.0.1:8081/ready`; the browser frontends are being rebuilt.
 
-Application configuration lives in the ignored root `.env`; the committed root `.env.example`
-contains public disposable development values only. The preflight detects when an older `.env` is
-missing settings added to the current template. `make dev` also removes inherited `OWLAUTH_*`
-variables before loading `.env`, so a stale shell or `direnv` value cannot silently alter the local
-topology.
+Run `make dev-up` or `make dev-down` to start or stop PostgreSQL independently. Use `make dev-status`, `make dev-logs`, or `make dev-postgres` to inspect it. `make dev-reset` deletes the PostgreSQL data volume and starts an empty service.
 
-Infrastructure can also be managed independently:
+For Compose overrides, copy [`dev/.env.example`](.env.example) to `dev/.env`. If you change the port, database name, user, or password, update `OWLAUTH_DATABASE_URL` in the root `.env`. PostgreSQL does not reinitialize an existing volume when initialization credentials change. The local defaults must not be used outside a disposable environment.
 
-```bash
-make dev-up
-make dev-status
-make dev-logs
-make dev-down
-```
-
-`make dev-reset` removes the container and its data volume before starting a healthy empty service again. It is intentionally destructive to local development data.
-
-Optional Compose-only overrides can be placed in `dev/.env`:
-
-```bash
-cp dev/.env.example dev/.env
-```
-
-The default infrastructure URL is:
-
-```text
-postgres://owlauth:owlauth_dev@127.0.0.1:5432/owlauth
-```
-
-If `dev/.env` changes the PostgreSQL port, database name, user, or password, update the matching
-`OWLAUTH_POSTGRES_URL` in the root `.env` as well. Changing database
-initialization credentials does not rewrite an existing named volume; use `make dev-reset` only when
-deleting all local development data is intended.
-
-Container-backed Rust integration tests do not reuse these long-lived services. They start an isolated PostgreSQL container through Testcontainers and remove them after each test process. When Docker is unavailable locally those tests report a skip; CI sets `OWLAUTH_REQUIRE_DOCKER=1` so container startup failures are fatal.
+Rust integration tests start separate Testcontainers PostgreSQL instances rather than using the Compose service. `make test-pg` requires Docker and fails on container startup errors.
