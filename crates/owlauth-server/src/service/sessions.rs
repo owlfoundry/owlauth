@@ -524,7 +524,7 @@ impl Runtime {
             &[session.owner.project_id.as_bytes(), id.as_bytes()],
             challenge.as_bytes(),
         )?;
-        let expires = self.clock.now() + Duration::minutes(5);
+        let expires = (self.clock.now() + Duration::seconds(60)).min(session.expires_at);
         store::prepare_logout(&self.pool, &session, id, redirect, digest, expires).await?;
         Ok(BrowserLogoutPreparation {
             hosted_url: self.hosted(&format!("/auth/browser-logout/{id}.{challenge}")),

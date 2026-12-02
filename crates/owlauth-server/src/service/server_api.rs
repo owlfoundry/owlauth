@@ -5,6 +5,7 @@ use owlauth_types::server::{
 };
 use serde::Deserialize;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use std::time::Duration;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use url::Url;
 use uuid::Uuid;
@@ -169,9 +170,10 @@ pub(crate) struct ServerService {
 }
 
 pub(crate) struct ServerRead {
-    pub tx: Transaction<'static, Postgres>,
+    tx: Transaction<'static, Postgres>,
     project: Uuid,
     project_public_id: String,
+    key_to_touch: Option<String>,
 }
 
 impl ServerService {
@@ -191,7 +193,25 @@ impl ServerService {
             tx,
             project,
             project_public_id: row.public_id,
+            key_to_touch: row.touch_due.then_some(key.key_id),
         })
+    }
+
+    pub(crate) async fn finish_read(&self, read: ServerRead) -> Result<(), AppError> {
+        read.tx.commit().await?;
+        if let Some(key) = read.key_to_touch {
+            let touch = db::touch_key(&self.pool, read.project, &key);
+            match tokio::time::timeout(Duration::from_millis(100), touch).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    AppError::new(ErrorKind::Unavailable, "touch server key last_used_at")
+                        .with_cause(error)
+                        .log();
+                }
+                Err(_) => tracing::warn!("timed out touching server key last_used_at"),
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn lookup(
@@ -239,11 +259,11 @@ impl ServerService {
         expected_app: Option<&str>,
     ) -> Result<TokenIntrospection, AppError> {
         let Some(token) = ParsedToken::parse(raw) else {
-            return Ok(TokenIntrospection::Inactive);
+            return Ok(TokenIntrospection::inactive());
         };
         let Some(public) = db::verification_key(&mut read.tx, read.project, &token.kid).await?
         else {
-            return Ok(TokenIntrospection::Inactive);
+            return Ok(TokenIntrospection::inactive());
         };
         let issuer = format!(
             "{}/projects/{}",
@@ -251,7 +271,7 @@ impl ServerService {
             read.project_public_id
         );
         let Some(claims) = token.verified_claims(&public, &issuer, &read.project_public_id) else {
-            return Ok(TokenIntrospection::Inactive);
+            return Ok(TokenIntrospection::inactive());
         };
         let Some(app) = db::active_session(
             &mut read.tx,
@@ -262,34 +282,40 @@ impl ServerService {
         )
         .await?
         else {
-            return Ok(TokenIntrospection::Inactive);
+            return Ok(TokenIntrospection::inactive());
         };
         if expected_app.is_some_and(|expected| {
             Uuid::parse_str(expected).ok() != Some(app) && expected != claims.app_id
         }) {
-            return Ok(TokenIntrospection::Inactive);
+            return Ok(TokenIntrospection::inactive());
         }
-        Ok(TokenIntrospection::Active {
-            project_id: read.project.to_string(),
-            application_id: app.to_string(),
-            user_id: claims.sub.to_string(),
-            session_id: claims.sid.to_string(),
-            issued_at: timestamp(claims.issued),
-            expires_at: timestamp(claims.expires),
-        })
+        Ok(TokenIntrospection::active(
+            read.project.to_string(),
+            app.to_string(),
+            claims.sub.to_string(),
+            claims.sid.to_string(),
+            timestamp(claims.issued),
+            timestamp(claims.expires),
+        ))
     }
 }
 
 impl ServerRead {
-    pub(crate) async fn list(&mut self, page: Page) -> Result<ServerUsers, AppError> {
+    pub(crate) async fn list(&mut self, page: Page<UserCursor>) -> Result<ServerUsers, AppError> {
         let mut rows = db::users(
             &mut self.tx,
             self.project,
-            page.after,
+            page.after.map(|cursor| (cursor.created_at, cursor.id)),
             i64::from(page.limit) + 1,
         )
         .await?;
-        let next_cursor = page.trim(&mut rows, |row| row.id);
+        let next_cursor = page.trim(&mut rows, |row| {
+            UserCursor {
+                created_at: row.created_at,
+                id: row.id,
+            }
+            .encode()
+        });
         let items = rows
             .into_iter()
             .map(|row| user_dto(self.project, &row))
@@ -312,8 +338,8 @@ pub(crate) struct PageQuery {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Page {
-    pub after: Option<Uuid>,
+pub(crate) struct Page<C = Uuid> {
+    pub after: Option<C>,
     pub limit: u16,
 }
 
@@ -322,6 +348,23 @@ impl Page {
         let after = cursor
             .map(|text| Uuid::parse_str(text).map_err(|_| invalid("pagination cursor")))
             .transpose()?;
+        Self::new(after, limit)
+    }
+}
+
+impl Page<UserCursor> {
+    pub(crate) fn parse_users(query: &PageQuery) -> Result<Self, AppError> {
+        let after = query
+            .cursor
+            .as_deref()
+            .map(|input| UserCursor::decode(input).ok_or_else(|| invalid("pagination cursor")))
+            .transpose()?;
+        Self::new(after, query.limit)
+    }
+}
+
+impl<C> Page<C> {
+    fn new(after: Option<C>, limit: Option<u16>) -> Result<Self, AppError> {
         let limit = limit.unwrap_or(50);
         if !(1..=100).contains(&limit) {
             return Err(invalid("page limit"));
@@ -329,12 +372,47 @@ impl Page {
         Ok(Self { after, limit })
     }
 
-    pub(crate) fn trim<T>(self, rows: &mut Vec<T>, id: impl FnOnce(&T) -> Uuid) -> Option<String> {
+    pub(crate) fn trim<T>(
+        &self,
+        rows: &mut Vec<T>,
+        cursor: impl FnOnce(&T) -> String,
+    ) -> Option<String> {
         if rows.len() > usize::from(self.limit) {
             rows.pop();
-            return rows.last().map(|row| id(row).to_string());
+            return rows.last().map(cursor);
         }
         None
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct UserCursor {
+    created_at: OffsetDateTime,
+    id: Uuid,
+}
+
+impl UserCursor {
+    fn encode(self) -> String {
+        let micros =
+            self.created_at.unix_timestamp() * 1_000_000 + i64::from(self.created_at.microsecond());
+        let mut raw = [0; 24];
+        raw[..8].copy_from_slice(&micros.to_be_bytes());
+        raw[8..].copy_from_slice(self.id.as_bytes());
+        URL_SAFE_NO_PAD.encode(raw)
+    }
+
+    fn decode(input: &str) -> Option<Self> {
+        let mut raw = [0; 24];
+        if URL_SAFE_NO_PAD.decode_slice(input, &mut raw).ok()? != raw.len() {
+            return None;
+        }
+        let micros = i64::from_be_bytes(raw[..8].try_into().ok()?);
+        let created_at =
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(micros) * 1_000).ok()?;
+        Some(Self {
+            created_at,
+            id: Uuid::from_slice(&raw[8..]).ok()?,
+        })
     }
 }
 

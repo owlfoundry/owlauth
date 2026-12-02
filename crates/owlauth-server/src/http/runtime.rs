@@ -42,12 +42,16 @@ use crate::{
     db::{auth as db, sessions::unauthorized},
     error::{AppError, ErrorKind},
     service::{
-        auth::{BrowserCookie, BrowserProof, Completion, PresentedEmail, Runtime, invalid, secret},
+        auth::{
+            BrowserCookie, BrowserProof, Completion, EmailBrowserProof, PresentedEmail, Runtime,
+            invalid, secret,
+        },
         server_api::ServerService,
     },
 };
 
 const INTERACTION: &str = "owl_interaction";
+const EMAIL_TRANSFER: &str = "owl_email_transfer";
 const IDENTITY: &str = "owl_identity_proof";
 const BROWSER: &str = "owl_browser";
 const LOGOUT: &str = "owl_logout";
@@ -215,6 +219,13 @@ impl Meta {
         name: &str,
         csrf: &'a str,
     ) -> Result<BrowserProof<'a>, AppError> {
+        self.require_same_origin(runtime)?;
+        Ok(BrowserProof {
+            cookie: self.cookie(name).ok_or_else(unauthorized)?,
+            csrf,
+        })
+    }
+    fn require_same_origin(&self, runtime: &Runtime) -> Result<(), AppError> {
         if self.origin() != Some(runtime.origin.origin().ascii_serialization().as_str())
             || self
                 .headers
@@ -226,10 +237,7 @@ impl Meta {
                 "same-origin browser proof required",
             ));
         }
-        Ok(BrowserProof {
-            cookie: self.cookie(name).ok_or_else(unauthorized)?,
-            csrf,
-        })
+        Ok(())
     }
 }
 
@@ -530,13 +538,27 @@ async fn login_email(
     csrf: &str,
     challenge: &str,
     value: &str,
-    method: &str,
+    method: &'static str,
 ) -> Response {
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
-        let proof = meta.proof(runtime, INTERACTION, csrf)?;
+        meta.require_same_origin(runtime)?;
+        let browser = EmailBrowserProof {
+            interaction: meta.cookie(INTERACTION),
+            transfer: meta.cookie(EMAIL_TRANSFER),
+            csrf,
+        };
         runtime
-            .verify_email(&project, id, proof, uuid(challenge)?, value, method)
+            .verify_email(
+                &project,
+                id,
+                browser,
+                PresentedEmail {
+                    id: uuid(challenge)?,
+                    method,
+                    value,
+                },
+            )
             .await
     }
     .await;
@@ -937,8 +959,8 @@ async fn magic_page<const MUTATION: bool>(
 ) -> Response {
     let result = async {
         meta.navigation()?;
-        let cookie = meta.cookie(if MUTATION { IDENTITY } else { INTERACTION }).ok_or_else(unauthorized)?;
-        let page = runtime.magic_page(challenge, MUTATION, cookie).await?;
+        let cookie = meta.cookie(if MUTATION { IDENTITY } else { INTERACTION });
+        let (page, transfer) = runtime.magic_page(challenge, MUTATION, cookie, meta.cookie(EMAIL_TRANSFER)).await?;
         let data = serde_json::to_string(&page).map_err(crate::service::auth::internal)?.replace('<', "\\u003c");
         let nonce = secret()?;
         let mut response = Html(format!(r#"<!doctype html><meta charset="utf-8"><title>Verify email</title>
@@ -964,6 +986,11 @@ button.onclick = async () => {{
 </script>"#)).into_response();
         let csp = format!("default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
         response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).map_err(crate::service::auth::internal)?);
+        if let Some(transfer) = transfer {
+            for path in [format!("/auth/email/confirm/{challenge}"), page.action] {
+                secure_cookie(&mut response, &runtime, EMAIL_TRANSFER, &transfer, &path, 300);
+            }
+        }
         Ok::<_, AppError>(response)
     }.await;
     let mut response = meta.reply(result);
@@ -1404,6 +1431,121 @@ mod tests {
         assert_eq!(count, 0);
     }
 
+    async fn mailed_magic_link(pool: &PgPool, keys: &VersionedKeyRing, project: Uuid) -> Url {
+        let (job, envelope): (Uuid, Vec<u8>) =
+            sqlx::query_as("SELECT id,payload_envelope FROM mail_jobs WHERE project_id=$1")
+                .bind(project)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        let bytes = keys
+            .open(
+                b"mail-job-payload",
+                &[project.as_bytes(), job.as_bytes()],
+                &envelope,
+            )
+            .unwrap();
+        let message: Value = serde_json::from_slice(&bytes).unwrap();
+        let link = message["text_body"]
+            .as_str()
+            .unwrap()
+            .split_ascii_whitespace()
+            .find(|word| word.starts_with("https://auth.example/auth/email/confirm/"))
+            .unwrap();
+        Url::parse(link).unwrap()
+    }
+
+    #[tokio::test]
+    async fn login_magic_link_transfers_without_interaction_cookie_and_cannot_replay() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, application) = app(&pool).await;
+        sqlx::query("INSERT INTO smtp_configurations(id,project_id,name,host,port,tls_mode,sender_address,status)
+            VALUES($1,$2,'Test','smtp.example',465,'implicit_tls','test@example.com','active')")
+            .bind(Uuid::new_v4()).bind(project).execute(&pool).await.unwrap();
+        let keys = keys("runtime", 1);
+        let router = runtime(
+            &pool,
+            keys.clone(),
+            add_github(&pool, project, application).await,
+        );
+        let (prefix, csrf, interaction_cookie) = start_and_bootstrap(&router).await;
+        let sent = request(
+            &router,
+            Method::POST,
+            &format!("{prefix}/email/challenges"),
+            Some(&interaction_cookie),
+            Some(json!({"email":"transfer@example.com","method":"magic_link","csrf":csrf})),
+        )
+        .await;
+        assert_eq!(sent.status(), StatusCode::ACCEPTED, "{}", body(sent).await);
+        let challenge = body(sent).await["challenge_id"].clone();
+        let link = mailed_magic_link(&pool, &keys, project).await;
+        let action = format!("{prefix}/email/magic/confirm");
+
+        let get = request(&router, Method::GET, link.path(), None, None).await;
+        assert_eq!(get.status(), StatusCode::OK);
+        assert!(
+            get.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("script-src 'nonce-")
+        );
+        let transfer_cookies: Vec<_> = cookies(&get).collect();
+        assert_eq!(transfer_cookies.len(), 2);
+        for path in [link.path(), action.as_str()] {
+            assert!(transfer_cookies.iter().any(
+                |cookie| cookie.starts_with("owl_email_transfer=")
+                    && cookie.contains(&format!("Path={path};"))
+                    && cookie.contains("HttpOnly")
+                    && cookie.contains("SameSite=Lax")
+            ));
+        }
+        let transfer = transfer_cookies[0].split(';').next().unwrap().to_owned();
+        let html = to_bytes(get.into_body(), 65_536).await.unwrap();
+        let html = std::str::from_utf8(&html).unwrap();
+        let page: Value = serde_json::from_str(
+            html.split_once("const page = ")
+                .unwrap()
+                .1
+                .split_once(";\n")
+                .unwrap()
+                .0,
+        )
+        .unwrap();
+        assert_eq!(page["action"], action);
+        let old = format!("owl_interaction={}; {transfer}", "Z".repeat(43));
+        let reload = request(&router, Method::GET, link.path(), Some(&old), None).await;
+        assert_eq!(reload.status(), StatusCode::OK);
+        assert_eq!(cookies(&reload).count(), 0);
+
+        let proof = json!({"challenge_id":challenge,"csrf":page["csrf"],"transfer_token":link.fragment().unwrap()});
+        let no_cookie = request(&router, Method::POST, &action, None, Some(proof.clone())).await;
+        assert_eq!(no_cookie.status(), StatusCode::UNAUTHORIZED);
+        let done = request(
+            &router,
+            Method::POST,
+            &action,
+            Some(&transfer),
+            Some(proof.clone()),
+        )
+        .await;
+        assert_eq!(done.status(), StatusCode::OK, "{}", body(done).await);
+        assert!(cookies(&done).all(|cookie| !cookie.starts_with("owl_interaction=")));
+        let next = Url::parse(body(done).await["url"].as_str().unwrap()).unwrap();
+        let handoff = next
+            .query_pairs()
+            .find(|(name, _)| name == "handoff_code")
+            .unwrap()
+            .1;
+        let repeat = request(&router, Method::POST, &action, Some(&transfer), Some(proof)).await;
+        assert_eq!(repeat.status(), StatusCode::UNAUTHORIZED);
+        let tokens = request(&router, Method::POST, "/v1/projects/prj_test/auth/handoff/exchange", None,
+            Some(json!({"application_id":"app_test","handoff_code":handoff,"pkce_verifier":"v".repeat(43)}))).await;
+        assert_eq!(tokens.status(), StatusCode::OK, "{}", body(tokens).await);
+    }
+
     #[tokio::test]
     async fn hosted_mutation_confirmation_leaves_identity_and_control_intent_unchanged() {
         let Some((_container, pool)) = pg().await else {
@@ -1433,6 +1575,10 @@ mod tests {
             VALUES ($1,$2,$3,'https://github.com','mock-account','github',true)").bind(project).bind(identity).bind(user).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO identity_mutation_intents(project_id,id,kind,user_id,identity_id,project_revision,user_revision,bootstrap_digest,bootstrap_digest_version,expires_at)
             VALUES ($1,$2,'unlink',$3,$4,1,1,$5,1,now()+interval '1 minute')").bind(project).bind(intent).bind(user).bind(identity).bind(digest.as_slice()).execute(&pool).await.unwrap();
+        let provider = Uuid::new_v4();
+        sqlx::query("INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id)
+            VALUES($1,$2,'github','github','GitHub','https://github.com','test')")
+            .bind(project).bind(provider).execute(&pool).await.unwrap();
         let slot = Uuid::new_v4();
         sqlx::query("INSERT INTO identity_mutation_slots(project_id,id,intent_id,ordinal,purpose,expected_user_id,expected_identity_id,expected_identity_revision)
             VALUES($1,$2,$3,1,'existing_identity',$4,$5,1)").bind(project).bind(slot).bind(intent).bind(user).bind(identity).execute(&pool).await.unwrap();
@@ -1463,10 +1609,10 @@ mod tests {
             Some(json!({"csrf":csrf})),
         )
         .await;
-        assert_eq!(pending.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(pending.status(), StatusCode::CONFLICT);
         sqlx::query("UPDATE identity_mutation_slots SET verified_at=now(),verified_identity_id=$3,proof_issuer='https://github.com',
-            proof_subject='mock-account',proof_profile=$4 WHERE project_id=$1 AND id=$2")
-            .bind(project).bind(slot).bind(identity).bind(json!({"kind":"github","provider":null,"profile":{}})).execute(&pool).await.unwrap();
+            proof_subject='mock-account',proof_profile=$4,proof_provider_id=$5,proof_provider_revision=1 WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(slot).bind(identity).bind(json!({"kind":"github","profile":{}})).bind(provider).execute(&pool).await.unwrap();
         let ready = request(
             &router,
             Method::POST,
@@ -1480,8 +1626,8 @@ mod tests {
             body(ready).await,
             json!({"intent_id":intent.to_string(),"status":"pending","surviving_user_id":null})
         );
-        let unchanged: (String, bool) = sqlx::query_as(
-            "SELECT status,EXISTS(SELECT 1 FROM user_identities WHERE project_id=$1 AND id=$3)
+        let unchanged: (String, bool, bool) = sqlx::query_as(
+            "SELECT status,ready_at IS NOT NULL,EXISTS(SELECT 1 FROM user_identities WHERE project_id=$1 AND id=$3)
             FROM identity_mutation_intents WHERE project_id=$1 AND id=$2",
         )
         .bind(project)
@@ -1490,6 +1636,6 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(unchanged, ("pending".into(), true));
+        assert_eq!(unchanged, ("pending".into(), true, true));
     }
 }

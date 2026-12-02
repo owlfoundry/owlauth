@@ -106,7 +106,7 @@ pub(crate) async fn page(
     let mut rows: Vec<(Value, Uuid)> = sqlx::query_as_with(sqlx::AssertSqlSafe(sql), args)
         .fetch_all(conn)
         .await?;
-    let next = page.trim(&mut rows, |row| row.1);
+    let next = page.trim(&mut rows, |row| row.1.to_string());
     Ok(json!({"items": rows.into_iter().map(|row| row.0).collect::<Vec<_>>(), "next_cursor": next}))
 }
 
@@ -301,29 +301,18 @@ pub(crate) async fn revoke_signing_key(
 }
 
 #[derive(FromRow)]
-pub(crate) struct ProofSlot {
-    pub id: Uuid,
-    pub purpose: String,
-    pub expected_user_id: Option<Uuid>,
-    pub expected_identity_id: Option<Uuid>,
-    pub expected_identity_revision: Option<i64>,
-    pub verified_identity_id: Option<Uuid>,
-    pub proof_issuer: Option<String>,
-    pub proof_subject: Option<String>,
-    pub proof_profile: Option<Value>,
-    pub verified_email_envelope: Option<Vec<u8>>,
-    pub verified: bool,
+pub(crate) struct IntentUsers {
+    pub user_id: Uuid,
+    pub other_user_id: Option<Uuid>,
 }
 
-pub(crate) async fn slots(
+pub(crate) async fn intent_users(
     c: &mut PgConnection,
     p: Uuid,
-    intent: Uuid,
-) -> Result<Vec<ProofSlot>, AppError> {
-    Ok(sqlx::query_as("SELECT id,purpose,expected_user_id,expected_identity_id,expected_identity_revision,verified_identity_id,
-        proof_issuer,proof_subject,proof_profile,verified_email_envelope,(verified_at IS NOT NULL) AS verified
-        FROM identity_mutation_slots WHERE project_id=$1 AND intent_id=$2 ORDER BY ordinal FOR UPDATE")
-        .bind(p).bind(intent).fetch_all(c).await?)
+    id: Uuid,
+) -> Result<IntentUsers, AppError> {
+    sqlx::query_as("SELECT user_id,other_user_id FROM identity_mutation_intents WHERE project_id=$1 AND id=$2 AND status='pending'")
+        .bind(p).bind(id).fetch_optional(c).await?.ok_or_else(|| AppError::new(ErrorKind::Conflict,"identity intent pending"))
 }
 
 #[derive(FromRow)]
@@ -335,15 +324,16 @@ pub(crate) struct IntentRow {
     pub project_revision: i64,
     pub user_revision: i64,
     pub other_user_revision: Option<i64>,
+    pub ready_at: Option<time::OffsetDateTime>,
 }
 
-pub(crate) async fn pending_intent(
+pub(crate) async fn lock_pending_intent(
     c: &mut PgConnection,
     p: Uuid,
     id: Uuid,
 ) -> Result<IntentRow, AppError> {
-    sqlx::query_as("SELECT kind,user_id,other_user_id,identity_id,project_revision,user_revision,other_user_revision
-        FROM identity_mutation_intents WHERE project_id=$1 AND id=$2 AND status='pending' AND expires_at>now() FOR UPDATE")
+    sqlx::query_as("SELECT kind,user_id,other_user_id,identity_id,project_revision,user_revision,other_user_revision,ready_at
+        FROM identity_mutation_intents WHERE project_id=$1 AND id=$2 AND status='pending' AND expires_at>clock_timestamp() FOR UPDATE")
         .bind(p).bind(id).fetch_optional(c).await?.ok_or_else(|| AppError::new(ErrorKind::Conflict,"identity intent pending"))
 }
 

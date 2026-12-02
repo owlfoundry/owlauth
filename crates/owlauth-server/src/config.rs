@@ -222,6 +222,57 @@ impl Config {
     }
 }
 
+pub(crate) struct MaintenanceConfig {
+    pub db: PgConnectOptions,
+    pub limits: PoolLimits,
+}
+
+impl MaintenanceConfig {
+    pub(crate) fn from_env() -> Result<Self, ConfigError> {
+        Self::load(|key| env::var(key).ok())
+    }
+
+    fn load(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let read = |key| get(key).filter(|value| !value.is_empty());
+        let (key, url) = [
+            "OWLAUTH_CONTROL_DATABASE_URL",
+            "OWLAUTH_RUNTIME_DATABASE_URL",
+            "OWLAUTH_DATABASE_URL",
+        ]
+        .into_iter()
+        .find_map(|key| read(key).map(|url| (key, url)))
+        .ok_or(invalid(
+            "OWLAUTH_DATABASE_URL",
+            "maintenance requires a database URL",
+        ))?;
+        let db = pg_options(key, &url)?;
+        let limits = pool_limits(&read)?;
+        if limits.lock >= limits.statement {
+            return Err(invalid(
+                "OWLAUTH_DB_LOCK_TIMEOUT_MS",
+                "must be less than the statement timeout",
+            ));
+        }
+        Ok(Self { db, limits })
+    }
+}
+
+fn pool_limits(read: &impl Fn(&'static str) -> Option<String>) -> Result<PoolLimits, ConfigError> {
+    let duration =
+        |key, value, min, max| duration_setting(key, read(key).as_deref(), value, min, max);
+    Ok(PoolLimits {
+        acquire: duration("OWLAUTH_DB_ACQUIRE_TIMEOUT_MS", 3_000, 100, 60_000)?,
+        lock: duration("OWLAUTH_DB_LOCK_TIMEOUT_MS", 1_000, 10, 60_000)?,
+        statement: duration("OWLAUTH_DB_STATEMENT_TIMEOUT_MS", 5_000, 100, 60_000)?,
+        idle_transaction: duration(
+            "OWLAUTH_DB_IDLE_TRANSACTION_TIMEOUT_MS",
+            10_000,
+            100,
+            120_000,
+        )?,
+    })
+}
+
 impl PgConfig {
     fn load(
         read: &impl Fn(&'static str) -> Option<String>,
@@ -282,17 +333,7 @@ impl PgConfig {
             runtime_max: number("OWLAUTH_RUNTIME_POOL_SIZE", 20, 1, 512)?,
             server_max: number("OWLAUTH_SERVER_POOL_SIZE", 10, 1, 512)?,
             control_max: number("OWLAUTH_CONTROL_POOL_SIZE", 10, 1, 512)?,
-            limits: PoolLimits {
-                acquire: duration("OWLAUTH_DB_ACQUIRE_TIMEOUT_MS", 3_000, 100, 60_000)?,
-                lock: duration("OWLAUTH_DB_LOCK_TIMEOUT_MS", 1_000, 10, 60_000)?,
-                statement: duration("OWLAUTH_DB_STATEMENT_TIMEOUT_MS", 5_000, 100, 60_000)?,
-                idle_transaction: duration(
-                    "OWLAUTH_DB_IDLE_TRANSACTION_TIMEOUT_MS",
-                    10_000,
-                    100,
-                    120_000,
-                )?,
-            },
+            limits: pool_limits(read)?,
             migration_statement_timeout: duration(
                 "OWLAUTH_MIGRATION_STATEMENT_TIMEOUT_MS",
                 60_000,
@@ -406,6 +447,17 @@ fn pg_authority(options: &PgConnectOptions) -> (&str, u16, Option<&str>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn maintenance_needs_only_database_url() {
+        let config = super::MaintenanceConfig::load(|key| {
+            (key == "OWLAUTH_DATABASE_URL")
+                .then(|| "postgres://maintenance@localhost/owlauth".into())
+        })
+        .unwrap();
+        assert_eq!(config.db.get_database(), Some("owlauth"));
+        assert_eq!(config.db.get_username(), "maintenance");
+    }
+
     use super::*;
     use std::collections::BTreeMap;
 

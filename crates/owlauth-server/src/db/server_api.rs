@@ -16,6 +16,7 @@ pub(crate) struct CredentialRow {
     pub public_id: String,
     pub digest_version: i32,
     pub credential_digest: Vec<u8>,
+    pub touch_due: bool,
 }
 
 pub(crate) async fn credential(
@@ -24,7 +25,8 @@ pub(crate) async fn credential(
     key_id: &str,
 ) -> Result<Option<CredentialRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.public_id, k.digest_version, k.credential_digest
+        "SELECT p.public_id, k.digest_version, k.credential_digest,
+            (k.last_used_at IS NULL OR k.last_used_at <= now() - interval '15 minutes') AS touch_due
          FROM project_server_keys k JOIN projects p ON p.id = k.project_id
          WHERE k.key_id = $1 AND k.project_id = $2 AND k.revoked_at IS NULL AND p.status = 'active'",
     )
@@ -32,6 +34,13 @@ pub(crate) async fn credential(
     .bind(project)
     .fetch_optional(db)
     .await
+}
+
+pub(crate) async fn touch_key(pool: &PgPool, project: Uuid, key: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE project_server_keys SET last_used_at=now() WHERE project_id=$1 AND key_id=$2 AND revoked_at IS NULL
+        AND (last_used_at IS NULL OR last_used_at <= now() - interval '15 minutes')")
+        .bind(project).bind(key).execute(pool).await?;
+    Ok(())
 }
 
 #[derive(FromRow)]
@@ -47,16 +56,17 @@ pub(crate) struct UserRow {
 pub(crate) async fn users(
     db: &mut PgConnection,
     project: Uuid,
-    after: Option<Uuid>,
+    after: Option<(OffsetDateTime, Uuid)>,
     limit: i64,
 ) -> Result<Vec<UserRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, status, security_revision, NULL::uuid AS merged_into, created_at, updated_at
-         FROM project_users WHERE project_id = $1 AND ($2::uuid IS NULL OR id > $2)
-         ORDER BY id LIMIT $3",
+         FROM project_users WHERE project_id = $1 AND ($2::timestamptz IS NULL OR (created_at,id) > ($2,$3))
+         ORDER BY created_at,id LIMIT $4",
     )
     .bind(project)
-    .bind(after)
+    .bind(after.map(|cursor| cursor.0))
+    .bind(after.map(|cursor| cursor.1))
     .bind(limit)
     .fetch_all(db)
     .await

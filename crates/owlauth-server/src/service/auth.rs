@@ -147,6 +147,13 @@ pub(crate) struct BrowserProof<'a> {
     pub csrf: &'a str,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct EmailBrowserProof<'a> {
+    pub interaction: Option<&'a str>,
+    pub transfer: Option<&'a str>,
+    pub csrf: &'a str,
+}
+
 impl Runtime {
     pub(crate) async fn public_config(
         &self,
@@ -748,37 +755,112 @@ impl Runtime {
         &self,
         project: &str,
         id: Uuid,
-        browser: BrowserProof<'_>,
-        challenge_id: Uuid,
-        value: &str,
-        method: &str,
+        browser: EmailBrowserProof<'_>,
+        proof: PresentedEmail<'_>,
     ) -> Result<Completion, AppError> {
         let mut tx = sessions::read_snapshot(&self.pool).await?;
         let app = self.interaction_project(&mut tx, project, id).await?;
         let interaction = db::interaction(&mut tx, &app, id, false).await?;
-        self.login_proof(&app, &interaction, browser)?;
         let challenge = db::email(
             &mut tx,
             app.project,
-            challenge_id,
+            proof.id,
             Target::Login(id),
-            method,
+            proof.method,
         )
         .await?;
+        self.login_email_proof(&app, &interaction, &challenge, browser)?;
         tx.commit().await?;
-        if let Some(proof) = self.email_proof(app.project, &challenge, value)? {
-            self.complete_login(&app, id, None, Some(&challenge), &proof)
+        if let Some(proof) = self.email_proof(app.project, &challenge, proof.value)? {
+            self.complete_login(&app, id, None, Some((&challenge, browser)), &proof)
                 .await
         } else {
             let mut tx = self.pool.begin().await?;
             app.lock(&mut tx).await?;
             db::lock_smtp(&mut tx, app.project, &challenge.smtp()?).await?;
-            let latest = db::interaction(&mut tx, &app, id, true).await?;
-            self.login_proof(&app, &latest, browser)?;
+            let interaction = db::interaction(&mut tx, &app, id, true).await?;
+            let latest = db::email(
+                &mut tx,
+                app.project,
+                challenge.id,
+                Target::Login(id),
+                &challenge.method,
+            )
+            .await?;
+            self.login_email_proof(&app, &interaction, &latest, browser)?;
             db::finish_email(&mut tx, app.project, challenge.id, false).await?;
             tx.commit().await?;
             Err(unauthorized())
         }
+    }
+
+    fn login_email_proof(
+        &self,
+        app: &App,
+        interaction: &Interaction,
+        challenge: &Email,
+        browser: EmailBrowserProof<'_>,
+    ) -> Result<(), AppError> {
+        let enabled = match challenge.method.as_str() {
+            "otp" => app.otp,
+            "magic_link" => app.magic,
+            _ => false,
+        };
+        if !enabled {
+            return Err(unauthorized());
+        }
+        if browser.interaction.is_some_and(|cookie| {
+            self.login_proof(
+                app,
+                interaction,
+                BrowserProof {
+                    cookie,
+                    csrf: browser.csrf,
+                },
+            )
+            .is_ok()
+        }) {
+            return Ok(());
+        }
+        let cookie = browser
+            .transfer
+            .filter(|_| challenge.method == "magic_link")
+            .ok_or_else(unauthorized)?;
+        let expected = self.transfer_csrf(app.project, interaction.id, challenge, cookie)?;
+        if !secret_eq(expected.as_bytes(), browser.csrf.as_bytes()) {
+            return Err(unauthorized());
+        }
+        Ok(())
+    }
+
+    fn transfer_csrf(
+        &self,
+        project: Uuid,
+        interaction: Uuid,
+        challenge: &Email,
+        cookie: &str,
+    ) -> Result<String, AppError> {
+        let (version, digest) = challenge
+            .transfer_digest_version
+            .zip(challenge.transfer_digest.as_deref())
+            .filter(|_| challenge.transfer_live)
+            .ok_or_else(unauthorized)?;
+        let context: &[&[u8]] = &[
+            project.as_bytes(),
+            interaction.as_bytes(),
+            challenge.id.as_bytes(),
+        ];
+        if !check_digest(
+            &self.keys,
+            b"email-transfer",
+            context,
+            version,
+            check_secret(cookie)?.as_bytes(),
+            digest,
+        )? {
+            return Err(unauthorized());
+        }
+        self.csrf(b"email-transfer-csrf", context, version, cookie)
     }
 
     pub(crate) fn email_proof(
@@ -840,7 +922,7 @@ impl Runtime {
         app: &App,
         id: Uuid,
         provider: Option<&Provider>,
-        email: Option<&Email>,
+        email: Option<(&Email, EmailBrowserProof<'_>)>,
         proof: &IdentityProof,
     ) -> Result<Completion, AppError> {
         // If another first login installed the same identity between lookup and insert, retry
@@ -853,7 +935,7 @@ impl Runtime {
                     .lock(&mut tx, app.project, Some(app.application))
                     .await?;
             }
-            if let Some(email) = email {
+            if let Some((email, _)) = email {
                 db::lock_smtp(&mut tx, app.project, &email.smtp()?).await?;
             }
             let owner = match identities::resolve(&mut tx, &self.keys, app.project, proof).await {
@@ -879,7 +961,16 @@ impl Runtime {
             )
             .await?;
             let interaction = db::interaction(&mut tx, app, id, true).await?;
-            if let Some(email) = email {
+            if let Some((email, browser)) = email {
+                let latest = db::email(
+                    &mut tx,
+                    app.project,
+                    email.id,
+                    Target::Login(id),
+                    &email.method,
+                )
+                .await?;
+                self.login_email_proof(app, &interaction, &latest, browser)?;
                 db::finish_email(&mut tx, app.project, email.id, true).await?;
             }
             let url = self
@@ -938,6 +1029,7 @@ impl Runtime {
         {
             return Err(unauthorized());
         }
+        db::refresh_browser_idle(&mut tx, app.project, browser.id).await?;
         let url = self
             .handoff(
                 &mut tx,
@@ -1281,31 +1373,67 @@ impl Runtime {
         &self,
         challenge: Uuid,
         mutation: bool,
-        cookie: &str,
-    ) -> Result<MagicPage, AppError> {
-        let mut tx = sessions::read_snapshot(&self.pool).await?;
+        cookie: Option<&str>,
+        transfer: Option<&str>,
+    ) -> Result<(MagicPage, Option<String>), AppError> {
+        let mut tx = self.pool.begin().await?;
         let (project_id, project, interaction, slot): (Uuid, String, Option<Uuid>, Option<Uuid>) = sqlx::query_as(
             "SELECT c.project_id,p.public_id,c.interaction_id,c.mutation_slot_id FROM email_challenges c JOIN projects p ON p.id=c.project_id
-             WHERE c.id=$1 AND c.method='magic_link' AND c.expires_at>now() AND c.consumed_at IS NULL AND p.status='active'")
+             WHERE c.id=$1 AND c.method='magic_link' AND c.expires_at>now() AND c.consumed_at IS NULL AND c.attempts<5 AND p.status='active'")
             .bind(challenge).fetch_optional(&mut *tx).await?.ok_or_else(unauthorized)?;
-        let (action, csrf, after) = match (mutation, interaction, slot) {
+        let (action, csrf, after, issued) = match (mutation, interaction, slot) {
             (false, Some(id), None) => {
                 let app = self.interaction_project(&mut tx, &project, id).await?;
-                let interaction = db::interaction(&mut tx, &app, id, false).await?;
-                let v = self.login_binding(&app, &interaction, cookie)?;
-                let csrf = self.csrf(
-                    b"interaction-csrf",
-                    &[app.project.as_bytes(), id.as_bytes()],
-                    v,
-                    cookie,
-                )?;
+                if !app.magic {
+                    return Err(unauthorized());
+                }
+                app.lock(&mut tx).await?;
+                let interaction = db::interaction(&mut tx, &app, id, true).await?;
+                let binding = cookie.and_then(|cookie| {
+                    self.login_binding(&app, &interaction, cookie)
+                        .ok()
+                        .map(|version| (cookie, version))
+                });
+                let (csrf, issued) = if let Some((cookie, v)) = binding {
+                    (
+                        self.csrf(
+                            b"interaction-csrf",
+                            &[app.project.as_bytes(), id.as_bytes()],
+                            v,
+                            cookie,
+                        )?,
+                        None,
+                    )
+                } else if let Some(transfer) = transfer {
+                    let email = db::email(
+                        &mut tx,
+                        project_id,
+                        challenge,
+                        Target::Login(id),
+                        "magic_link",
+                    )
+                    .await?;
+                    (self.transfer_csrf(project_id, id, &email, transfer)?, None)
+                } else {
+                    let transfer = secret()?;
+                    let context: &[&[u8]] =
+                        &[project_id.as_bytes(), id.as_bytes(), challenge.as_bytes()];
+                    let digest = self.digest(b"email-transfer", context, transfer.as_bytes())?;
+                    db::bind_email_transfer(&mut tx, project_id, id, challenge, digest).await?;
+                    (
+                        self.csrf(b"email-transfer-csrf", context, digest.version, &transfer)?,
+                        Some(transfer),
+                    )
+                };
                 (
                     format!("/v1/projects/{project}/auth/interactions/{id}/email/magic/confirm"),
                     csrf,
                     None,
+                    issued,
                 )
             }
             (true, None, Some(slot)) => {
+                let cookie = cookie.ok_or_else(unauthorized)?;
                 let intent = self
                     .mutation_slot(&mut tx, project_id, slot, cookie)
                     .await?;
@@ -1322,15 +1450,20 @@ impl Runtime {
                     ),
                     csrf,
                     Some(format!("/auth/identity-mutations/{id}")),
+                    None,
                 )
             }
             _ => return Err(unauthorized()),
         };
-        Ok(MagicPage {
-            action,
-            csrf,
-            challenge_id: challenge.to_string(),
-            after,
-        })
+        tx.commit().await?;
+        Ok((
+            MagicPage {
+                action,
+                csrf,
+                challenge_id: challenge.to_string(),
+                after,
+            },
+            issued,
+        ))
     }
 }

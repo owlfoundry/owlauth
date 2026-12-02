@@ -202,7 +202,7 @@ impl UpstreamRouter {
             || document
                 .code_challenge_methods_supported
                 .as_ref()
-                .is_some_and(|methods| !contains(methods, "S256"))
+                .is_none_or(|methods| !contains(methods, "S256"))
         {
             return Err(proof_error("unsupported OIDC discovery metadata"));
         }

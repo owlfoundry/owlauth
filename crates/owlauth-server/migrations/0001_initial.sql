@@ -140,11 +140,12 @@ CREATE TABLE project_users (
     id uuid NOT NULL,
     status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
     security_revision bigint NOT NULL DEFAULT 1 CHECK (security_revision > 0),
-    profile jsonb NOT NULL DEFAULT '{}',
+    user_revision bigint NOT NULL DEFAULT 1 CHECK (user_revision > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, id)
 );
+CREATE INDEX project_users_created_idx ON project_users (project_id, created_at, id);
 
 CREATE TABLE user_identities (
     project_id uuid NOT NULL,
@@ -215,6 +216,7 @@ CREATE TABLE project_browser_sessions (
     security_revision bigint NOT NULL DEFAULT 1 CHECK (security_revision > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
+    idle_expires_at timestamptz NOT NULL,
     revoked_at timestamptz,
     PRIMARY KEY (project_id, id),
     UNIQUE (project_id, digest_version, cookie_digest),
@@ -275,6 +277,7 @@ CREATE TABLE identity_mutation_intents (
     status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'cancelled')),
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
+    ready_at timestamptz,
     completed_at timestamptz,
     PRIMARY KEY (project_id, id),
     FOREIGN KEY (project_id, user_id) REFERENCES project_users ON DELETE CASCADE,
@@ -297,6 +300,8 @@ CREATE TABLE identity_mutation_slots (
     expected_identity_id uuid,
     expected_identity_revision bigint CHECK (expected_identity_revision > 0),
     verified_identity_id uuid,
+    proof_provider_id uuid,
+    proof_provider_revision bigint CHECK (proof_provider_revision > 0),
     proof_issuer text,
     proof_subject text,
     proof_profile jsonb,
@@ -307,11 +312,13 @@ CREATE TABLE identity_mutation_slots (
     FOREIGN KEY (project_id, intent_id) REFERENCES identity_mutation_intents ON DELETE CASCADE,
     FOREIGN KEY (project_id, expected_user_id) REFERENCES project_users ON DELETE SET NULL (expected_user_id),
     FOREIGN KEY (project_id, expected_identity_id) REFERENCES user_identities ON DELETE SET NULL (expected_identity_id),
-    FOREIGN KEY (project_id, verified_identity_id) REFERENCES user_identities ON DELETE SET NULL (verified_identity_id)
+    FOREIGN KEY (project_id, verified_identity_id) REFERENCES user_identities ON DELETE SET NULL (verified_identity_id),
+    FOREIGN KEY (project_id, proof_provider_id) REFERENCES provider_configurations ON DELETE SET NULL (proof_provider_id)
 );
 CREATE INDEX identity_mutation_slots_expected_user_idx ON identity_mutation_slots (project_id, expected_user_id);
 CREATE INDEX identity_mutation_slots_expected_identity_idx ON identity_mutation_slots (project_id, expected_identity_id);
 CREATE INDEX identity_mutation_slots_identity_idx ON identity_mutation_slots (project_id, verified_identity_id);
+CREATE INDEX identity_mutation_slots_provider_idx ON identity_mutation_slots (project_id, proof_provider_id);
 
 CREATE TABLE smtp_configurations (
     id uuid PRIMARY KEY,
@@ -481,7 +488,11 @@ CREATE TABLE webhook_endpoints (
     security_revision bigint NOT NULL DEFAULT 1 CHECK (security_revision > 0),
     secret_generation bigint NOT NULL DEFAULT 1 CHECK (secret_generation > 0),
     secret_envelope bytea,
+    secret_provider_id text,
+    secret_format_version integer CHECK (secret_format_version BETWEEN 1 AND 65535),
     previous_secret_envelope bytea,
+    previous_secret_provider_id text,
+    previous_secret_format_version integer CHECK (previous_secret_format_version BETWEEN 1 AND 65535),
     previous_secret_expires_at timestamptz,
     last_test_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -489,7 +500,8 @@ CREATE TABLE webhook_endpoints (
     PRIMARY KEY (project_id, id),
     UNIQUE (project_id, application_id, id),
     FOREIGN KEY (project_id, application_id) REFERENCES applications ON DELETE CASCADE,
-    CHECK ((previous_secret_envelope IS NULL) = (previous_secret_expires_at IS NULL))
+    CHECK (num_nonnulls(secret_envelope, secret_provider_id, secret_format_version) IN (0, 3)),
+    CHECK (num_nonnulls(previous_secret_envelope, previous_secret_provider_id, previous_secret_format_version, previous_secret_expires_at) IN (0, 4))
 );
 
 CREATE TABLE webhook_events (
@@ -498,6 +510,7 @@ CREATE TABLE webhook_events (
     application_id uuid NOT NULL,
     event_type text NOT NULL,
     payload jsonb NOT NULL,
+    verified_email_envelope bytea,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, id),
     UNIQUE (project_id, application_id, id),

@@ -39,17 +39,55 @@ request!(IntrospectTokenRequest {
 
 /// Inactive introspection responses carry no token-derived identity data.
 #[derive(Clone, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum TokenIntrospection {
-    Inactive,
-    Active {
+pub struct TokenIntrospection {
+    pub active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issued_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
+impl TokenIntrospection {
+    #[must_use]
+    pub fn inactive() -> Self {
+        Self {
+            active: false,
+            project_id: None,
+            application_id: None,
+            user_id: None,
+            session_id: None,
+            issued_at: None,
+            expires_at: None,
+        }
+    }
+
+    #[must_use]
+    pub fn active(
         project_id: String,
         application_id: String,
         user_id: String,
         session_id: String,
         issued_at: String,
         expires_at: String,
-    },
+    ) -> Self {
+        Self {
+            active: true,
+            project_id: Some(project_id),
+            application_id: Some(application_id),
+            user_id: Some(user_id),
+            session_id: Some(session_id),
+            issued_at: Some(issued_at),
+            expires_at: Some(expires_at),
+        }
+    }
 }
 
 /// Returns the Project server-key API document.

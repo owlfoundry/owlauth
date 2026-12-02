@@ -1,8 +1,5 @@
 use async_trait::async_trait;
-use reqwest::{
-    Method,
-    header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap},
-};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap};
 use url::Url;
 
 use super::{
@@ -31,7 +28,7 @@ impl WebhookTransport for WebhookHttpTransport {
         body: Vec<u8>,
         policy: &EgressPolicy,
     ) -> Result<WebhookOutcome, AppError> {
-        let request = match self.egress.request(Method::POST, target, policy).await {
+        let request = match self.egress.webhook_request(target, policy).await {
             Ok(request) => request,
             Err(error) if matches!(error.kind(), ErrorKind::Invalid | ErrorKind::Forbidden) => {
                 return Ok(WebhookOutcome::Permanent(None));
@@ -51,7 +48,7 @@ impl WebhookTransport for WebhookHttpTransport {
         Ok(match response {
             Ok(response) => match response.status().as_u16() {
                 status @ 200..=299 => WebhookOutcome::Delivered(status),
-                status @ (408 | 429 | 500..=599) => WebhookOutcome::Transient(Some(status)),
+                status @ (408 | 425 | 429 | 500..=599) => WebhookOutcome::Transient(Some(status)),
                 status => WebhookOutcome::Permanent(Some(status)),
             },
             Err(error) if error.is_timeout() => WebhookOutcome::Ambiguous,

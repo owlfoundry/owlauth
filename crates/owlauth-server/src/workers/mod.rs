@@ -47,12 +47,13 @@ pub(crate) fn spawn(config: WorkerConfig, shutdown: watch::Receiver<bool>) -> Ve
         let smtp = SmtpTransport::new(egress.clone(), egress_timeout);
         let pool = runtime.clone();
         let keys = Arc::new(runtime_root_keys);
+        let mail_keys = keys.clone();
         let registry = registrations.clone();
         let deployment_id = deployment.clone();
         workers.push(tokio::spawn(run_queue(
             runtime.clone(), MAIL_CONCURRENCY, shutdown.clone(), outbox::claim_mail,
             move |claim| {
-                let (pool, keys, registry, deployment, smtp) = (pool.clone(), keys.clone(), registry.clone(), deployment_id.clone(), smtp.clone());
+                let (pool, keys, registry, deployment, smtp) = (pool.clone(), mail_keys.clone(), registry.clone(), deployment_id.clone(), smtp.clone());
                 async move { mail::deliver(&pool, &claim, &keys, &registry, &deployment, &smtp).await }
             },
         )));
@@ -66,13 +67,16 @@ pub(crate) fn spawn(config: WorkerConfig, shutdown: watch::Receiver<bool>) -> Ve
             shutdown.clone(),
             outbox::claim_webhook,
             move |claim| {
-                let (pool, registry, deployment, http) = (
+                let (pool, keys, registry, deployment, http) = (
                     pool.clone(),
+                    keys.clone(),
                     registry.clone(),
                     deployment_id.clone(),
                     http.clone(),
                 );
-                async move { webhooks::deliver(&pool, &claim, &registry, &deployment, &http).await }
+                async move {
+                    webhooks::deliver(&pool, &claim, &keys, &registry, &deployment, &http).await
+                }
             },
         )));
     }

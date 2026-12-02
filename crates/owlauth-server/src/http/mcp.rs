@@ -141,14 +141,6 @@ struct Mcp {
     operations: Arc<Vec<Operation>>,
 }
 
-fn exposed(op: &Operation) -> bool {
-    op.method == Method::GET
-        || matches!(
-            op.id.as_str(),
-            "createProject" | "createApplication" | "updateProject" | "updateApplication"
-        )
-}
-
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
@@ -161,7 +153,7 @@ impl ServerHandler for Mcp {
         request: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let operations: Vec<_> = self.operations.iter().filter(|op| exposed(op)).collect();
+        let operations = &self.operations;
         let start = request
             .and_then(|r| r.cursor)
             .map(|v| v.parse::<usize>().map_err(|_| bad_parameters()))
@@ -172,7 +164,7 @@ impl ServerHandler for Mcp {
         }
         let end = (start + PAGE_SIZE).min(operations.len());
         Ok(ListToolsResult {
-            tools: operations[start..end].iter().map(|op| tool(op)).collect(),
+            tools: operations[start..end].iter().map(tool).collect(),
             next_cursor: (end < operations.len()).then(|| end.to_string()),
             ..ListToolsResult::default()
         })
@@ -190,7 +182,7 @@ impl ServerHandler for Mcp {
         let op = self
             .operations
             .iter()
-            .find(|op| op.id == id && exposed(op))
+            .find(|op| op.id == id)
             .ok_or_else(bad_parameters)?;
         let credential = context
             .extensions
@@ -252,9 +244,33 @@ fn tool(op: &Operation) -> Tool {
         );
     }
     let mut metadata = ToolAnnotations::default();
-    metadata.read_only_hint = Some(op.method == Method::GET);
-    metadata.destructive_hint = Some(false);
-    metadata.open_world_hint = Some(false);
+    metadata.read_only_hint = Some(
+        op.method == Method::GET
+            || matches!(op.id.as_str(), "lookupUserByEmail" | "preflightProvider"),
+    );
+    metadata.destructive_hint = Some(
+        op.method == Method::DELETE
+            || matches!(
+                op.id.as_str(),
+                "deleteProject"
+                    | "disableProject"
+                    | "revokeSigningKey"
+                    | "revokeServerKey"
+                    | "disableUser"
+                    | "revokeApplicationSession"
+                    | "revokeBrowserSession"
+                    | "cancelIdentityMutationIntent"
+                    | "confirmIdentityMutationIntent"
+            ),
+    );
+    metadata.idempotent_hint = Some(matches!(op.method, Method::GET | Method::PUT));
+    metadata.open_world_hint = Some(matches!(
+        op.id.as_str(),
+        "preflightProvider"
+            | "testProjectSmtpConfiguration"
+            | "testDeploymentSmtpConfiguration"
+            | "testWebhookEndpoint"
+    ));
     let schema = json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
     Tool::new(
         format!("owlauth_{}", op.id),
@@ -354,12 +370,38 @@ mod tests {
             .iter()
             .find(|item| item.id == "createProject")
             .unwrap();
-        let credential = catalog
-            .iter()
-            .find(|item| item.id == "createServerKey")
-            .unwrap();
-        assert!(super::exposed(project));
-        assert!(!super::exposed(credential));
+        let hints = |id: &str| {
+            let annotations =
+                super::tool(catalog.iter().find(|operation| operation.id == id).unwrap())
+                    .annotations
+                    .unwrap();
+            (
+                annotations.read_only_hint,
+                annotations.destructive_hint,
+                annotations.idempotent_hint,
+                annotations.open_world_hint,
+            )
+        };
+        for (id, read, destructive, idempotent, external) in [
+            ("getProject", true, false, true, false),
+            ("lookupUserByEmail", true, false, false, false),
+            ("preflightProvider", true, false, false, true),
+            ("confirmIdentityMutationIntent", false, true, false, false),
+            ("deleteProject", false, true, false, false),
+            ("createServerKey", false, false, false, false),
+            ("testWebhookEndpoint", false, false, false, true),
+        ] {
+            assert_eq!(
+                hints(id),
+                (
+                    Some(read),
+                    Some(destructive),
+                    Some(idempotent),
+                    Some(external)
+                ),
+                "{id}"
+            );
+        }
         let tool = super::tool(project);
         assert_eq!(tool.name, "owlauth_createProject");
         assert_eq!(
@@ -431,22 +473,32 @@ mod tests {
             headers[1],
             ("mcp-protocol-version", "2025-11-25"),
         ];
-        let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
-        let result = request(&app, Method::POST, "/mcp", &key, list, &headers).await;
-        assert_eq!(result.0, 200, "{}", result.1);
-        let tools = result.1["result"]["tools"]
-            .as_array()
-            .expect("MCP tools result");
-        assert!(
-            tools
-                .iter()
-                .any(|tool| tool["name"] == "owlauth_createProject")
-        );
-        assert!(
-            !tools
-                .iter()
-                .any(|tool| tool["name"] == "owlauth_createServerKey")
-        );
+        let mut cursor = None;
+        let mut tools = Vec::new();
+        loop {
+            let params = cursor
+                .as_ref()
+                .map_or_else(|| json!({}), |cursor| json!({"cursor":cursor}));
+            let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":params});
+            let result = request(&app, Method::POST, "/mcp", &key, list, &headers).await;
+            assert_eq!(result.0, 200, "{}", result.1);
+            tools.extend(
+                result.1["result"]["tools"]
+                    .as_array()
+                    .expect("MCP tools result")
+                    .iter()
+                    .map(|tool| tool["name"].as_str().unwrap().to_owned()),
+            );
+            cursor = result.1["result"]["nextCursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let expected: Vec<_> = catalog()
+            .iter()
+            .map(|op| format!("owlauth_{}", op.id))
+            .collect();
+        assert_eq!(tools, expected);
         let send = |name: &'static str, args: Value| json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":args}});
         let created = request(
             &app,

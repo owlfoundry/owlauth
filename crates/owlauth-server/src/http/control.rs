@@ -923,6 +923,15 @@ pub(super) mod tests {
         let user = Uuid::new_v4();
         let other = Uuid::new_v4();
         let identity = Uuid::new_v4();
+        let provider = Uuid::new_v4();
+        sqlx::query("UPDATE projects SET email_enabled=true WHERE id=$1")
+            .bind(project)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id)
+            VALUES($1,$2,'oidc','oidc','OIDC','https://issuer.example.com','test')")
+            .bind(project).bind(provider).execute(pool).await.unwrap();
         let other_identity = Uuid::new_v4();
         sqlx::query("INSERT INTO project_users(project_id,id) VALUES($1,$2),($1,$3)")
             .bind(project)
@@ -980,10 +989,11 @@ pub(super) mod tests {
                 b"link@example.com",
             )
             .unwrap();
-        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=$3,verified_at=now() WHERE project_id=$1 AND intent_id=$2 AND ordinal=1")
-            .bind(project).bind(link).bind(identity).execute(pool).await.unwrap();
+        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=$3,verified_at=now(),proof_provider_id=$4,proof_provider_revision=1 WHERE project_id=$1 AND intent_id=$2 AND ordinal=1")
+            .bind(project).bind(link).bind(identity).bind(provider).execute(pool).await.unwrap();
         sqlx::query("UPDATE identity_mutation_slots SET proof_issuer='urn:owlauth:email',proof_subject='link-proof',proof_profile=$3,verified_email_envelope=$4,verified_at=now()
             WHERE project_id=$1 AND id=$2").bind(project).bind(slot).bind(json!({"kind":"email","provider":null,"profile":{}})).bind(material).execute(pool).await.unwrap();
+        mark_hosted_ready(pool, project, link).await;
         assert_eq!(
             control(app, Method::POST, &confirm, Value::Null, 200).await["status"],
             "confirmed"
@@ -1017,8 +1027,10 @@ pub(super) mod tests {
         )
         .await;
         let unlink = Uuid::parse_str(create["intent"]["id"].as_str().unwrap()).unwrap();
-        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=$3,verified_at=now() WHERE project_id=$1 AND intent_id=$2")
+        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=$3,verified_at=now(),proof_issuer='urn:owlauth:email' WHERE project_id=$1 AND intent_id=$2")
             .bind(project).bind(unlink).bind(added).execute(pool).await.unwrap();
+        let binding = seed_primary_projection(pool, email, project, user, identity).await;
+        mark_hosted_ready(pool, project, unlink).await;
         control(
             app,
             Method::POST,
@@ -1027,6 +1039,21 @@ pub(super) mod tests {
             200,
         )
         .await;
+        let stored: (Vec<u8>, i64) = sqlx::query_as(
+            "SELECT verified_email_envelope,projection_revision FROM application_user_bindings
+            WHERE project_id=$1 AND application_id=$2 AND user_id=$3",
+        )
+        .bind(project)
+        .bind(binding.0)
+        .bind(user)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            stored,
+            (binding.1, 1),
+            "non-primary unlink preserves projection and ciphertext"
+        );
         control(
             app,
             Method::POST,
@@ -1044,8 +1071,9 @@ pub(super) mod tests {
         )
         .await;
         let merge = Uuid::parse_str(create["intent"]["id"].as_str().unwrap()).unwrap();
-        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=CASE WHEN ordinal=1 THEN $3 ELSE $4 END,verified_at=now() WHERE project_id=$1 AND intent_id=$2")
-            .bind(project).bind(merge).bind(identity).bind(other_identity).execute(pool).await.unwrap();
+        sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=CASE WHEN ordinal=1 THEN $3 ELSE $4 END,verified_at=now(),proof_provider_id=$5,proof_provider_revision=1 WHERE project_id=$1 AND intent_id=$2")
+            .bind(project).bind(merge).bind(identity).bind(other_identity).bind(provider).execute(pool).await.unwrap();
+        mark_hosted_ready(pool, project, merge).await;
         control(
             app,
             Method::POST,
@@ -1064,5 +1092,62 @@ pub(super) mod tests {
         .await;
         assert_eq!(tombstone["status"], "merged");
         assert_eq!(tombstone["merged_into_user_id"], user.to_string());
+    }
+    async fn seed_primary_projection(
+        pool: &PgPool,
+        email: &EmailData,
+        project: uuid::Uuid,
+        user: uuid::Uuid,
+        identity: uuid::Uuid,
+    ) -> (uuid::Uuid, Vec<u8>) {
+        let application: uuid::Uuid = sqlx::query_scalar(
+            "SELECT id FROM applications WHERE project_id=$1 ORDER BY id LIMIT 1",
+        )
+        .bind(project)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE applications SET projection_fields=ARRAY['verified_email'] WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(application).execute(pool).await.unwrap();
+        let address = b"primary@example.com";
+        let sealed = email
+            .0
+            .seal(
+                b"identity-email",
+                &[project.as_bytes(), identity.as_bytes()],
+                address,
+            )
+            .unwrap();
+        sqlx::query(
+            "UPDATE user_identities SET verified_email_envelope=$3 WHERE project_id=$1 AND id=$2",
+        )
+        .bind(project)
+        .bind(identity)
+        .bind(sealed)
+        .execute(pool)
+        .await
+        .unwrap();
+        let sealed = email
+            .0
+            .seal(
+                b"binding-email",
+                &[project.as_bytes(), application.as_bytes(), user.as_bytes()],
+                address,
+            )
+            .unwrap();
+        sqlx::query("INSERT INTO application_user_bindings(project_id,application_id,user_id,verified_email_envelope) VALUES($1,$2,$3,$4)")
+            .bind(project).bind(application).bind(user).bind(&sealed).execute(pool).await.unwrap();
+        (application, sealed)
+    }
+
+    async fn mark_hosted_ready(pool: &PgPool, project: uuid::Uuid, intent: uuid::Uuid) {
+        sqlx::query(
+            "UPDATE identity_mutation_intents SET ready_at=now() WHERE project_id=$1 AND id=$2",
+        )
+        .bind(project)
+        .bind(intent)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 }

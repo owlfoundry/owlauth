@@ -183,8 +183,8 @@ mod tests {
         INSERT INTO audit_events (id,project_id,actor,action) VALUES ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','operator','fixture');
         INSERT INTO provider_configurations (project_id,id,provider_key,kind,display_name,issuer,client_id) VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000006','oidc','oidc','OIDC','https://id.test','id');
         INSERT INTO application_user_bindings (project_id,application_id,user_id) VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000003');
-        INSERT INTO project_browser_sessions (project_id,id,user_id,cookie_digest,digest_version,project_revision,user_revision,expires_at)
-            VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000003',decode(repeat('aa',32),'hex'),1,1,1,now()-interval '2 days');
+        INSERT INTO project_browser_sessions (project_id,id,user_id,cookie_digest,digest_version,project_revision,user_revision,expires_at,idle_expires_at)
+            VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000003',decode(repeat('aa',32),'hex'),1,1,1,now()-interval '2 days',now()-interval '2 days');
         INSERT INTO application_sessions (project_id,id,application_id,user_id,browser_session_id,project_revision,application_revision,user_revision,expires_at,refresh_expires_at)
             VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000007',1,1,1,now()-interval '2 days',now()-interval '2 days');
         INSERT INTO refresh_token_generations (project_id,session_id,generation,token_digest,digest_version,retain_until)

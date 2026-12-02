@@ -258,7 +258,15 @@ pub(crate) async fn commit_handoff(
         owner.user_revision,
     )
     .await?;
-    super::identities::bind(&mut tx, keys, app, owner.user_id).await?;
+    super::projections::sync_binding(
+        &mut tx,
+        keys,
+        owner.project_id,
+        app.application,
+        owner.user_id,
+        super::projections::Sync::AllowCreate,
+    )
+    .await?;
     lock_binding(&mut tx, owner).await?;
     lock_browser(&mut tx, owner).await?;
     sqlx::query("INSERT INTO application_sessions (project_id,id,application_id,user_id,browser_session_id,

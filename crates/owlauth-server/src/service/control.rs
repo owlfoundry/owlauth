@@ -5,8 +5,9 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use owlauth_key_provider::{
     ContextVersion, DeploymentId, FieldPurpose, MaterialId, MaterialKind, OpaqueEnvelope,
     OpenSecretRequest, OperationId, OwnerId, OwnerKind, ProjectId, ProtectionContext,
-    ProtectionContextParts, ProviderFormatVersion, ProviderId, ProvisionSigningKeyRequest, Scope,
-    SealSecretRequest, SecretPlaintext, SigningAlgorithm, SigningProvisioningSemantics,
+    ProtectionContextParts, ProviderFormatVersion, ProviderId, ProvisionSigningKeyRequest,
+    ProvisionedSigningKey, Scope, SealSecretRequest, SecretPlaintext, SigningAlgorithm,
+    SigningProvisioningSemantics,
 };
 use owlauth_types::control::{
     ApplicationConfigurationUpdate, CreateApplication, CreateIdentityMutationIntent, CreateProject,
@@ -31,6 +32,7 @@ use crate::{
     db::{
         audit,
         control::{self as db, args},
+        identities, projections,
     },
     error::{AppError, ErrorKind},
     providers::{
@@ -132,12 +134,15 @@ impl ControlService {
                 .await
                 .map(|body| (call.status, body));
         }
-        let mut tx = self.pool.begin().await?;
         if call.read_only {
+            let mut tx = self.pool.begin().await?;
             let body = self.read(&mut tx, &call, project).await?;
             tx.commit().await?;
             return Ok((call.status, body));
         }
+        // Defer preparation errors until after checking the transaction's idempotency record.
+        let prepared = self.prepare(&call, project).await;
+        let mut tx = self.pool.begin().await?;
         if let Some(project) = project {
             db::lock_project(&mut tx, project, call.operation == "deleteProject").await?;
         }
@@ -173,7 +178,34 @@ impl ControlService {
                 prior.response_body.unwrap_or(Value::Null),
             ));
         }
-        let body = self.mutate(&mut tx, &call, project).await?;
+        let body = if matches!(
+            call.operation.as_str(),
+            "createIdentityMutationIntent"
+                | "cancelIdentityMutationIntent"
+                | "confirmIdentityMutationIntent"
+        ) {
+            let p = project.ok_or_else(|| invalid("project"))?;
+            match self.intent_mutation(&mut tx, &call, p).await? {
+                IntentMutation::Applied(body) => body,
+                IntentMutation::MergeBindingLimit(intent) => {
+                    audit::record(
+                        &mut tx,
+                        Some(p),
+                        "cancelMergeApplicationBindingLimit",
+                        Some(intent),
+                        call.request_id,
+                    )
+                    .await?;
+                    tx.commit().await?;
+                    return Err(conflict("merge application binding limit"));
+                }
+            }
+        } else {
+            match prepared? {
+                Prepared::None => self.mutate(&mut tx, &call, project).await?,
+                material => self.persist_prepared(&mut tx, project, material).await?,
+            }
+        };
         let resource = resource_id(&body).or_else(|| {
             [
                 "key_id",
@@ -352,9 +384,6 @@ impl ControlService {
         project: Option<Uuid>,
     ) -> Result<Value, AppError> {
         let op = call.operation.as_str();
-        if op == "createProject" {
-            return self.create_project(conn, call).await;
-        }
         if op.contains("SmtpConfiguration") {
             return self.smtp_mutate(conn, call, project).await;
         }
@@ -373,54 +402,16 @@ impl ControlService {
             return application_mutation(conn, call, p).await;
         }
         match op {
-            "rotateSigningKey" => {
-                let input: RotateSigningKey = call.input()?;
-                self.provision(conn, p, input.activation_delay_seconds.unwrap_or(0))
-                    .await
-            }
             "revokeSigningKey" => db::revoke_signing_key(conn, p, param(call, "key_id")?).await,
             "createServerKey" | "revokeServerKey" => self.server_key_mutation(conn, call, p).await,
-            "createProvider"
-            | "updateProvider"
-            | "deleteProvider"
-            | "replaceProviderSecret"
-            | "assignProvider"
-            | "unassignProvider" => self.provider_mutation(conn, call, p).await,
-            "enableUser" | "disableUser" | "revokeApplicationSession" | "revokeBrowserSession" => {
-                user_mutation(conn, call, p).await
+            "updateProvider" | "deleteProvider" | "assignProvider" | "unassignProvider" => {
+                self.provider_mutation(conn, call, p).await
             }
-            "createIdentityMutationIntent"
-            | "cancelIdentityMutationIntent"
-            | "confirmIdentityMutationIntent" => self.intent_mutation(conn, call, p).await,
+            "enableUser" | "disableUser" | "revokeApplicationSession" | "revokeBrowserSession" => {
+                user_mutation(conn, &self.email.0, call, p).await
+            }
             _ => self.webhook_mutation(conn, call, p).await,
         }
-    }
-
-    async fn create_project(
-        &self,
-        conn: &mut PgConnection,
-        call: &Call,
-    ) -> Result<Value, AppError> {
-        let mut input: CreateProject = call.input()?;
-        input.name = label(&input.name)?;
-        if let Some(owner) = &input.belongs_to {
-            text(owner, 128)?;
-        }
-        let project = Uuid::new_v4();
-        let created = db::change(
-            conn,
-            db::PROJECT,
-            "INSERT INTO projects(id,public_id,name,belongs_to) VALUES ($1,$2,$3,$4) RETURNING *",
-            args![
-                project,
-                public_id("owl_prj_")?,
-                input.name,
-                input.belongs_to
-            ],
-        )
-        .await?;
-        self.provision(conn, project, 0).await?;
-        Ok(created)
     }
 
     async fn server_key_mutation(
@@ -768,6 +759,66 @@ struct Sealed {
     format: ProviderFormatVersion,
 }
 
+struct PreparedSigning {
+    id: Uuid,
+    provider: ProviderId,
+    format: ProviderFormatVersion,
+    delay: i32,
+    key: Option<ProvisionedSigningKey>,
+}
+
+struct WebhookMaterial {
+    reveal: Zeroizing<String>,
+    secret: Sealed,
+}
+
+struct PreparedSmtp {
+    id: Uuid,
+    input: SmtpConfigUpdate,
+    tls: &'static str,
+    port: i32,
+    expected: Option<i64>,
+    secret: Option<Sealed>,
+}
+
+enum Prepared {
+    None,
+    CreateProject {
+        id: Uuid,
+        public_id: String,
+        input: CreateProject,
+        signing: PreparedSigning,
+    },
+    RotateSigning(PreparedSigning),
+    CreateProvider {
+        id: Uuid,
+        input: CreateProvider,
+        secret: Sealed,
+    },
+    ReplaceProvider {
+        id: Uuid,
+        client_id: String,
+        expected: i64,
+        generation: i64,
+        secret: Sealed,
+    },
+    Smtp(PreparedSmtp),
+    CreateWebhook {
+        application: Uuid,
+        id: Uuid,
+        input: CreateWebhookEndpoint,
+        material: WebhookMaterial,
+    },
+    RotateWebhook {
+        application: Uuid,
+        id: Uuid,
+        expected: i64,
+        prior_generation: i64,
+        overlap: i32,
+        material: WebhookMaterial,
+    },
+}
+
 impl Owner<'_> {
     fn secret(
         project: Option<Uuid>,
@@ -828,6 +879,259 @@ impl Owner<'_> {
 }
 
 impl ControlService {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one preparation phase for every provider-backed write"
+    )]
+    async fn prepare(&self, call: &Call, project: Option<Uuid>) -> Result<Prepared, AppError> {
+        let project_id = || project.ok_or_else(|| invalid("project"));
+        match call.operation.as_str() {
+            "createProject" => {
+                let mut input: CreateProject = call.input()?;
+                input.name = label(&input.name)?;
+                if let Some(owner) = &input.belongs_to {
+                    text(owner, 128)?;
+                }
+                let id = Uuid::new_v4();
+                let public_id = public_id("owl_prj_")?;
+                let signing = self.prepare_signing(id, 0).await?;
+                Ok(Prepared::CreateProject {
+                    id,
+                    public_id,
+                    input,
+                    signing,
+                })
+            }
+            "rotateSigningKey" => {
+                let input: RotateSigningKey = call.input()?;
+                Ok(Prepared::RotateSigning(
+                    self.prepare_signing(
+                        project_id()?,
+                        input.activation_delay_seconds.unwrap_or(0),
+                    )
+                    .await?,
+                ))
+            }
+            "createProvider" => {
+                let p = project_id()?;
+                let mut input: CreateProvider = call.input()?;
+                text(&input.key, 64)?;
+                if !input
+                    .key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                {
+                    return Err(invalid("provider key"));
+                }
+                https_url(&input.issuer)?;
+                text(&input.client_id, 512)?;
+                strings(&input.scopes, 32, 128)?;
+                input.display_name = label(&input.display_name)?;
+                let id = Uuid::new_v4();
+                let secret = self
+                    .seal(
+                        Owner::secret(Some(p), id, PROVIDER_SECRET, "client-secret", 1),
+                        std::mem::take(&mut input.client_secret),
+                    )
+                    .await?;
+                Ok(Prepared::CreateProvider { id, input, secret })
+            }
+            "replaceProviderSecret" => {
+                let p = project_id()?;
+                let id = call.id("provider_id")?;
+                let input: ReplaceProviderSecret = call.input()?;
+                text(&input.client_id, 512)?;
+                let expected = revision(input.expected_revision)?;
+                let generation = expected
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("provider revision"))?;
+                let secret = self
+                    .seal(
+                        Owner::secret(Some(p), id, PROVIDER_SECRET, "client-secret", generation),
+                        input.client_secret,
+                    )
+                    .await?;
+                Ok(Prepared::ReplaceProvider {
+                    id,
+                    client_id: input.client_id,
+                    expected,
+                    generation,
+                    secret,
+                })
+            }
+            "createProjectSmtpConfiguration"
+            | "updateProjectSmtpConfiguration"
+            | "createDeploymentSmtpConfiguration"
+            | "updateDeploymentSmtpConfiguration" => {
+                let mut input: SmtpConfigUpdate = call.input()?;
+                let (tls, port) = smtp_values(&input)?;
+                input.name = label(&input.name)?;
+                let create = call.operation.starts_with("create");
+                let id = if create {
+                    Uuid::new_v4()
+                } else {
+                    call.id("config_id")?
+                };
+                let expected = input.expected_revision.map(revision).transpose()?;
+                if create == expected.is_some() {
+                    return Err(invalid("SMTP revision"));
+                }
+                if (create && input.username.is_some() && input.password.is_none())
+                    || (input.password.is_some() && input.username.is_none())
+                {
+                    return Err(invalid("SMTP credentials"));
+                }
+                let secret = if let Some(password) = input.password.take() {
+                    let generation = expected
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("SMTP revision"))?;
+                    Some(
+                        self.seal(
+                            Owner::secret(project, id, SMTP_SECRET, "smtp-password", generation),
+                            password,
+                        )
+                        .await?,
+                    )
+                } else {
+                    None
+                };
+                Ok(Prepared::Smtp(PreparedSmtp {
+                    id,
+                    input,
+                    tls,
+                    port,
+                    expected,
+                    secret,
+                }))
+            }
+            "createWebhookEndpoint" => {
+                let p = project_id()?;
+                let application = call.id("application_id")?;
+                let input: CreateWebhookEndpoint = call.input()?;
+                webhook_settings(&input.url, &input.event_types)?;
+                let id = Uuid::new_v4();
+                let material = self.webhook_material(p, id, 1).await?;
+                Ok(Prepared::CreateWebhook {
+                    application,
+                    id,
+                    input,
+                    material,
+                })
+            }
+            "rotateWebhookSecret" => {
+                let p = project_id()?;
+                let application = call.id("application_id")?;
+                let id = call.id("endpoint_id")?;
+                let input: RotateWebhookSecret = call.input()?;
+                let expected = revision(input.expected_revision)?;
+                let overlap = bounded(input.overlap_seconds, 0, 86_400)?;
+                let prior_generation: i64 = sqlx::query_scalar("SELECT secret_generation FROM webhook_endpoints
+                    WHERE project_id=$1 AND application_id=$2 AND id=$3 AND security_revision=$4 AND secret_envelope IS NOT NULL
+                    AND (previous_secret_expires_at IS NULL OR previous_secret_expires_at<=now())")
+                    .bind(p).bind(application).bind(id).bind(expected).fetch_optional(&self.pool).await?
+                    .ok_or_else(|| conflict("webhook revision or overlap"))?;
+                let generation = prior_generation
+                    .checked_add(1)
+                    .ok_or_else(|| internal("webhook generation"))?;
+                let material = self.webhook_material(p, id, generation).await?;
+                Ok(Prepared::RotateWebhook {
+                    application,
+                    id,
+                    expected,
+                    prior_generation,
+                    overlap,
+                    material,
+                })
+            }
+            _ => Ok(Prepared::None),
+        }
+    }
+
+    async fn persist_prepared(
+        &self,
+        conn: &mut PgConnection,
+        project: Option<Uuid>,
+        prepared: Prepared,
+    ) -> Result<Value, AppError> {
+        let p = || project.ok_or_else(|| invalid("project"));
+        match prepared {
+            Prepared::CreateProject {
+                id,
+                public_id,
+                input,
+                signing,
+            } => {
+                let created = db::change(conn, db::PROJECT,
+                    "INSERT INTO projects(id,public_id,name,belongs_to) VALUES ($1,$2,$3,$4) RETURNING *",
+                    args![id,public_id,input.name,input.belongs_to]).await?;
+                self.persist_signing(conn, id, signing).await?;
+                Ok(created)
+            }
+            Prepared::RotateSigning(signing) => self.persist_signing(conn, p()?, signing).await,
+            Prepared::CreateProvider { id, input, secret } => {
+                let p = p()?;
+                let kind = if input.kind == ProviderKind::Oidc {
+                    "oidc"
+                } else {
+                    "github"
+                };
+                let mut value = db::change(conn, db::PROVIDER, "INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id,scopes,secret_envelope,secret_provider_id,secret_format_version)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *", args![p,id,input.key,kind,input.display_name,input.issuer,input.client_id,input.scopes,secret.bytes,secret.provider.as_str(),i32::from(secret.format.get())]).await?;
+                self.provider_uri(&mut value, &project_public_id(conn, p).await?)?;
+                Ok(value)
+            }
+            Prepared::ReplaceProvider {
+                id,
+                client_id,
+                expected,
+                generation,
+                secret,
+            } => {
+                let p = p()?;
+                let mut value = db::change(conn, db::PROVIDER, "UPDATE provider_configurations SET client_id=$4,secret_envelope=$5,secret_provider_id=$6,secret_format_version=$7,
+                    secret_generation=$8,security_revision=security_revision+1,updated_at=now()
+                    WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,id,expected,client_id,secret.bytes,secret.provider.as_str(),i32::from(secret.format.get()),generation]).await?;
+                self.provider_uri(&mut value, &project_public_id(conn, p).await?)?;
+                Ok(value)
+            }
+            Prepared::Smtp(smtp) => persist_smtp(conn, project, smtp).await,
+            Prepared::CreateWebhook {
+                application,
+                id,
+                input,
+                material,
+            } => {
+                let WebhookMaterial { reveal, secret } = material;
+                let endpoint = db::change(conn,db::ENDPOINT,"INSERT INTO webhook_endpoints(project_id,application_id,id,url,event_types,secret_envelope,secret_provider_id,secret_format_version)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",args![p()?,application,id,input.url,input.event_types,secret.bytes,secret.provider.as_str(),i32::from(secret.format.get())]).await?;
+                Ok(json!({"endpoint":endpoint,"secret":reveal.as_str()}))
+            }
+            Prepared::RotateWebhook {
+                application,
+                id,
+                expected,
+                prior_generation,
+                overlap,
+                material,
+            } => {
+                let WebhookMaterial { reveal, secret } = material;
+                let endpoint=db::change(conn,db::ENDPOINT,"UPDATE webhook_endpoints SET previous_secret_envelope=CASE WHEN $6::int>0 THEN secret_envelope END,
+                    previous_secret_provider_id=CASE WHEN $6::int>0 THEN secret_provider_id END,
+                    previous_secret_format_version=CASE WHEN $6::int>0 THEN secret_format_version END,
+                    previous_secret_expires_at=CASE WHEN $6::int>0 THEN now()+make_interval(secs=>$6::int) END,
+                    secret_envelope=$5,secret_provider_id=$7,secret_format_version=$8,secret_generation=secret_generation+1,security_revision=security_revision+1,updated_at=now()
+                    WHERE project_id=$1 AND application_id=$2 AND id=$3 AND security_revision=$4 AND secret_envelope IS NOT NULL
+                      AND secret_generation=$9 AND (previous_secret_expires_at IS NULL OR previous_secret_expires_at<=now()) RETURNING *",
+                    args![p()?,application,id,expected,secret.bytes,overlap,secret.provider.as_str(),i32::from(secret.format.get()),prior_generation]).await?;
+                Ok(json!({"endpoint":endpoint,"secret":reveal.as_str()}))
+            }
+            Prepared::None => Err(internal("missing prepared Control mutation")),
+        }
+    }
+}
+
+impl ControlService {
     async fn seal(&self, owner: Owner<'_>, secret: String) -> Result<Sealed, AppError> {
         let (active, sealer) = self
             .registrations
@@ -852,21 +1156,67 @@ impl ControlService {
         })
     }
 
-    async fn provision(
-        &self,
-        conn: &mut PgConnection,
-        p: Uuid,
-        delay: u32,
-    ) -> Result<Value, AppError> {
+    async fn prepare_signing(&self, p: Uuid, delay: u32) -> Result<PreparedSigning, AppError> {
         let delay = bounded(delay, 0, 2_592_000)?;
         let (active, provisioner) = self
             .registrations
             .active_signing()
-            .map_err(|e| unavailable("signing provider").with_cause(e))?;
-        let provider = active.provider_id();
-        let format = i32::from(active.format_version().get());
+            .map_err(|cause| unavailable("signing provider").with_cause(cause))?;
+        let provider = active.provider_id().clone();
+        let format = active.format_version();
         let id = Uuid::new_v4();
-        if provisioner.provisioning_semantics() == SigningProvisioningSemantics::StableOperation {
+        let key = if provisioner.provisioning_semantics()
+            == SigningProvisioningSemantics::StableOperation
+        {
+            None
+        } else {
+            let kid = id.to_string();
+            let context = Owner {
+                project: Some(p),
+                material: id,
+                kind: "project-signing-key",
+                purpose: "signing-key",
+                id: &kid,
+                generation: 1,
+            }
+            .context(self.deployment_id.clone(), provider.clone(), format)?;
+            let request = ProvisionSigningKeyRequest {
+                context,
+                algorithm: SigningAlgorithm::Ed25519,
+                operation_id: OperationId::new(kid)
+                    .map_err(|_| internal("signing operation ID"))?,
+            };
+            Some(
+                provisioner
+                    .provision(request)
+                    .await
+                    .map_err(|cause| unavailable("provision signing key").with_cause(cause))?,
+            )
+        };
+        Ok(PreparedSigning {
+            id,
+            provider,
+            format,
+            delay,
+            key,
+        })
+    }
+
+    async fn persist_signing(
+        &self,
+        conn: &mut PgConnection,
+        p: Uuid,
+        prepared: PreparedSigning,
+    ) -> Result<Value, AppError> {
+        let PreparedSigning {
+            id,
+            provider,
+            format,
+            delay,
+            key,
+        } = prepared;
+        let format = i32::from(format.get());
+        let Some(key) = key else {
             let fingerprint = self
                 .server_keys
                 .digest(
@@ -879,43 +1229,14 @@ impl ControlService {
             db::execute(conn, "INSERT INTO signing_key_operations(project_id,id,provider_id,provider_format_version,request_fingerprint,status,next_attempt_at)
                 VALUES ($1,$2,$3,$4,$5,'pending',now()+make_interval(secs=>$6::int))", args![p,id,provider.as_str(),format,fingerprint.as_slice(),delay]).await?;
             return Ok(json!({"key": null, "operation_id": id.to_string()}));
-        }
-        let kid = id.to_string();
-        let owner = Owner {
-            project: Some(p),
-            material: id,
-            kind: "project-signing-key",
-            purpose: "signing-key",
-            id: &kid,
-            generation: 1,
         };
-        let context = owner.context(
-            self.deployment_id.clone(),
-            provider.clone(),
-            active.format_version(),
-        )?;
-        let request = ProvisionSigningKeyRequest {
-            context,
-            algorithm: SigningAlgorithm::Ed25519,
-            operation_id: OperationId::new(id.to_string())
-                .map_err(|_| internal("signing operation ID"))?,
-        };
-        let key = provisioner
-            .provision(request)
-            .await
-            .map_err(|e| unavailable("provision signing key").with_cause(e))?;
         if delay == 0 {
-            db::execute(
-                conn,
-                "UPDATE project_signing_keys SET status='verify_only',verify_until=now()+interval '3660 seconds'
-                 WHERE project_id=$1 AND status='active'",
-                args![p],
-            )
-            .await?;
+            db::execute(conn, "UPDATE project_signing_keys SET status='verify_only',verify_until=now()+interval '3660 seconds'
+                WHERE project_id=$1 AND status='active'", args![p]).await?;
         }
         let status = if delay == 0 { "active" } else { "pending" };
         let value = db::change(conn, db::SIGNING, "INSERT INTO project_signing_keys(project_id,id,key_id,provider_id,provider_format_version,signing_handle,public_key,status,activates_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()+make_interval(secs=>$9::int)) RETURNING *", args![p,id,kid,provider.as_str(),format,
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()+make_interval(secs=>$9::int)) RETURNING *", args![p,id,id.to_string(),provider.as_str(),format,
                 key.handle.expose(<[u8]>::to_vec),key.public_key.as_bytes(),status,delay]).await?;
         Ok(json!({"key": value, "operation_id": null}))
     }
@@ -939,39 +1260,13 @@ impl ControlService {
         p: Uuid,
     ) -> Result<Value, AppError> {
         let op = call.operation.as_str();
-        let d = if op == "createProvider" {
-            Uuid::new_v4()
-        } else {
-            call.id("provider_id")?
-        };
+        let d = call.id("provider_id")?;
         let mut value = match op {
-            "createProvider" => {
-                let i: CreateProvider = call.input()?;
-                text(&i.key, 64)?;
-                if !i.key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return Err(invalid("provider key")); }
-                https_url(&i.issuer)?;
-                text(&i.client_id, 512)?;
-                strings(&i.scopes, 32, 128)?;
-                let kind = if i.kind == ProviderKind::Oidc { "oidc" } else { "github" };
-                let sealed = self.seal(Owner::secret(Some(p), d, PROVIDER_SECRET, "client-secret", 1), i.client_secret).await?;
-                db::change(c, db::PROVIDER, "INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id,scopes,secret_envelope,secret_provider_id,secret_format_version)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *", args![p,d,i.key,kind,label(&i.display_name)?,i.issuer,i.client_id,i.scopes,sealed.bytes,sealed.provider.as_str(),i32::from(sealed.format.get())]).await?
-            }
             "updateProvider" => {
                 let i: UpdateProvider = call.input()?;
                 strings(&i.scopes, 32, 128)?;
                 db::change(c, db::PROVIDER, "UPDATE provider_configurations SET display_name=$4,scopes=$5,security_revision=security_revision+1,updated_at=now()
                     WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,d,revision(i.expected_revision)?,label(&i.display_name)?,i.scopes]).await?
-            }
-            "replaceProviderSecret" => {
-                let i: ReplaceProviderSecret = call.input()?;
-                text(&i.client_id,512)?;
-                let old = revision(i.expected_revision)?;
-                let generation = old.checked_add(1).ok_or_else(|| invalid("provider revision"))?;
-                let sealed = self.seal(Owner::secret(Some(p), d, PROVIDER_SECRET, "client-secret", generation), i.client_secret).await?;
-                db::change(c, db::PROVIDER, "UPDATE provider_configurations SET client_id=$4,secret_envelope=$5,secret_provider_id=$6,secret_format_version=$7,
-                    secret_generation=security_revision+1,security_revision=security_revision+1,updated_at=now()
-                    WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,d,old,i.client_id,sealed.bytes,sealed.provider.as_str(),i32::from(sealed.format.get())]).await?
             }
             "deleteProvider" => return required_change(db::execute(c,"DELETE FROM provider_configurations WHERE project_id=$1 AND id=$2 AND security_revision=$3",args![p,d,call.revision()?]).await?),
             "assignProvider" | "unassignProvider" => {
@@ -1012,7 +1307,12 @@ async fn egress(conn: &mut PgConnection, p: Option<Uuid>) -> Result<EgressPolicy
     })
 }
 
-async fn user_mutation(conn: &mut PgConnection, call: &Call, p: Uuid) -> Result<Value, AppError> {
+async fn user_mutation(
+    conn: &mut PgConnection,
+    keys: &VersionedKeyRing,
+    call: &Call,
+    p: Uuid,
+) -> Result<Value, AppError> {
     let u = call.id("user_id")?;
     match call.operation.as_str() {
         "revokeApplicationSession" | "revokeBrowserSession" => {
@@ -1031,8 +1331,14 @@ async fn user_mutation(conn: &mut PgConnection, call: &Call, p: Uuid) -> Result<
             } else {
                 "disabled"
             };
-            db::change(conn, db::USER, "UPDATE project_users SET status=$4,security_revision=security_revision+1,updated_at=now()
-                WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *",args![p,u,call.revision()?,status]).await
+            let user = db::change(conn, db::USER, "UPDATE project_users SET status=$4,security_revision=security_revision+1,user_revision=user_revision+1,updated_at=now()
+                WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *",args![p,u,call.revision()?,status]).await?;
+            if status == "active" {
+                projections::sync_existing(conn, keys, p, u, projections::Sync::Reenabled).await?;
+            } else {
+                projections::emit_disabled(conn, keys, p, u).await?;
+            }
+            Ok(user)
         }
         _ => Err(missing("user operation")),
     }
@@ -1062,6 +1368,37 @@ fn smtp_values(input: &SmtpConfigUpdate) -> Result<(&'static str, i32), AppError
     ))
 }
 
+async fn persist_smtp(
+    conn: &mut PgConnection,
+    project: Option<Uuid>,
+    smtp: PreparedSmtp,
+) -> Result<Value, AppError> {
+    let PreparedSmtp {
+        id,
+        input,
+        tls,
+        port,
+        expected,
+        secret,
+    } = smtp;
+    let provider = secret.as_ref().map(|s| s.provider.as_str().to_owned());
+    let format = secret.as_ref().map(|s| i32::from(s.format.get()));
+    let material = secret.map(|s| s.bytes);
+    if let Some(expected) = expected {
+        return db::change(conn,db::SMTP,"UPDATE smtp_configurations SET name=$4,host=$5,port=$6,tls_mode=$7,sender_address=$8,username=$9,
+            secret_provider_id=CASE WHEN $9::text IS NULL THEN NULL ELSE COALESCE($10,secret_provider_id) END,
+            secret_format_version=CASE WHEN $9::text IS NULL THEN NULL ELSE COALESCE($11,secret_format_version) END,
+            secret_envelope=CASE WHEN $9::text IS NULL THEN NULL ELSE COALESCE($12,secret_envelope) END,
+            secret_generation=CASE WHEN $12::bytea IS NOT NULL THEN security_revision+1 ELSE secret_generation END,
+            security_revision=security_revision+1,last_test_status=NULL,last_test_at=NULL,status='draft',updated_at=now()
+            WHERE project_id IS NOT DISTINCT FROM $1 AND id=$2 AND security_revision=$3 AND status<>'compromised'
+              AND ($9::text IS NULL OR $12::bytea IS NOT NULL OR (username=$9 AND secret_envelope IS NOT NULL)) RETURNING *",
+            args![project,id,expected,input.name,input.host,port,tls,input.sender_address,input.username,provider,format,material]).await;
+    }
+    db::change(conn,db::SMTP,"INSERT INTO smtp_configurations(project_id,id,name,host,port,tls_mode,sender_address,username,secret_provider_id,secret_format_version,secret_envelope)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *", args![project,id,input.name,input.host,port,tls,input.sender_address,input.username,provider,format,material]).await
+}
+
 impl ControlService {
     async fn smtp_mutate(
         &self,
@@ -1070,64 +1407,7 @@ impl ControlService {
         p: Option<Uuid>,
     ) -> Result<Value, AppError> {
         let op = call.operation.as_str();
-        let create = op.starts_with("create");
-        let id = if create {
-            Uuid::new_v4()
-        } else {
-            call.id("config_id")?
-        };
-        if create || op.starts_with("update") {
-            let mut input: SmtpConfigUpdate = call.input()?;
-            let (tls, port) = smtp_values(&input)?;
-            let expected = if create {
-                if input.expected_revision.is_some() {
-                    return Err(invalid("SMTP create revision"));
-                }
-                0
-            } else {
-                revision(
-                    input
-                        .expected_revision
-                        .ok_or_else(|| invalid("SMTP update revision"))?,
-                )?
-            };
-            let next = expected
-                .checked_add(1)
-                .ok_or_else(|| invalid("SMTP revision"))?;
-            let sealed = if let Some(password) = input.password.take() {
-                if input.username.is_none() {
-                    return Err(invalid("SMTP username"));
-                }
-                Some(
-                    self.seal(
-                        Owner::secret(p, id, SMTP_SECRET, "smtp-password", next),
-                        password,
-                    )
-                    .await?,
-                )
-            } else {
-                None
-            };
-            let provider = sealed.as_ref().map(|s| s.provider.as_str().to_owned());
-            let format = sealed.as_ref().map(|s| i32::from(s.format.get()));
-            let material = sealed.map(|s| s.bytes);
-            if create {
-                if input.username.is_some() != material.is_some() {
-                    return Err(invalid("SMTP credentials"));
-                }
-                return db::change(conn,db::SMTP,"INSERT INTO smtp_configurations(project_id,id,name,host,port,tls_mode,sender_address,username,secret_provider_id,secret_format_version,secret_envelope)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *", args![p,id,label(&input.name)?,input.host,port,tls,input.sender_address,input.username,provider,format,material]).await;
-            }
-            return db::change(conn,db::SMTP,"UPDATE smtp_configurations SET name=$4,host=$5,port=$6,tls_mode=$7,sender_address=$8,username=$9,
-                secret_provider_id=CASE WHEN $9::text IS NULL THEN NULL ELSE COALESCE($10,secret_provider_id) END,
-                secret_format_version=CASE WHEN $9::text IS NULL THEN NULL ELSE COALESCE($11,secret_format_version) END,
-                secret_envelope=CASE WHEN $9::text IS NULL THEN NULL ELSE COALESCE($12,secret_envelope) END,
-                secret_generation=CASE WHEN $12::bytea IS NOT NULL THEN security_revision+1 ELSE secret_generation END,
-                security_revision=security_revision+1,last_test_status=NULL,last_test_at=NULL,status='draft',updated_at=now()
-                WHERE project_id IS NOT DISTINCT FROM $1 AND id=$2 AND security_revision=$3 AND status<>'compromised'
-                  AND ($9::text IS NULL OR $12::bytea IS NOT NULL OR (username=$9 AND secret_envelope IS NOT NULL)) RETURNING *",
-                args![p,id,expected,label(&input.name)?,input.host,port,tls,input.sender_address,input.username,provider,format,material]).await;
-        }
+        let id = call.id("config_id")?;
         let expected = call.revision()?;
         if op.starts_with("delete") {
             return required_change(db::execute(conn,"DELETE FROM smtp_configurations WHERE project_id IS NOT DISTINCT FROM $1 AND id=$2 AND security_revision=$3 AND status<>'active'",args![p,id,expected]).await?);
@@ -1330,23 +1610,25 @@ fn webhook_settings(url: &str, events: &[String]) -> Result<(), AppError> {
 impl ControlService {
     async fn webhook_material(
         &self,
-        p: Uuid,
+        project: Uuid,
         id: Uuid,
         generation: i64,
-    ) -> Result<(String, Vec<u8>), AppError> {
+    ) -> Result<WebhookMaterial, AppError> {
         let raw = Zeroizing::new(random::<32>()?);
-        let secret = Zeroizing::new(URL_SAFE_NO_PAD.encode(raw.as_ref()));
-        let sealed = self
+        let reveal = Zeroizing::new(URL_SAFE_NO_PAD.encode(raw.as_ref()));
+        let secret = self
             .seal(
-                Owner::secret(Some(p), id, WEBHOOK_SECRET, "webhook-secret", generation),
-                secret.to_string(),
+                Owner::secret(
+                    Some(project),
+                    id,
+                    WEBHOOK_SECRET,
+                    "webhook-secret",
+                    generation,
+                ),
+                reveal.to_string(),
             )
             .await?;
-        // Baseline stores no provider metadata; the delivery worker opens software format 1 only.
-        if sealed.provider.as_str() != "software" || sealed.format.get() != 1 {
-            return Err(unavailable("unsupported webhook custody provider"));
-        }
-        Ok((secret.to_string(), sealed.bytes))
+        Ok(WebhookMaterial { reveal, secret })
     }
 
     async fn webhook_mutation(
@@ -1357,16 +1639,6 @@ impl ControlService {
     ) -> Result<Value, AppError> {
         let a = call.id("application_id")?;
         let op = call.operation.as_str();
-        if op == "createWebhookEndpoint" {
-            let i: CreateWebhookEndpoint = call.input()?;
-            webhook_settings(&i.url, &i.event_types)?;
-            get_project_resource(c, p, a, db::APPLICATION_CONFIG).await?;
-            let id = Uuid::new_v4();
-            let (secret, material) = self.webhook_material(p, id, 1).await?;
-            let endpoint = db::change(c,db::ENDPOINT,"INSERT INTO webhook_endpoints(project_id,application_id,id,url,event_types,secret_envelope)
-                VALUES($1,$2,$3,$4,$5,$6) RETURNING *",args![p,a,id,i.url,i.event_types,material]).await?;
-            return Ok(json!({"endpoint":endpoint,"secret":secret}));
-        }
         let id = call.id("endpoint_id")?;
         match op {
             "updateWebhookEndpoint" => {
@@ -1382,19 +1654,6 @@ impl ControlService {
                 let status = if op == "activateWebhookEndpoint" {"active"} else {"disabled"};
                 db::change(c,db::ENDPOINT,"UPDATE webhook_endpoints SET status=$5,security_revision=security_revision+1,updated_at=now()
                     WHERE project_id=$1 AND application_id=$2 AND id=$3 AND security_revision=$4 AND secret_envelope IS NOT NULL RETURNING *",args![p,a,id,call.revision()?,status]).await
-            }
-            "rotateWebhookSecret" => {
-                let i:RotateWebhookSecret=call.input()?;
-                let old = db::get(c,db::ENDPOINT,"project_id=$1 AND application_id=$2 AND id=$3",args![p,a,id]).await?;
-                let generation = old["secret_generation"].as_i64().and_then(|v| v.checked_add(1)).ok_or_else(|| internal("webhook generation"))?;
-                let overlap=bounded(i.overlap_seconds,0,86_400)?;
-                let (secret,material)=self.webhook_material(p,id,generation).await?;
-                let endpoint=db::change(c,db::ENDPOINT,"UPDATE webhook_endpoints SET previous_secret_envelope=CASE WHEN $6::int>0 THEN secret_envelope END,
-                    previous_secret_expires_at=CASE WHEN $6::int>0 THEN now()+make_interval(secs=>$6::int) END,
-                    secret_envelope=$5,secret_generation=secret_generation+1,security_revision=security_revision+1,updated_at=now()
-                    WHERE project_id=$1 AND application_id=$2 AND id=$3 AND security_revision=$4 AND secret_envelope IS NOT NULL
-                      AND (previous_secret_expires_at IS NULL OR previous_secret_expires_at<=now()) RETURNING *",args![p,a,id,revision(i.expected_revision)?,material,overlap]).await?;
-                Ok(json!({"endpoint":endpoint,"secret":secret}))
             }
             "testWebhookEndpoint" => {
                 db::get(c,db::ENDPOINT,"project_id=$1 AND application_id=$2 AND id=$3 AND security_revision=$4 AND secret_envelope IS NOT NULL",args![p,a,id,call.revision()?]).await?;
@@ -1412,6 +1671,15 @@ impl ControlService {
     }
 }
 
+async fn cancel_intent(c: &mut PgConnection, project: Uuid, id: Uuid) -> Result<Value, AppError> {
+    db::change(c, db::INTENT, "UPDATE identity_mutation_intents SET status='cancelled',completed_at=now() WHERE project_id=$1 AND id=$2 AND status='pending' RETURNING *", args![project,id]).await
+}
+
+enum IntentMutation {
+    Applied(Value),
+    MergeBindingLimit(Uuid),
+}
+
 impl ControlService {
     #[expect(
         clippy::too_many_lines,
@@ -1422,20 +1690,27 @@ impl ControlService {
         c: &mut PgConnection,
         call: &Call,
         p: Uuid,
-    ) -> Result<Value, AppError> {
+    ) -> Result<IntentMutation, AppError> {
         if call.operation == "createIdentityMutationIntent" {
-            return self.create_intent(c, call, p).await;
+            return self
+                .create_intent(c, call, p)
+                .await
+                .map(IntentMutation::Applied);
         }
         let id = call.id("intent_id")?;
-        if call.operation == "cancelIdentityMutationIntent" {
-            return db::change(c,db::INTENT,"UPDATE identity_mutation_intents SET status='cancelled',completed_at=now() WHERE project_id=$1 AND id=$2 AND status='pending' RETURNING *",args![p,id]).await;
-        }
-        let intent = db::pending_intent(c, p, id).await?;
-        let mut ids = vec![intent.user_id];
-        if let Some(other) = intent.other_user_id {
-            ids.push(other);
-        }
+        let users = db::intent_users(c, p, id).await?;
+        let ids = [Some(users.user_id), users.other_user_id]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
         let revisions: BTreeMap<_, _> = db::lock_users(c, p, &ids).await?.into_iter().collect();
+        if call.operation == "cancelIdentityMutationIntent" {
+            return cancel_intent(c, p, id).await.map(IntentMutation::Applied);
+        }
+        let intent = db::lock_pending_intent(c, p, id).await?;
+        if intent.ready_at.is_none() {
+            return Err(conflict("identity intent requires Hosted confirmation"));
+        }
         if active_project_revision(c, p).await? != intent.project_revision
             || revisions.get(&intent.user_id) != Some(&intent.user_revision)
             || intent
@@ -1444,12 +1719,9 @@ impl ControlService {
         {
             return Err(conflict("identity intent revision"));
         }
-        let slots = db::slots(c, p, id).await?;
-        if slots.len() != if intent.kind == "unlink" { 1 } else { 2 }
-            || slots.iter().any(|slot| !slot.verified)
-        {
-            return Err(conflict("incomplete identity proofs"));
-        }
+        let slots =
+            identities::confirmation_slots(c, p, id, if intent.kind == "unlink" { 1 } else { 2 })
+                .await?;
         for slot in &slots {
             if slot.purpose != "existing_identity" {
                 continue;
@@ -1477,6 +1749,18 @@ impl ControlService {
             }
         }
         let winner = intent.user_id;
+        if intent.kind == "merge" {
+            let loser = intent
+                .other_user_id
+                .ok_or_else(|| conflict("merge source"))?;
+            let count:i64=sqlx::query_scalar("SELECT count(DISTINCT application_id) FROM application_user_bindings WHERE project_id=$1 AND user_id IN($2,$3)")
+                .bind(p).bind(winner).bind(loser).fetch_one(&mut *c).await?;
+            if count > 64 {
+                cancel_intent(c, p, id).await?;
+                return Ok(IntentMutation::MergeBindingLimit(id));
+            }
+        }
+        db::execute(c,"UPDATE project_users SET security_revision=security_revision+1,user_revision=user_revision+1,updated_at=now() WHERE project_id=$1 AND id=$2",args![p,winner]).await?;
         match intent.kind.as_str() {
             "unlink" => {
                 let identity = intent
@@ -1495,9 +1779,14 @@ impl ControlService {
                 )?;
                 db::execute(c,"UPDATE user_identities SET primary_profile=true WHERE project_id=$1 AND id=$2 AND NOT EXISTS
                     (SELECT 1 FROM user_identities WHERE project_id=$1 AND user_id=$3 AND primary_profile)",args![p,alternate,winner]).await?;
-                // Do not retain an email projection after removing its proof source.
-                db::execute(c,"UPDATE application_user_bindings SET verified_email_envelope=NULL,projection_revision=projection_revision+1,updated_at=now()
-                    WHERE project_id=$1 AND user_id=$2 AND verified_email_envelope IS NOT NULL",args![p,winner]).await?;
+                projections::sync_existing(
+                    c,
+                    &self.email.0,
+                    p,
+                    winner,
+                    projections::Sync::Existing,
+                )
+                .await?;
             }
             "link" => {
                 self.attach_identity(
@@ -1524,10 +1813,9 @@ impl ControlService {
             }
             _ => return Err(internal("identity intent kind")),
         }
-        db::execute(c,"UPDATE project_users SET security_revision=security_revision+1,updated_at=now() WHERE project_id=$1 AND id=$2",args![p,winner]).await?;
         db::execute(c,"UPDATE application_sessions SET refresh_status='revoked',revoked_at=COALESCE(revoked_at,now()) WHERE project_id=$1 AND user_id=$2",args![p,winner]).await?;
         db::execute(c,"UPDATE project_browser_sessions SET security_revision=security_revision+1,revoked_at=COALESCE(revoked_at,now()) WHERE project_id=$1 AND user_id=$2 AND revoked_at IS NULL",args![p,winner]).await?;
-        db::change(c,db::INTENT,"UPDATE identity_mutation_intents SET status='confirmed',completed_at=now() WHERE project_id=$1 AND id=$2 RETURNING *",args![p,id]).await
+        db::change(c,db::INTENT,"UPDATE identity_mutation_intents SET status='confirmed',completed_at=now() WHERE project_id=$1 AND id=$2 RETURNING *",args![p,id]).await.map(IntentMutation::Applied)
     }
 
     async fn create_intent(
@@ -1603,7 +1891,7 @@ impl ControlService {
         conn: &mut PgConnection,
         project: Uuid,
         user: Uuid,
-        slot: &db::ProofSlot,
+        slot: &identities::Slot,
     ) -> Result<(), AppError> {
         if slot.verified_identity_id.is_some() {
             return Err(conflict("identity already linked"));
@@ -1627,7 +1915,7 @@ impl ControlService {
         if (kind == "email") != (issuer == "urn:owlauth:email") {
             return Err(conflict("proof kind and issuer"));
         }
-        let provider = proof["provider"].as_str().map(parse_id).transpose()?;
+        let provider = slot.proof_provider_id;
         let id = Uuid::new_v4();
         let address = slot
             .verified_email_envelope
@@ -1698,33 +1986,28 @@ impl ControlService {
         if chained {
             return Err(conflict("chained user merge"));
         }
-        let count:i64=sqlx::query_scalar("SELECT count(DISTINCT application_id) FROM application_user_bindings WHERE project_id=$1 AND user_id IN($2,$3)")
-            .bind(p).bind(winner).bind(loser).fetch_one(&mut *c).await?;
-        if count > 64 {
-            return Err(conflict("merge application binding limit"));
-        }
-        let bindings:Vec<(Uuid,Value,i64,Option<Vec<u8>>)>=sqlx::query_as("SELECT application_id,projection,projection_revision,verified_email_envelope
-            FROM application_user_bindings WHERE project_id=$1 AND user_id=$2 ORDER BY application_id")
-            .bind(p).bind(loser).fetch_all(&mut *c).await?;
-        for (app, projection, rev, email) in bindings {
-            let material = email
-                .map(|bytes| {
-                    let plain = self.email.0.open(
-                        b"binding-email",
-                        &[p.as_bytes(), app.as_bytes(), loser.as_bytes()],
-                        &bytes,
-                    )?;
-                    self.email.0.seal(
-                        b"binding-email",
-                        &[p.as_bytes(), app.as_bytes(), winner.as_bytes()],
-                        &plain,
-                    )
-                })
-                .transpose()
-                .map_err(|_| unavailable("merge binding email"))?;
-            db::execute(c,"INSERT INTO application_user_bindings(project_id,application_id,user_id,projection,projection_revision,verified_email_envelope)
-                VALUES($1,$2,$3,$4,$5+1,$6) ON CONFLICT(project_id,application_id,user_id) DO UPDATE
-                SET projection_revision=greatest(application_user_bindings.projection_revision,excluded.projection_revision)+1,updated_at=now()",args![p,app,winner,projection,rev,material]).await?;
+        db::execute(c,"UPDATE project_users SET security_revision=security_revision+1,user_revision=user_revision+1 WHERE project_id=$1 AND id=$2",args![p,loser]).await?;
+        projections::emit_disabled(c, &self.email.0, p, loser).await?;
+        let bindings: Vec<(Uuid, i64, time::OffsetDateTime)> = sqlx::query_as(
+            "SELECT application_id,projection_revision,created_at FROM application_user_bindings
+            WHERE project_id=$1 AND user_id=$2 ORDER BY application_id",
+        )
+        .bind(p)
+        .bind(loser)
+        .fetch_all(&mut *c)
+        .await?;
+        for (app, rev, created_at) in bindings {
+            db::execute(c,"INSERT INTO application_user_bindings(project_id,application_id,user_id,projection_revision,created_at)
+                VALUES($1,$2,$3,$4,$5) ON CONFLICT(project_id,application_id,user_id) DO NOTHING",args![p,app,winner,rev,created_at]).await?;
+            projections::sync_binding(
+                c,
+                &self.email.0,
+                p,
+                app,
+                winner,
+                projections::Sync::EmitUpdate,
+            )
+            .await?;
         }
         db::execute(c,"UPDATE user_identities SET user_id=$2,primary_profile=false,security_revision=security_revision+1 WHERE project_id=$1 AND user_id=$3",args![p,winner,loser]).await?;
         db::execute(c,"INSERT INTO user_merge_tombstones(project_id,merged_user_id,surviving_user_id) VALUES($1,$2,$3)",args![p,loser,winner]).await?;

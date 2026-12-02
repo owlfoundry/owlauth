@@ -1,5 +1,6 @@
-use std::{fmt::Write, time::Duration};
+use std::time::Duration;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
 use owlauth_key_provider::DeploymentId;
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -8,12 +9,15 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use url::Url;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use super::mail::{SecretBinding, open_secret, retry_at};
 use crate::{
     ProviderRegistrations,
-    db::outbox::{self, Claim, WebhookData, WebhookFinish},
+    crypto::VersionedKeyRing,
+    db::{
+        outbox::{self, Claim, WebhookData, WebhookFinish},
+        projections,
+    },
     error::{AppError, ErrorKind},
     providers::{WebhookOutcome, WebhookTransport},
 };
@@ -24,6 +28,7 @@ const DELIVERY_TIMEOUT: Duration = Duration::from_secs(75);
 pub(crate) async fn deliver(
     pool: &PgPool,
     claim: &Claim,
+    keys: &VersionedKeyRing,
     registrations: &ProviderRegistrations,
     deployment: &DeploymentId,
     transport: &dyn WebhookTransport,
@@ -36,7 +41,17 @@ pub(crate) async fn deliver(
         WebhookFinish::Failed(None)
     } else {
         let revision = data.security_revision;
-        match send(pool, claim, data, registrations, deployment, transport).await {
+        match send(
+            pool,
+            claim,
+            data,
+            keys,
+            registrations,
+            deployment,
+            transport,
+        )
+        .await
+        {
             Ok(Some(WebhookOutcome::Delivered(code))) => WebhookFinish::Delivered(code, revision),
             Ok(Some(WebhookOutcome::Permanent(code))) => WebhookFinish::Failed(code),
             Ok(Some(WebhookOutcome::Transient(code))) => retry(claim, code),
@@ -60,6 +75,7 @@ async fn send(
     pool: &PgPool,
     claim: &Claim,
     mut data: WebhookData,
+    keys: &VersionedKeyRing,
     registrations: &ProviderRegistrations,
     deployment: &DeploymentId,
     transport: &dyn WebhookTransport,
@@ -71,24 +87,32 @@ async fn send(
         owner: "webhook-endpoint",
         purpose: "webhook-secret",
     };
-    let active = open_webhook_secret(
+    let active = open_secret(
         registrations,
-        deployment,
-        &binding,
+        binding.context(
+            deployment,
+            std::mem::take(&mut data.secret_provider_id),
+            data.secret_format_version,
+        )?,
         std::mem::take(&mut data.secret_envelope),
     )
     .await?;
     let previous = match (
         data.previous_secret_envelope.take(),
+        data.previous_secret_provider_id.take(),
+        data.previous_secret_format_version,
         data.previous_secret_expires_at,
     ) {
-        (Some(envelope), Some(expires)) if expires > OffsetDateTime::now_utc() => {
+        (Some(envelope), Some(provider), Some(format), Some(expires))
+            if expires > OffsetDateTime::now_utc() =>
+        {
             let binding = SecretBinding {
                 generation: binding.generation - 1,
                 ..binding
             };
+            let context = binding.context(deployment, provider, format)?;
             Some((
-                open_webhook_secret(registrations, deployment, &binding, envelope).await?,
+                open_secret(registrations, context, envelope).await?,
                 expires,
             ))
         }
@@ -106,11 +130,35 @@ async fn send(
     let target = Url::parse(&data.url).map_err(|cause| {
         AppError::new(ErrorKind::Invalid, "parse stored webhook URL").with_cause(cause)
     })?;
+    let body = if let Some(envelope) = data.verified_email_envelope {
+        let internal = |cause| {
+            AppError::new(ErrorKind::Internal, "decode webhook projection").with_cause(cause)
+        };
+        let clear = keys
+            .open(
+                b"webhook-projection-email",
+                &projections::email_context(&claim.project_id, &data.event_id),
+                &envelope,
+            )
+            .map_err(|cause| {
+                AppError::new(ErrorKind::Internal, "open webhook projection email")
+                    .with_cause(cause)
+            })?;
+        let email = std::str::from_utf8(&clear).map_err(|cause| {
+            AppError::new(ErrorKind::Internal, "decode webhook projection email").with_cause(cause)
+        })?;
+        let mut projection: serde_json::Value =
+            serde_json::from_str(&data.body).map_err(internal)?;
+        projection["projection"]["verified_email"] = serde_json::Value::String(email.to_owned());
+        serde_json::to_vec(&projection).map_err(internal)?
+    } else {
+        data.body.into_bytes()
+    };
     let timestamp = OffsetDateTime::now_utc();
     let headers = signed_headers(
         data.event_id,
         timestamp,
-        data.body.as_bytes(),
+        &body,
         &active,
         previous
             .as_ref()
@@ -119,21 +167,11 @@ async fn send(
     let policy = current.egress.policy()?;
     tokio::time::timeout(
         DELIVERY_TIMEOUT,
-        transport.deliver(target, headers, data.body.into_bytes(), &policy),
+        transport.deliver(target, headers, body, &policy),
     )
     .await
     .unwrap_or(Ok(WebhookOutcome::Ambiguous))
     .map(Some)
-}
-
-async fn open_webhook_secret(
-    registrations: &ProviderRegistrations,
-    deployment: &DeploymentId,
-    binding: &SecretBinding,
-    envelope: Vec<u8>,
-) -> Result<Zeroizing<Vec<u8>>, AppError> {
-    let context = binding.context(deployment, "software".to_owned(), 1)?;
-    open_secret(registrations, context, envelope).await
 }
 
 fn retry(claim: &Claim, status: Option<u16>) -> WebhookFinish {
@@ -152,15 +190,16 @@ fn signed_headers(
     previous: Option<(&[u8], OffsetDateTime)>,
 ) -> HeaderMap {
     let seconds = timestamp.unix_timestamp().to_string();
-    let mut signature = digest(active, &seconds, body);
+    let event = event.to_string();
+    let mut signature = digest(active, &seconds, &event, body);
     if let Some((secret, _)) = previous.filter(|(_, expires)| *expires > timestamp) {
         signature.push(',');
-        signature.push_str(&digest(secret, &seconds, body));
+        signature.push_str(&digest(secret, &seconds, &event, body));
     }
     let mut headers = HeaderMap::new();
     headers.insert(
         "owlauth-webhook-id",
-        HeaderValue::from_str(&event.to_string()).expect("UUID is ASCII"),
+        HeaderValue::from_str(&event).expect("UUID is ASCII"),
     );
     headers.insert(
         "owlauth-webhook-timestamp",
@@ -173,17 +212,17 @@ fn signed_headers(
     headers
 }
 
-fn digest(secret: &[u8], seconds: &str, body: &[u8]) -> String {
+fn digest(secret: &[u8], seconds: &str, event: &str, body: &[u8]) -> String {
     let mut hmac = Hmac::<Sha256>::new_from_slice(secret).expect("HMAC accepts any key length");
     hmac.update(seconds.as_bytes());
     hmac.update(b".");
+    hmac.update(event.as_bytes());
+    hmac.update(b".");
     hmac.update(body);
-    let mut output = String::with_capacity(67);
-    output.push_str("v1=");
-    for byte in hmac.finalize().into_bytes() {
-        write!(output, "{byte:02x}").expect("format into string");
-    }
-    output
+    format!(
+        "v1={}",
+        URL_SAFE_NO_PAD.encode(hmac.finalize().into_bytes())
+    )
 }
 
 #[cfg(test)]
@@ -194,14 +233,13 @@ mod tests {
     };
 
     use async_trait::async_trait;
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use owlauth_key_provider::{
         ConfigurationSecretSealer, ProviderId, SealSecretRequest, SecretPlaintext,
     };
 
     use super::*;
     use crate::{
-        crypto::{SoftwareCustodyProvider, VersionedKeyRing},
+        crypto::SoftwareCustodyProvider,
         db::outbox::tests::{postgres, project},
         providers::egress::EgressPolicy,
     };
@@ -236,11 +274,11 @@ mod tests {
             let expected = if dual {
                 format!(
                     "{},{}",
-                    digest(NEW, timestamp, &body),
-                    digest(OLD, timestamp, &body)
+                    digest(NEW, timestamp, EVENT_ID, &body),
+                    digest(OLD, timestamp, EVENT_ID, &body)
                 )
             } else {
-                digest(NEW, timestamp, &body)
+                digest(NEW, timestamp, EVENT_ID, &body)
             };
             assert_eq!(headers["owlauth-webhook-signature"], expected);
             Ok(result)
@@ -265,7 +303,9 @@ mod tests {
         };
         let current = provider
             .seal(SealSecretRequest {
-                context: binding.context(deployment, "software".into(), 1).unwrap(),
+                context: binding
+                    .context(deployment, "test-custody".into(), 1)
+                    .unwrap(),
                 plaintext: SecretPlaintext::new(NEW.to_vec()).unwrap(),
             })
             .await
@@ -278,7 +318,7 @@ mod tests {
                     generation: 1,
                     ..binding
                 }
-                .context(deployment, "software".into(), 1)
+                .context(deployment, "test-custody".into(), 1)
                 .unwrap(),
                 plaintext: SecretPlaintext::new(OLD.to_vec()).unwrap(),
             })
@@ -294,8 +334,8 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO webhook_endpoints (project_id,id,application_id,url,event_types,status,secret_generation,secret_envelope,previous_secret_envelope,previous_secret_expires_at)
-            VALUES ($1,$2,$3,'https://webhook.test/events','{user.projection.created}','active',2,$4,$5,now()+interval '1 hour')")
+        sqlx::query("INSERT INTO webhook_endpoints (project_id,id,application_id,url,event_types,status,secret_generation,secret_envelope,secret_provider_id,secret_format_version,previous_secret_envelope,previous_secret_provider_id,previous_secret_format_version,previous_secret_expires_at)
+            VALUES ($1,$2,$3,'https://webhook.test/events','{user.projection.created}','active',2,$4,'test-custody',1,$5,'test-custody',1,now()+interval '1 hour')")
             .bind(project).bind(endpoint).bind(application).bind(current.as_slice()).bind(previous.as_slice()).execute(pool).await.unwrap();
         sqlx::query(
             "INSERT INTO webhook_events (project_id,id,application_id,event_type,payload)
@@ -318,11 +358,14 @@ mod tests {
         let Some((_container, pool)) = postgres().await else {
             return;
         };
-        let provider_id = ProviderId::new("software").unwrap();
+        let provider_id = ProviderId::new("test-custody").unwrap();
         let ring =
             VersionedKeyRing::parse("custody", &format!("1:{}", URL_SAFE_NO_PAD.encode([9; 32])))
                 .unwrap();
-        let provider = Arc::new(SoftwareCustodyProvider::new(provider_id.clone(), ring));
+        let provider = Arc::new(SoftwareCustodyProvider::new(
+            provider_id.clone(),
+            ring.clone(),
+        ));
         let deployment = DeploymentId::new("test-deployment").unwrap();
         let mut registration = ProviderRegistrations::new();
         registration
@@ -335,7 +378,7 @@ mod tests {
         ])));
         let first = outbox::claim_webhook(&pool).await.unwrap().unwrap();
         assert_eq!(first.id, delivery);
-        deliver(&pool, &first, &registration, &deployment, &receiver)
+        deliver(&pool, &first, &ring, &registration, &deployment, &receiver)
             .await
             .unwrap();
         let state: (String, i32, i16, bool) = sqlx::query_as("SELECT status, attempts, last_http_status, next_attempt_at > now() FROM webhook_deliveries WHERE id = $1")
@@ -359,7 +402,7 @@ mod tests {
                 .await
                 .unwrap()
         );
-        deliver(&pool, &second, &registration, &deployment, &receiver)
+        deliver(&pool, &second, &ring, &registration, &deployment, &receiver)
             .await
             .unwrap();
         let state: (String, i32, i16, Option<Uuid>) = sqlx::query_as("SELECT status, attempts, last_http_status, lease_token FROM webhook_deliveries WHERE id = $1")
@@ -373,11 +416,14 @@ mod tests {
         let Some((_container, pool)) = postgres().await else {
             return;
         };
-        let provider_id = ProviderId::new("software").unwrap();
+        let provider_id = ProviderId::new("test-custody").unwrap();
         let ring =
             VersionedKeyRing::parse("custody", &format!("1:{}", URL_SAFE_NO_PAD.encode([9; 32])))
                 .unwrap();
-        let provider = Arc::new(SoftwareCustodyProvider::new(provider_id.clone(), ring));
+        let provider = Arc::new(SoftwareCustodyProvider::new(
+            provider_id.clone(),
+            ring.clone(),
+        ));
         let deployment = DeploymentId::new("test-deployment").unwrap();
         let mut registration = ProviderRegistrations::new();
         registration
@@ -391,7 +437,7 @@ mod tests {
             true,
             WebhookOutcome::Delivered(202),
         )])));
-        deliver(&pool, &claim, &registration, &deployment, &receiver)
+        deliver(&pool, &claim, &ring, &registration, &deployment, &receiver)
             .await
             .unwrap();
         let tested: bool =
@@ -410,7 +456,7 @@ mod tests {
         let headers = signed_headers(event, instant, b"{\"x\":1}", b"key", Some((OLD, instant)));
         assert_eq!(
             headers["owlauth-webhook-signature"],
-            "v1=a7e636377d31c44fc6722f0ee9b12b3dd88ae57cfe96af903538bc48009f2b21"
+            "v1=DAkVzTIoOl2_9ROLWvL6waRchPq69xGgBCR01WQKA_U"
         );
     }
 }

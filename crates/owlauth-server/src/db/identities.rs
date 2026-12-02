@@ -80,6 +80,20 @@ pub(crate) async fn resolve(
             })
             .ok_or_else(unauthorized)?;
         insert_aliases(tx, project, current.identity, &proof.aliases).await?;
+        if proof.kind != "email"
+            && refresh_identity(tx, keys, project, current.identity, proof).await?
+        {
+            sqlx::query("UPDATE project_users SET user_revision=user_revision+1,updated_at=now() WHERE project_id=$1 AND id=$2")
+                .bind(project).bind(current.user_id).execute(&mut **tx).await?;
+            super::projections::sync_existing(
+                tx,
+                keys,
+                project,
+                current.user_id,
+                super::projections::Sync::Existing,
+            )
+            .await?;
+        }
         return Ok(current);
     }
     let user_id = Uuid::new_v4();
@@ -151,62 +165,44 @@ async fn insert_aliases(
     Ok(())
 }
 
-pub(crate) async fn bind(
-    tx: &mut Transaction<'_, Postgres>,
+async fn refresh_identity(
+    conn: &mut sqlx::PgConnection,
     keys: &VersionedKeyRing,
-    app: &super::auth::App,
-    user: Uuid,
-) -> Result<(), AppError> {
-    let (id, kind, verified_email, profile): (Uuid, String, Option<Vec<u8>>, Value) =
-        sqlx::query_as(
-            "SELECT id,kind,verified_email_envelope,profile FROM user_identities
-        WHERE project_id=$1 AND user_id=$2 AND primary_profile",
-        )
-        .bind(app.project)
-        .bind(user)
-        .fetch_optional(&mut **tx)
-        .await?
-        .ok_or_else(unauthorized)?;
-    let envelope = if kind == "email"
-        || app
-            .projection_fields
-            .iter()
-            .any(|field| field == "verified_email")
-    {
-        verified_email
-            .map(|envelope| {
-                let clear = keys.open(
-                    b"identity-email",
-                    &[app.project.as_bytes(), id.as_bytes()],
-                    &envelope,
-                )?;
-                keys.seal(
-                    b"binding-email",
-                    &[
-                        app.project.as_bytes(),
-                        app.application.as_bytes(),
-                        user.as_bytes(),
-                    ],
-                    &clear,
-                )
-            })
+    project: Uuid,
+    id: Uuid,
+    proof: &IdentityProof,
+) -> Result<bool, AppError> {
+    let (primary, profile, envelope): (bool, Value, Option<Vec<u8>>) = sqlx::query_as(
+        "SELECT primary_profile,profile,verified_email_envelope FROM user_identities WHERE project_id=$1 AND id=$2",
+    )
+    .bind(project).bind(id).fetch_one(&mut *conn).await?;
+    let new_email = if let Some(email) = &proof.email {
+        let context = [project.as_bytes().as_slice(), id.as_bytes().as_slice()];
+        let current = envelope
+            .as_ref()
+            .map(|value| keys.open(b"identity-email", &context, value))
             .transpose()
-            .map_err(crypto_error)?
+            .map_err(crypto_error)?;
+        if current
+            .as_ref()
+            .is_some_and(|current| current.as_slice() == email.as_bytes())
+        {
+            None
+        } else {
+            Some(
+                keys.seal(b"identity-email", &context, email.as_bytes())
+                    .map_err(crypto_error)?,
+            )
+        }
     } else {
         None
     };
-    let mut fields = serde_json::Map::new();
-    for name in ["display_name", "picture_url", "locale"] {
-        if app.projection_fields.iter().any(|field| field == name)
-            && let Some(value) = profile.get(name).filter(|value| value.is_string())
-        {
-            fields.insert(name.into(), value.clone());
-        }
+    if proof.profile == profile && new_email.is_none() {
+        return Ok(false);
     }
-    sqlx::query("INSERT INTO application_user_bindings (project_id,application_id,user_id,projection,verified_email_envelope)
-        VALUES ($1,$2,$3,$4,$5) ON CONFLICT (project_id,application_id,user_id) DO NOTHING")
-        .bind(app.project).bind(app.application).bind(user).bind(Value::Object(fields)).bind(envelope).execute(&mut **tx).await?;
-    Ok(())
+    sqlx::query("UPDATE user_identities SET profile=$3,verified_email_envelope=COALESCE($4,verified_email_envelope) WHERE project_id=$1 AND id=$2")
+        .bind(project).bind(id).bind(&proof.profile).bind(new_email).execute(&mut *conn).await?;
+    Ok(primary)
 }
 
 fn crypto_error(cause: crate::crypto::CryptoError) -> AppError {
@@ -237,6 +233,8 @@ pub(crate) struct Slot {
     pub expected_identity_id: Option<Uuid>,
     pub expected_identity_revision: Option<i64>,
     pub verified_identity_id: Option<Uuid>,
+    pub proof_provider_id: Option<Uuid>,
+    pub proof_provider_revision: Option<i64>,
     pub proof_issuer: Option<String>,
     pub proof_subject: Option<String>,
     pub proof_profile: Option<Value>,
@@ -261,6 +259,62 @@ pub(crate) async fn slots(
 ) -> Result<Vec<Slot>, AppError> {
     Ok(sqlx::query_as("SELECT * FROM identity_mutation_slots WHERE project_id=$1 AND intent_id=$2 ORDER BY ordinal")
         .bind(intent.project_id).bind(intent.id).fetch_all(&mut **tx).await?)
+}
+
+pub(crate) async fn confirmation_slots(
+    conn: &mut sqlx::PgConnection,
+    project: Uuid,
+    intent: Uuid,
+    required: usize,
+) -> Result<Vec<Slot>, AppError> {
+    let slots: Vec<Slot> = sqlx::query_as("SELECT * FROM identity_mutation_slots WHERE project_id=$1 AND intent_id=$2 ORDER BY ordinal FOR UPDATE")
+        .bind(project).bind(intent).fetch_all(&mut *conn).await?;
+    let now: time::OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut *conn)
+        .await?;
+    if slots.len() != required
+        || slots.iter().any(|slot| {
+            slot.verified_at
+                .is_none_or(|proof| proof < now - time::Duration::minutes(5))
+        })
+    {
+        return Err(AppError::new(
+            ErrorKind::Conflict,
+            "missing or stale identity proof",
+        ));
+    }
+    for slot in &slots {
+        let current: bool = if slot.proof_issuer.as_deref() == Some(EMAIL_ISSUER)
+            && slot.proof_provider_id.is_none()
+            && slot.proof_provider_revision.is_none()
+        {
+            sqlx::query_scalar("SELECT email_enabled FROM projects WHERE id=$1")
+                .bind(project)
+                .fetch_one(&mut *conn)
+                .await?
+        } else if let Some((provider, revision)) =
+            slot.proof_provider_id.zip(slot.proof_provider_revision)
+        {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM provider_configurations
+                WHERE project_id=$1 AND id=$2 AND security_revision=$3 AND status='active')",
+            )
+            .bind(project)
+            .bind(provider)
+            .bind(revision)
+            .fetch_one(&mut *conn)
+            .await?
+        } else {
+            false
+        };
+        if !current {
+            return Err(AppError::new(
+                ErrorKind::Conflict,
+                "identity proof authority changed",
+            ));
+        }
+    }
+    Ok(slots)
 }
 
 pub(crate) async fn owner_intent(
@@ -303,15 +357,19 @@ pub(crate) async fn lock_users(
     tx: &mut Transaction<'_, Postgres>,
     intent: &Intent,
 ) -> Result<(), AppError> {
-    let a = (intent.user_id, intent.user_revision);
-    if let Some(other) = intent.other_user_id.zip(intent.other_user_revision) {
-        let mut users = [a, other];
-        users.sort_unstable_by_key(|(id, _)| *id);
-        for (id, revision) in users {
-            lock_user(tx, intent.project_id, id, revision).await?;
-        }
-    } else {
-        lock_user(tx, intent.project_id, a.0, a.1).await?;
+    let users = [Some(intent.user_id), intent.other_user_id]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let revisions = super::control::lock_users(tx, intent.project_id, &users).await?;
+    if !revisions.contains(&(intent.user_id, intent.user_revision))
+        || intent.other_user_id.is_some_and(|id| {
+            !intent
+                .other_user_revision
+                .is_some_and(|rev| revisions.contains(&(id, rev)))
+        })
+    {
+        return Err(unauthorized());
     }
     Ok(())
 }
@@ -363,6 +421,7 @@ pub(crate) async fn record_slot(
     intent: &Intent,
     slot: Uuid,
     verified_identity: Option<Uuid>,
+    provider_revision: Option<i64>,
     proof: &IdentityProof,
 ) -> Result<(), AppError> {
     let envelope = proof
@@ -377,11 +436,13 @@ pub(crate) async fn record_slot(
         })
         .transpose()
         .map_err(crypto_error)?;
-    let profile = serde_json::json!({"kind": proof.kind, "provider": proof.provider.map(|id| id.to_string()), "profile": proof.profile});
+    let profile = serde_json::json!({"kind": proof.kind, "profile": proof.profile});
     let updated = sqlx::query("UPDATE identity_mutation_slots SET verified_identity_id=$4,proof_issuer=$5,proof_subject=$6,proof_profile=$7,
-        verified_email_envelope=$8,verified_at=now() WHERE project_id=$1 AND intent_id=$2 AND id=$3 AND verified_at IS NULL")
+        verified_email_envelope=$8,proof_provider_id=$9,proof_provider_revision=$10,verified_at=now(),
+        expected_identity_revision=COALESCE(expected_identity_revision,(SELECT security_revision FROM user_identities WHERE project_id=$1 AND id=$4))
+        WHERE project_id=$1 AND intent_id=$2 AND id=$3 AND verified_at IS NULL")
         .bind(intent.project_id).bind(intent.id).bind(slot).bind(verified_identity).bind(&proof.issuer).bind(&proof.subject)
-        .bind(profile).bind(envelope).execute(&mut **tx).await?;
+        .bind(profile).bind(envelope).bind(proof.provider).bind(provider_revision).execute(&mut **tx).await?;
     if updated.rows_affected() != 1 {
         return Err(unauthorized());
     }

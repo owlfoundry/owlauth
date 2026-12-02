@@ -147,12 +147,17 @@ pub(crate) async fn claim_webhook(pool: &PgPool) -> Result<Option<Claim>, AppErr
 pub(crate) struct WebhookData {
     pub event_id: Uuid,
     pub body: String,
+    pub verified_email_envelope: Option<Vec<u8>>,
     pub endpoint_id: Uuid,
     pub url: String,
     pub security_revision: i64,
     pub secret_generation: i64,
     pub secret_envelope: Vec<u8>,
+    pub secret_provider_id: String,
+    pub secret_format_version: i32,
     pub previous_secret_envelope: Option<Vec<u8>>,
+    pub previous_secret_provider_id: Option<String>,
+    pub previous_secret_format_version: Option<i32>,
     pub previous_secret_expires_at: Option<OffsetDateTime>,
     #[sqlx(flatten)]
     pub egress: DeliveryEgress,
@@ -163,8 +168,9 @@ pub(crate) async fn webhook_data(
     claim: &Claim,
 ) -> Result<Option<WebhookData>, AppError> {
     Ok(sqlx::query_as(
-        "SELECT w.event_id, e.payload::text AS body, w.endpoint_id, h.url, h.security_revision,
-                h.secret_generation, h.secret_envelope, h.previous_secret_envelope, h.previous_secret_expires_at,
+        "SELECT w.event_id, e.payload::text AS body, e.verified_email_envelope, w.endpoint_id, h.url, h.security_revision,
+                h.secret_generation, h.secret_envelope, h.secret_provider_id, h.secret_format_version,
+                h.previous_secret_envelope, h.previous_secret_provider_id, h.previous_secret_format_version, h.previous_secret_expires_at,
                 CASE p.provider_egress_mode WHEN 'allowlist' THEN p.provider_egress_allowed_origins END AS origins,
                 p.provider_egress_allowlist::text[] AS networks
          FROM webhook_deliveries w JOIN webhook_events e ON (e.project_id, e.id) = (w.project_id, w.event_id)
@@ -618,7 +624,9 @@ async fn redact_local_material(
         (
             "webhook_endpoints",
             "secret_envelope IS NOT NULL OR previous_secret_envelope IS NOT NULL",
-            "secret_envelope = NULL, previous_secret_envelope = NULL, previous_secret_expires_at = NULL",
+            "secret_envelope = NULL, secret_provider_id = NULL, secret_format_version = NULL,
+                previous_secret_envelope = NULL, previous_secret_provider_id = NULL,
+                previous_secret_format_version = NULL, previous_secret_expires_at = NULL",
         ),
         (
             "mail_jobs",

@@ -54,7 +54,7 @@ pub async fn run_with_providers_from_env(
 pub async fn run_prune_from_env(
     options: PruneOptions,
 ) -> Result<PruneReport, Box<dyn std::error::Error + Send + Sync>> {
-    let config = config::Config::from_env()?;
+    let config = config::MaintenanceConfig::from_env()?;
     composition::prune(config, options).await.map_err(|error| {
         error.log();
         Box::new(error) as _

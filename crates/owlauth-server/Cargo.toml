@@ -11,7 +11,6 @@ categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = []
-hosted-web = ["dep:rust-embed"]
 
 [dependencies]
 async-trait = "0.1.91"
@@ -30,7 +29,6 @@ owlauth-key-provider = { version = "=0.0.0-dev", path = "../owlauth-key-provider
 owlauth-types = { version = "=0.0.0-dev", path = "../owlauth-types" }
 reqwest = { version = "0.13.4", default-features = false, features = ["form", "rustls", "stream"] }
 rmcp = { version = "3.1.0", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
-rust-embed = { version = "8.11.0", optional = true, features = ["debug-embed", "include-exclude"] }
 rustls = "0.23.42"
 tokio-rustls = "0.26.4"
 webpki-roots = "1.0.9"
@@ -53,11 +51,6 @@ hickory-resolver = { version = "0.26.1", features = ["tokio"] }
 
 [lints]
 workspace = true
-
-[build-dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-sha2 = "0.11.0"
 
 [dev-dependencies]
 testcontainers = "0.28.0"

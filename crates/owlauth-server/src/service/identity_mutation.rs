@@ -1,4 +1,4 @@
-//! Control creates the intent; Runtime proves the predeclared slots and applies it once.
+//! Runtime establishes proof readiness; Control applies the authorized intent.
 use owlauth_types::runtime::{
     EmailChallengeResponse, EmailProofMode, MutationBootstrap, MutationKind, MutationResult,
     MutationSlot, MutationSlotResult, MutationStatus, SlotPurpose,
@@ -203,17 +203,26 @@ impl Runtime {
     ) -> Result<MutationSlotResult, AppError> {
         let mut tx = self.pool.begin().await?;
         sessions::lock_project(&mut tx, intent.project_id, intent.project_revision).await?;
+        identities::lock_users(&mut tx, intent).await?;
+        identities::lock_intent(&mut tx, intent).await?;
+        let slot = ensure_slot(&mut tx, intent, id).await?;
         if let Some(provider) = provider {
             provider.lock(&mut tx, intent.project_id, None).await?;
         }
         if let Some(email) = email {
             db::lock_smtp(&mut tx, intent.project_id, &email.smtp()?).await?;
         }
-        identities::lock_users(&mut tx, intent).await?;
-        let slot = ensure_slot(&mut tx, intent, id).await?;
         let existing = identities::validate_slot(&mut tx, intent, &slot, proof).await?;
-        identities::lock_intent(&mut tx, intent).await?;
-        identities::record_slot(&mut tx, &self.keys, intent, id, existing, proof).await?;
+        identities::record_slot(
+            &mut tx,
+            &self.keys,
+            intent,
+            id,
+            existing,
+            provider.map(|p| p.method.security_revision),
+            proof,
+        )
+        .await?;
         if let Some(email) = email {
             db::finish_email(&mut tx, intent.project_id, email.id, true).await?;
         }
@@ -233,10 +242,14 @@ impl Runtime {
         let intent = self.mutation_proof(&mut tx, project, id, browser).await?;
         sessions::lock_project(&mut tx, intent.project_id, intent.project_revision).await?;
         identities::lock_users(&mut tx, &intent).await?;
-        let slots = identities::slots(&mut tx, &intent).await?;
-        if slots.is_empty() || slots.iter().any(|slot| slot.verified_at.is_none()) {
-            return Err(unauthorized());
-        }
+        identities::lock_intent(&mut tx, &intent).await?;
+        let slots = identities::confirmation_slots(
+            &mut tx,
+            intent.project_id,
+            id,
+            if intent.kind == "unlink" { 1 } else { 2 },
+        )
+        .await?;
         let mut verified = Vec::with_capacity(slots.len());
         for slot in &slots {
             let proof = self.stored_proof(&intent, slot)?;
@@ -271,7 +284,8 @@ impl Runtime {
         if !ready {
             return Err(unauthorized());
         }
-        identities::lock_intent(&mut tx, &intent).await?;
+        sqlx::query("UPDATE identity_mutation_intents SET ready_at=COALESCE(ready_at,now()) WHERE project_id=$1 AND id=$2")
+            .bind(intent.project_id).bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         // A Hosted browser establishes proof readiness only; Control must authorize and apply the mutation.
         Ok(MutationResult {
@@ -321,16 +335,11 @@ impl Runtime {
                 .collect::<Result<_, _>>()?,
             _ => vec![],
         };
-        let provider = profile["provider"]
-            .as_str()
-            .map(Uuid::parse_str)
-            .transpose()
-            .map_err(internal)?;
         Ok(IdentityProof {
             issuer: slot.proof_issuer.clone().ok_or_else(unauthorized)?,
             subject: slot.proof_subject.clone().ok_or_else(unauthorized)?,
             kind,
-            provider,
+            provider: slot.proof_provider_id,
             email,
             profile: profile["profile"].clone(),
             aliases,

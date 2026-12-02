@@ -34,7 +34,6 @@ pub(crate) struct App {
     pub application_revision: i64,
     pub allowed_origins: Vec<String>,
     pub redirect_uris: Vec<String>,
-    pub projection_fields: Vec<String>,
     pub otp: bool,
     pub magic: bool,
     pub browser_ttl: i32,
@@ -42,7 +41,7 @@ pub(crate) struct App {
 
 const SCOPE: &str = "SELECT p.id AS project,p.public_id AS project_public,a.id AS application,a.public_id AS application_public,
     a.name,p.security_revision AS project_revision,a.security_revision AS application_revision,a.allowed_origins,a.redirect_uris,
-    a.projection_fields,(p.email_enabled AND a.email_enabled AND p.email_otp_enabled) AS otp,
+    (p.email_enabled AND a.email_enabled AND p.email_otp_enabled) AS otp,
     (p.email_enabled AND a.email_enabled AND p.email_magic_link_enabled) AS magic,p.browser_session_ttl_seconds AS browser_ttl
     FROM projects p JOIN applications a ON a.project_id=p.id
     WHERE p.status='active' AND a.status='active' AND ((p.public_id=$1 AND a.public_id=$2) OR
@@ -260,7 +259,7 @@ pub(crate) async fn lookup_browser(
 ) -> Result<Option<Browser>, AppError> {
     Ok(sqlx::query_as("SELECT b.id,b.user_id,b.user_revision,b.security_revision FROM project_browser_sessions b
        JOIN projects p ON p.id=b.project_id JOIN project_users u ON u.project_id=b.project_id AND u.id=b.user_id
-       WHERE b.project_id=$1 AND b.digest_version=$2 AND b.cookie_digest=$3 AND b.revoked_at IS NULL AND b.expires_at>now()
+       WHERE b.project_id=$1 AND b.digest_version=$2 AND b.cookie_digest=$3 AND b.revoked_at IS NULL AND b.idle_expires_at>now() AND b.expires_at>now()
         AND p.status='active' AND p.security_revision=b.project_revision AND u.status='active' AND u.security_revision=b.user_revision")
        .bind(project).bind(digest.version).bind(digest.value.as_slice()).fetch_optional(&mut **tx).await?)
 }
@@ -274,10 +273,24 @@ pub(crate) async fn create_browser(
     expires: OffsetDateTime,
 ) -> Result<Uuid, AppError> {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO project_browser_sessions (project_id,id,user_id,cookie_digest,digest_version,project_revision,user_revision,expires_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)").bind(app.project).bind(id).bind(user).bind(digest.value.as_slice())
+    sqlx::query("INSERT INTO project_browser_sessions (project_id,id,user_id,cookie_digest,digest_version,project_revision,user_revision,expires_at,idle_expires_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,LEAST(now()+interval '8 hours',$8))").bind(app.project).bind(id).bind(user).bind(digest.value.as_slice())
         .bind(digest.version).bind(app.project_revision).bind(revision).bind(expires).execute(&mut **tx).await?;
     Ok(id)
+}
+
+pub(crate) async fn refresh_browser_idle(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    id: Uuid,
+) -> Result<(), AppError> {
+    let updated = sqlx::query("UPDATE project_browser_sessions SET idle_expires_at=LEAST(now()+interval '8 hours',expires_at)
+        WHERE project_id=$1 AND id=$2 AND revoked_at IS NULL AND idle_expires_at>now() AND expires_at>now()")
+        .bind(project).bind(id).execute(&mut **tx).await?;
+    if updated.rows_affected() != 1 {
+        return Err(unauthorized());
+    }
+    Ok(())
 }
 
 pub(crate) async fn finish_interaction(
@@ -448,6 +461,9 @@ pub(crate) struct Email {
     pub digest_version: i32,
     pub proof_digest: Vec<u8>,
     pub address_envelope: Vec<u8>,
+    pub transfer_digest: Option<Vec<u8>>,
+    pub transfer_digest_version: Option<i32>,
+    pub transfer_live: bool,
 }
 
 impl Email {
@@ -515,9 +531,36 @@ pub(crate) async fn email(
     method: &str,
 ) -> Result<Email, AppError> {
     let (login, slot) = target.fields();
-    sqlx::query_as("SELECT * FROM email_challenges WHERE project_id=$1 AND id=$2 AND (interaction_id=$3 OR mutation_slot_id=$4)
+    sqlx::query_as("SELECT *, COALESCE(transfer_expires_at > clock_timestamp(), false) AS transfer_live
+        FROM email_challenges WHERE project_id=$1 AND id=$2 AND (interaction_id=$3 OR mutation_slot_id=$4)
         AND method=$5 AND expires_at>now() AND consumed_at IS NULL AND attempts<5")
         .bind(project).bind(id).bind(login).bind(slot).bind(method).fetch_optional(&mut **tx).await?.ok_or_else(unauthorized)
+}
+
+pub(crate) async fn bind_email_transfer(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    interaction: Uuid,
+    challenge: Uuid,
+    digest: Digest,
+) -> Result<(), AppError> {
+    let changed = sqlx::query(
+        "UPDATE email_challenges SET transfer_digest=$4,transfer_digest_version=$5,
+        transfer_expires_at=LEAST(now()+interval '5 minutes',expires_at)
+        WHERE project_id=$1 AND interaction_id=$2 AND id=$3 AND method='magic_link'
+          AND consumed_at IS NULL AND expires_at>now() AND attempts<5 AND transfer_digest IS NULL",
+    )
+    .bind(project)
+    .bind(interaction)
+    .bind(challenge)
+    .bind(digest.value.as_slice())
+    .bind(digest.version)
+    .execute(&mut **tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(unauthorized());
+    }
+    Ok(())
 }
 
 pub(crate) async fn finish_email(

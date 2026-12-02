@@ -8,7 +8,7 @@ use tokio::{net::TcpListener, sync::watch};
 
 use crate::{
     ActiveProvider, ProviderCompositionError, ProviderRegistrations,
-    config::Config,
+    config::{Config, MaintenanceConfig},
     crypto::SoftwareCustodyProvider,
     db::{
         migrate::{MigrationMode, migrate},
@@ -217,15 +217,12 @@ async fn bind_control(
     )))
 }
 
-pub(crate) async fn prune(config: Config, options: PruneOptions) -> Result<PruneReport, AppError> {
-    let db = config
-        .pg
-        .control
-        .as_ref()
-        .or(config.pg.runtime.as_ref())
-        .ok_or_else(|| AppError::new(ErrorKind::Invalid, "maintenance requires a database URL"))?;
-    migrate(db, config.pg.limits, MigrationMode::Verify).await?;
-    let pool = connect_pool(db, 1, config.pg.limits, "owlauth-maintenance").await?;
+pub(crate) async fn prune(
+    config: MaintenanceConfig,
+    options: PruneOptions,
+) -> Result<PruneReport, AppError> {
+    migrate(&config.db, config.limits, MigrationMode::Verify).await?;
+    let pool = connect_pool(&config.db, 1, config.limits, "owlauth-maintenance").await?;
     maintenance::prune(&pool, options).await
 }
 
@@ -305,7 +302,7 @@ mod tests {
     use axum::{
         Router,
         body::{Body, to_bytes},
-        http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
+        http::{HeaderMap, Method, Request, StatusCode, header},
     };
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use hmac::{Hmac, KeyInit, Mac};
@@ -314,9 +311,11 @@ mod tests {
     use sha2::{Digest as _, Sha256};
     use tower::ServiceExt as _;
     use url::Url;
+    use uuid::Uuid;
 
     use super::*;
     use crate::{
+        crypto::VersionedKeyRing,
         db::outbox,
         providers::{
             MailOutcome, SmtpTarget, UpstreamAuthRequest, UpstreamIdentity, UpstreamProof,
@@ -358,6 +357,7 @@ mod tests {
             assert_eq!(proof.client_secret.as_str(), "provider-client-secret");
             let (subject, name, email) = match proof.code.as_str() {
                 "code-alice" => ("gh-alice", "Alice", "alice@example.com"),
+                "code-alice-2" => ("gh-alice", "Alice Updated", "new-alice@example.com"),
                 "code-bob" => ("gh-bob", "Bob", "bob@example.com"),
                 other => panic!("unexpected mock auth code: {other}"),
             };
@@ -534,6 +534,7 @@ mod tests {
         auth: Router,
         control: Router,
         ctrl_auth: String,
+        runtime_keys: VersionedKeyRing,
         registrations: Arc<ProviderRegistrations>,
         deployment: owlauth_key_provider::DeploymentId,
     }
@@ -627,6 +628,7 @@ mod tests {
             auth,
             control,
             ctrl_auth: format!("Bearer {operator}"),
+            runtime_keys: config.runtime_root_keys,
             registrations,
             deployment: config.deployment_id,
         }
@@ -768,6 +770,12 @@ mod tests {
             .await;
             assert_eq!(st, StatusCode::SEE_OTHER);
         }
+        let confirm_path = format!(
+            "/v1/projects/{}/identity-mutation-intents/{intent_id}/confirm",
+            prov.project_id
+        );
+        let (st, _, premature) = call(&ctx.control, Method::POST, &confirm_path, &ctrl, None).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{premature}");
         let (st, _, ready) = call(
             &ctx.auth,
             Method::POST,
@@ -786,25 +794,33 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{ready}");
         assert_eq!(ready["status"], "pending");
 
-        let (st, _, confirmed) = call(
-            &ctx.control,
-            Method::POST,
-            &format!(
-                "/v1/projects/{}/identity-mutation-intents/{intent_id}/confirm",
-                prov.project_id
-            ),
-            &ctrl,
-            None,
+        let persisted: bool = sqlx::query_scalar(
+            "SELECT ready_at IS NOT NULL FROM identity_mutation_intents WHERE id=$1::uuid",
         )
-        .await;
+        .bind(intent_id)
+        .fetch_one(&ctx.pool)
+        .await
+        .unwrap();
+        assert!(persisted);
+        let (st, _, confirmed) = call(&ctx.control, Method::POST, &confirm_path, &ctrl, None).await;
         assert_eq!(st, StatusCode::OK, "{confirmed}");
         assert_eq!(confirmed["status"], "confirmed");
 
+        verify_merged_user(ctx, prov, alice_id, bob_id, &srv).await;
+    }
+
+    async fn verify_merged_user(
+        ctx: &E2eContext,
+        prov: &Provisioned,
+        alice_id: &str,
+        bob_id: &str,
+        srv: &[(&str, &str)],
+    ) {
         let (st, _, merged_bob) = call(
             &ctx.auth,
             Method::GET,
             &format!("/v1/projects/{}/users/{bob_id}", prov.project_id),
-            &srv,
+            srv,
             None,
         )
         .await;
@@ -813,7 +829,7 @@ mod tests {
         assert_eq!(merged_bob["merged_into_user_id"], alice_id);
     }
 
-    async fn verify_webhook_flow(ctx: &E2eContext, prov: &Provisioned) {
+    async fn activate_webhook(ctx: &E2eContext, prov: &Provisioned) -> String {
         let ctrl = [("authorization", ctx.ctrl_auth.as_str())];
         let (st, _, created_wh) = call(
             &ctx.control,
@@ -825,7 +841,7 @@ mod tests {
             &ctrl,
             Some(json!({
                 "url": "https://webhook.example/hook",
-                "event_types": ["user.projection.created"],
+                "event_types": ["user.projection.created", "user.projection.updated", "user.projection.disabled"],
             })),
         )
         .await;
@@ -845,45 +861,8 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::ACCEPTED, "{test_del}");
 
-        let claim = outbox::claim_webhook(&ctx.pool)
-            .await
-            .unwrap()
-            .expect("claimed webhook.test");
-        let receiver = CapturedWebhook::default();
-        webhooks::deliver(
-            &ctx.pool,
-            &claim,
-            &ctx.registrations,
-            &ctx.deployment,
-            &receiver,
-        )
-        .await
-        .unwrap();
-        let (wh_headers, wh_body) = {
-            let mut delivered = receiver.0.lock().unwrap();
-            assert_eq!(delivered.len(), 1);
-            delivered.pop().unwrap()
-        };
-        let ts = wh_headers["owlauth-webhook-timestamp"].to_str().unwrap();
-        let mut mac = Hmac::<Sha256>::new_from_slice(wh_secret.as_bytes()).unwrap();
-        mac.update(ts.as_bytes());
-        mac.update(b".");
-        mac.update(&wh_body);
-        let expected_sig = format!(
-            "v1={}",
-            mac.finalize()
-                .into_bytes()
-                .iter()
-                .fold(String::new(), |mut acc, b| {
-                    use std::fmt::Write;
-                    let _ = write!(acc, "{b:02x}");
-                    acc
-                })
-        );
-        assert_eq!(
-            wh_headers["owlauth-webhook-signature"],
-            HeaderValue::from_str(&expected_sig).unwrap()
-        );
+        let test_event = receive_webhook(ctx, wh_secret).await;
+        assert_eq!(test_event["event_type"], "webhook.test");
 
         let (st, _, wh_after) = call(
             &ctx.control,
@@ -898,6 +877,183 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::OK, "{wh_after}");
         assert!(wh_after["last_test_at"].is_string());
+        let (st, _, activated) = call(
+            &ctx.control,
+            Method::POST,
+            &format!(
+                "/v1/projects/{}/applications/{}/webhook-endpoints/{wh_id}/activate",
+                prov.project_id, prov.app_id
+            ),
+            &ctrl,
+            Some(json!({"expected_revision": wh_after["revision"]})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{activated}; {wh_after}");
+        wh_secret.to_owned()
+    }
+
+    async fn receive_webhook(ctx: &E2eContext, wh_secret: &str) -> Value {
+        let claim = outbox::claim_webhook(&ctx.pool)
+            .await
+            .unwrap()
+            .expect("claimed webhook");
+        let receiver = CapturedWebhook::default();
+        webhooks::deliver(
+            &ctx.pool,
+            &claim,
+            &ctx.runtime_keys,
+            &ctx.registrations,
+            &ctx.deployment,
+            &receiver,
+        )
+        .await
+        .unwrap();
+        let (wh_headers, wh_body) = {
+            let mut delivered = receiver.0.lock().unwrap();
+            assert_eq!(delivered.len(), 1);
+            delivered.pop().unwrap()
+        };
+        let event: Value = serde_json::from_slice(&wh_body).unwrap();
+        let id = wh_headers["owlauth-webhook-id"].to_str().unwrap();
+        assert_eq!(event["event_id"], id);
+        let ts = wh_headers["owlauth-webhook-timestamp"].to_str().unwrap();
+        let mut mac = Hmac::<Sha256>::new_from_slice(wh_secret.as_bytes()).unwrap();
+        mac.update(format!("{ts}.{id}.").as_bytes());
+        mac.update(&wh_body);
+        let expected_sig = format!("v1={}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()));
+        assert_eq!(
+            wh_headers["owlauth-webhook-signature"].to_str().unwrap(),
+            expected_sig
+        );
+        event
+    }
+
+    async fn seed_merge_users(pool: &PgPool, project: &str) -> (Uuid, Uuid) {
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query("UPDATE projects SET email_enabled=true WHERE id=$1::uuid")
+            .bind(project)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO project_users(project_id,id) VALUES($1::uuid,$2),($1::uuid,$3)")
+            .bind(project)
+            .bind(first)
+            .bind(second)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO user_identities (project_id,id,user_id,kind,provider_issuer,provider_subject,primary_profile)
+            SELECT project_id,gen_random_uuid(),id,'email','urn:owlauth:email',id::text,true FROM project_users
+            WHERE project_id=$1::uuid AND id IN ($2,$3)")
+            .bind(project).bind(first).bind(second).execute(pool).await.unwrap();
+        (first, second)
+    }
+
+    async fn seed_ready_merge(
+        ctx: &E2eContext,
+        project: &str,
+        first: Uuid,
+        second: Uuid,
+    ) -> String {
+        let (status, _, value) = call(
+            &ctx.control,
+            Method::POST,
+            &format!("/v1/projects/{project}/identity-mutation-intents"),
+            &[("authorization", &ctx.ctrl_auth)],
+            Some(json!({"kind":"merge","user_id":first.to_string(),"other_user_id":second.to_string()})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{value}");
+        let id = value["intent"]["id"].as_str().unwrap();
+        sqlx::query("UPDATE identity_mutation_slots s SET verified_at=now(),verified_identity_id=i.id,
+            expected_identity_revision=i.security_revision,proof_issuer=i.provider_issuer,proof_subject=i.provider_subject
+            FROM user_identities i WHERE s.project_id=$1::uuid AND s.intent_id=$2::uuid
+            AND i.project_id=s.project_id AND i.user_id=s.expected_user_id")
+            .bind(project).bind(id).execute(&ctx.pool).await.unwrap();
+        sqlx::query("UPDATE identity_mutation_intents SET ready_at=now() WHERE project_id=$1::uuid AND id=$2::uuid")
+            .bind(project).bind(id).execute(&ctx.pool).await.unwrap();
+        id.to_owned()
+    }
+
+    async fn confirm_seeded_merge(
+        ctx: &E2eContext,
+        project: &str,
+        id: &str,
+    ) -> (StatusCode, Value) {
+        let (status, _, value) = call(
+            &ctx.control,
+            Method::POST,
+            &format!("/v1/projects/{project}/identity-mutation-intents/{id}/confirm"),
+            &[("authorization", &ctx.ctrl_auth)],
+            None,
+        )
+        .await;
+        (status, value)
+    }
+
+    #[tokio::test]
+    async fn concurrent_reverse_merges_have_one_winner_and_merge_cap_cancels_the_intent() {
+        let Some((_container, pool)) = outbox::tests::postgres().await else {
+            return;
+        };
+        let ctx = build_e2e_context(pool);
+        let prov = provision_project(&ctx).await;
+        let project = prov.project_id.as_str();
+        let (alice, bob) = seed_merge_users(&ctx.pool, project).await;
+        let forward = seed_ready_merge(&ctx, project, alice, bob).await;
+        let reverse = seed_ready_merge(&ctx, project, bob, alice).await;
+        let (left, right) = tokio::join!(
+            confirm_seeded_merge(&ctx, project, &forward),
+            confirm_seeded_merge(&ctx, project, &reverse)
+        );
+        assert!(
+            matches!(
+                (left.0, right.0),
+                (StatusCode::OK, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::OK)
+            ),
+            "{left:?}; {right:?}"
+        );
+        let tombstones: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM user_merge_tombstones WHERE project_id=$1::uuid",
+        )
+        .bind(project)
+        .fetch_one(&ctx.pool)
+        .await
+        .unwrap();
+        assert_eq!(tombstones, 1);
+
+        let (first, second) = seed_merge_users(&ctx.pool, project).await;
+        sqlx::query("WITH apps AS (INSERT INTO applications(project_id,id,public_id,name)
+            SELECT $1::uuid,gen_random_uuid(),'app_cap_'||n,n::text FROM generate_series(1,65) n RETURNING id,name)
+            INSERT INTO application_user_bindings(project_id,application_id,user_id)
+            SELECT $1::uuid,id,CASE WHEN name::int<=33 THEN $2 ELSE $3 END FROM apps")
+            .bind(project).bind(first).bind(second).execute(&ctx.pool).await.unwrap();
+        let capped = seed_ready_merge(&ctx, project, first, second).await;
+        let (status, conflict) = confirm_seeded_merge(&ctx, project, &capped).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+        let stored: (String, bool) = sqlx::query_as("SELECT status,completed_at IS NOT NULL FROM identity_mutation_intents WHERE id=$1::uuid")
+            .bind(capped).fetch_one(&ctx.pool).await.unwrap();
+        assert_eq!(stored, ("cancelled".to_owned(), true));
+        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM application_user_bindings WHERE project_id=$1::uuid AND user_id=$2")
+            .bind(project).bind(second).fetch_one(&ctx.pool).await.unwrap();
+        assert_eq!(remaining, 32);
+    }
+
+    async fn current_user(ctx: &E2eContext, prov: &Provisioned, tokens: &Value) -> Value {
+        let bearer = format!("Bearer {}", tokens["access_token"].as_str().unwrap());
+        let (st, _, me) = call(
+            &ctx.auth,
+            Method::GET,
+            &format!("/v1/projects/{}/auth/users/me", prov.project_public),
+            &[
+                ("authorization", &bearer),
+                ("origin", "https://app.example"),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{me}");
+        me
     }
 
     #[tokio::test]
@@ -907,6 +1063,7 @@ mod tests {
         };
         let ctx = build_e2e_context(pool);
         let prov = provision_project(&ctx).await;
+        let wh_secret = activate_webhook(&ctx, &prov).await;
 
         let alice_tokens = sign_in_github(
             &ctx.auth,
@@ -916,6 +1073,12 @@ mod tests {
             "code-alice",
         )
         .await;
+        let created = receive_webhook(&ctx, &wh_secret).await;
+        assert_eq!(created["event_type"], "user.projection.created");
+        assert_eq!(created["project_id"], prov.project_public);
+        assert_eq!(created["application_id"], prov.app_public);
+        assert_eq!(created["projection"]["display_name"], "Alice");
+        assert_eq!(created["projection"]["verified_email"], "alice@example.com");
         let bob_tokens = sign_in_github(
             &ctx.auth,
             &prov.project_public,
@@ -925,36 +1088,13 @@ mod tests {
         )
         .await;
 
-        let alice_bearer = format!("Bearer {}", alice_tokens["access_token"].as_str().unwrap());
-        let (st, _, me) = call(
-            &ctx.auth,
-            Method::GET,
-            &format!("/v1/projects/{}/auth/users/me", prov.project_public),
-            &[
-                ("authorization", &alice_bearer),
-                ("origin", "https://app.example"),
-            ],
-            None,
-        )
-        .await;
-        assert_eq!(st, StatusCode::OK, "{me}");
+        let bob_event = receive_webhook(&ctx, &wh_secret).await;
+        assert_eq!(bob_event["event_type"], "user.projection.created");
+        let me = current_user(&ctx, &prov, &alice_tokens).await;
         let alice_id = me["user_id"].as_str().unwrap().to_owned();
         assert_eq!(me["projection"]["display_name"], "Alice");
         assert_eq!(me["projection"]["verified_email"], "alice@example.com");
-
-        let bob_bearer = format!("Bearer {}", bob_tokens["access_token"].as_str().unwrap());
-        let (st, _, bob_me) = call(
-            &ctx.auth,
-            Method::GET,
-            &format!("/v1/projects/{}/auth/users/me", prov.project_public),
-            &[
-                ("authorization", &bob_bearer),
-                ("origin", "https://app.example"),
-            ],
-            None,
-        )
-        .await;
-        assert_eq!(st, StatusCode::OK, "{bob_me}");
+        let bob_me = current_user(&ctx, &prov, &bob_tokens).await;
         let bob_id = bob_me["user_id"].as_str().unwrap().to_owned();
 
         let srv = [("authorization", prov.server_auth.as_str())];
@@ -970,7 +1110,7 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{intro}");
-        assert_eq!(intro["status"], "active", "{intro}");
+        assert_eq!(intro["active"], true, "{intro}");
         assert_eq!(intro["user_id"], alice_id);
         assert_eq!(intro["application_id"], prov.app_id);
 
@@ -988,8 +1128,34 @@ mod tests {
         assert_eq!(st, StatusCode::OK, "{projection}");
         assert_eq!(projection["verified_email"], "alice@example.com");
 
+        let touched: bool = sqlx::query_scalar(
+            "SELECT last_used_at IS NOT NULL FROM project_server_keys WHERE project_id=$1::uuid",
+        )
+        .bind(&prov.project_id)
+        .fetch_one(&ctx.pool)
+        .await
+        .unwrap();
+        assert!(touched);
+
+        sign_in_github(
+            &ctx.auth,
+            &prov.project_public,
+            &prov.app_public,
+            &prov.publishable_key,
+            "code-alice-2",
+        )
+        .await;
+        let updated = receive_webhook(&ctx, &wh_secret).await;
+        assert_eq!(updated["event_type"], "user.projection.updated");
+        assert_eq!(updated["user_id"], alice_id);
+        assert_eq!(updated["projection_revision"], 2);
+        assert_eq!(updated["user_revision"], 2);
+        assert_eq!(updated["projection"]["display_name"], "Alice Updated");
+        assert_eq!(
+            updated["projection"]["verified_email"],
+            "new-alice@example.com"
+        );
         verify_merge_flow(&ctx, &prov, &alice_id, &bob_id).await;
-        verify_webhook_flow(&ctx, &prov).await;
 
         let report = maintenance::prune(&ctx.pool, PruneOptions::default())
             .await

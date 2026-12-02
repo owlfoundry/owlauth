@@ -26,7 +26,7 @@ use crate::error::{AppError, ErrorKind};
 const MAX_CNAME_RECORDS: usize = 8;
 const MAX_ADDRESSES: usize = 32;
 
-/// Project-level policy. A validated address comes from DNS, never a URL IP literal.
+/// Project-level origin and address policy for outbound destinations.
 #[derive(Default)]
 pub(crate) struct EgressPolicy {
     /// `None` admits any origin subject to address validation; `Some([])` denies every origin.
@@ -114,20 +114,48 @@ impl EgressGuard {
         url: Url,
         policy: &EgressPolicy,
     ) -> Result<RequestBuilder, AppError> {
-        let (host, port, local_http) = check_url(&url, policy, self.allow_http_loopback)?;
-        let addresses = self
-            .resolve(host, port, &policy.ip_allowlist, local_http)
-            .await?;
-        let client = reqwest::Client::builder()
+        self.pinned_request(method, url, policy, false).await
+    }
+
+    pub(crate) async fn webhook_request(
+        &self,
+        url: Url,
+        policy: &EgressPolicy,
+    ) -> Result<RequestBuilder, AppError> {
+        self.pinned_request(Method::POST, url, policy, true).await
+    }
+
+    async fn pinned_request(
+        &self,
+        method: Method,
+        url: Url,
+        policy: &EgressPolicy,
+        webhook: bool,
+    ) -> Result<RequestBuilder, AppError> {
+        let (host, port, local_http, literal) =
+            check_url(&url, policy, self.allow_http_loopback && !webhook)?;
+        let mut client = reqwest::Client::builder()
             .tls_backend_preconfigured((*self.tls).clone())
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
-            .timeout(self.timeout)
-            .resolve_to_addrs(host, &addresses)
-            .build()
-            .map_err(|cause| {
-                AppError::new(ErrorKind::Internal, "build pinned HTTP client").with_cause(cause)
-            })?;
+            .timeout(self.timeout);
+        if let Some(ip) = literal {
+            // An IP-literal URL already fixes the socket address; there is no DNS to pin.
+            if webhook {
+                check_addresses(std::iter::once(ip), port, &[], false)?;
+            }
+        } else {
+            let networks = if webhook {
+                &[][..]
+            } else {
+                &policy.ip_allowlist
+            };
+            let addresses = self.resolve(host, port, networks, local_http).await?;
+            client = client.resolve_to_addrs(host, &addresses);
+        }
+        let client = client.build().map_err(|cause| {
+            AppError::new(ErrorKind::Internal, "build pinned HTTP client").with_cause(cause)
+        })?;
         Ok(client.request(method, url))
     }
 
@@ -226,12 +254,29 @@ fn check_url<'u>(
     url: &'u Url,
     policy: &EgressPolicy,
     allow_http_loopback: bool,
-) -> Result<(&'u str, u16, bool), AppError> {
-    let Some(Host::Domain(host)) = url.host() else {
-        return Err(blocked("egress IP literals are forbidden"));
+) -> Result<(&'u str, u16, bool, Option<IpAddr>), AppError> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| blocked("invalid egress URL host"))?;
+    let literal = match url.host() {
+        Some(Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
+        Some(Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
+        _ => None,
     };
-    let local_http =
-        url.scheme() == "http" && allow_http_loopback && host.trim_end_matches('.') == "localhost";
+    let local_http = url.scheme() == "http"
+        && allow_http_loopback
+        && literal.map_or_else(
+            || host.trim_end_matches('.') == "localhost",
+            |ip| ip.is_loopback(),
+        );
+    if let Some(ip) = literal
+        && !local_http
+        && !(url.scheme() == "https"
+            && !matches!(ip, IpAddr::V6(addr) if addr.to_ipv4_mapped().is_some())
+            && policy.ip_allowlist.iter().any(|net| net.contains(&ip)))
+    {
+        return Err(blocked("egress IP literal not allowlisted"));
+    }
     if !(url.scheme() == "https" || local_http)
         || !url.username().is_empty()
         || url.password().is_some()
@@ -249,7 +294,10 @@ fn check_url<'u>(
     let port = url
         .port_or_known_default()
         .ok_or_else(|| blocked("invalid egress port"))?;
-    Ok((host, port, local_http))
+    if port == 0 {
+        return Err(blocked("invalid egress port"));
+    }
+    Ok((host, port, local_http, literal))
 }
 
 fn valid_dns_host(host: &str) -> bool {
@@ -453,6 +501,41 @@ mod tests {
         assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
         assert_eq!(hit.load(Ordering::Relaxed), 0);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn permits_explicit_provider_literals_but_rejects_local_webhook_destinations() {
+        let policy = EgressPolicy {
+            ip_allowlist: vec![
+                "10.20.0.0/16".parse().unwrap(),
+                "127.0.0.0/8".parse().unwrap(),
+                "::ffff:0:0/96".parse().unwrap(),
+            ],
+            ..EgressPolicy::default()
+        };
+        let guard = EgressGuard::new(Duration::from_secs(1), None, true).unwrap();
+        for url in [
+            "http://127.0.0.1/",
+            "https://127.0.0.1/",
+            "https://10.20.0.4/",
+        ] {
+            let url = Url::parse(url).unwrap();
+            assert!(
+                guard
+                    .request(Method::GET, url.clone(), &policy)
+                    .await
+                    .is_ok()
+            );
+            assert!(guard.webhook_request(url, &policy).await.is_err());
+        }
+        for url in [
+            "https://10.21.0.4/",
+            "https://[::ffff:10.20.0.4]/",
+            "http://10.20.0.4/",
+        ] {
+            let url = Url::parse(url).unwrap();
+            assert!(guard.request(Method::GET, url, &policy).await.is_err());
+        }
     }
 
     #[test]

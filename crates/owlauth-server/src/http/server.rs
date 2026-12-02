@@ -74,48 +74,47 @@ async fn serve(
         None
     };
     let mut read = service.admit(project, credential(&raw)).await?;
-    let response = match path {
-        USERS => {
-            let Query(page) =
-                Query::<PageQuery>::try_from_uri(&uri).map_err(|_| invalid("list users query"))?;
-            Json(
-                read.list(Page::parse(page.cursor.as_deref(), page.limit)?)
-                    .await?,
-            )
-            .into_response()
-        }
-        LOOKUP => {
-            let input: LookupUserByEmailRequest = decode(body.expect("POST route")?)?;
-            Json(service.lookup(&mut read, &input.email).await?).into_response()
-        }
-        USER => Json(read.get(path_uuid(params, "user_id")?).await?).into_response(),
-        PROJECTION => Json(
-            service
-                .projection(
-                    &mut read,
-                    path_uuid(params, "application_id")?,
-                    path_uuid(params, "user_id")?,
-                )
-                .await?,
-        )
-        .into_response(),
-        INTROSPECT => {
-            let input: IntrospectTokenRequest = decode(body.expect("POST route")?)?;
-            Json(
+    let response = async {
+        Ok(match path {
+            USERS => {
+                let Query(page) = Query::<PageQuery>::try_from_uri(&uri)
+                    .map_err(|_| invalid("list users query"))?;
+                Json(read.list(Page::parse_users(&page)?).await?).into_response()
+            }
+            LOOKUP => {
+                let input: LookupUserByEmailRequest = decode(body.expect("POST route")?)?;
+                Json(service.lookup(&mut read, &input.email).await?).into_response()
+            }
+            USER => Json(read.get(path_uuid(params, "user_id")?).await?).into_response(),
+            PROJECTION => Json(
                 service
-                    .introspect(
+                    .projection(
                         &mut read,
-                        &input.token,
-                        input.expected_application_id.as_deref(),
+                        path_uuid(params, "application_id")?,
+                        path_uuid(params, "user_id")?,
                     )
                     .await?,
             )
-            .into_response()
-        }
-        _ => return Err(AppError::new(ErrorKind::NotFound, "server route")),
-    };
-    read.tx.commit().await?;
-    Ok(response)
+            .into_response(),
+            INTROSPECT => {
+                let input: IntrospectTokenRequest = decode(body.expect("POST route")?)?;
+                Json(
+                    service
+                        .introspect(
+                            &mut read,
+                            &input.token,
+                            input.expected_application_id.as_deref(),
+                        )
+                        .await?,
+                )
+                .into_response()
+            }
+            _ => return Err(AppError::new(ErrorKind::NotFound, "server route")),
+        })
+    }
+    .await;
+    service.finish_read(read).await?;
+    response
 }
 
 pub(super) fn authorization(headers: &HeaderMap) -> Option<&HeaderValue> {
@@ -165,10 +164,14 @@ fn invalid(context: &'static str) -> AppError {
 
 #[cfg(test)]
 mod tests {
-    use axum::http::{HeaderMap, HeaderValue, Method, header};
+    use axum::{
+        Router,
+        http::{HeaderMap, HeaderValue, Method, header},
+    };
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ed25519_dalek::{Signer as _, SigningKey};
     use serde_json::{Value, json};
+    use sqlx::PgPool;
     use time::OffsetDateTime;
     use uuid::Uuid;
 
@@ -252,8 +255,8 @@ mod tests {
             .unwrap();
         sqlx::query("INSERT INTO application_user_bindings(project_id,application_id,user_id,projection,verified_email_envelope)
             VALUES($1,$2,$3,$4,$5)").bind(p).bind(a).bind(u).bind(json!({"display_name":"Demo","ignored":"private"})).bind(material).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO project_browser_sessions(project_id,id,user_id,cookie_digest,digest_version,project_revision,user_revision,expires_at)
-            VALUES($1,$2,$3,$4,1,1,1,now()+interval '1 hour')").bind(p).bind(browser).bind(u).bind([0_u8;32].as_slice()).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_browser_sessions(project_id,id,user_id,cookie_digest,digest_version,project_revision,user_revision,expires_at,idle_expires_at)
+            VALUES($1,$2,$3,$4,1,1,1,now()+interval '1 hour',now()+interval '1 hour')").bind(p).bind(browser).bind(u).bind([0_u8;32].as_slice()).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO application_sessions(project_id,id,application_id,user_id,browser_session_id,project_revision,application_revision,user_revision,browser_revision,refresh_expires_at,expires_at)
             VALUES($1,$2,$3,$4,$5,1,1,1,1,now()+interval '1 hour',now()+interval '1 hour')").bind(p).bind(session).bind(a).bind(u).bind(browser).execute(&pool).await.unwrap();
         let signer = SigningKey::from_bytes(&[64; 32]);
@@ -355,6 +358,7 @@ mod tests {
         assert_eq!(projection.1["verified_email"], "user@example.com");
         assert!(projection.1.get("ignored").is_none());
         lock.rollback().await.unwrap();
+        verify_users_cursor(&app, &pool, p, u, &users, &secret).await;
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let token = sign(
             &signer,
@@ -372,7 +376,7 @@ mod tests {
         )
         .await;
         assert_eq!(valid.0, 200, "{}", valid.1);
-        assert_eq!(valid.1["status"], "active");
+        assert_eq!(valid.1["active"], true);
         let wrong = request(
             &app,
             Method::POST,
@@ -382,7 +386,7 @@ mod tests {
             &[],
         )
         .await;
-        assert_eq!(wrong, (200, json!({"status":"inactive"})));
+        assert_eq!(wrong, (200, json!({"active":false})));
         sqlx::query("UPDATE project_browser_sessions SET revoked_at=now(),security_revision=2 WHERE project_id=$1 AND id=$2").bind(p).bind(browser).execute(&pool).await.unwrap();
         assert_eq!(
             request(
@@ -394,7 +398,7 @@ mod tests {
                 &[]
             )
             .await,
-            (200, json!({"status":"inactive"}))
+            (200, json!({"active":false}))
         );
         sqlx::query("UPDATE applications SET status='disabled',security_revision=2 WHERE project_id=$1 AND id=$2")
             .bind(p).bind(a).execute(&pool).await.unwrap();
@@ -430,5 +434,59 @@ mod tests {
             "{claims_input}.{}",
             URL_SAFE_NO_PAD.encode(signature.to_bytes())
         )
+    }
+
+    async fn verify_users_cursor(
+        router: &Router,
+        pool: &PgPool,
+        project: Uuid,
+        first: Uuid,
+        path: &str,
+        key: &str,
+    ) {
+        let same_time = Uuid::max();
+        let later = Uuid::nil();
+        sqlx::query("UPDATE project_users SET created_at='2025-01-01 00:00:00Z' WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(first).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO project_users(project_id,id,created_at) VALUES($1,$2,'2025-01-01 00:00:00Z')")
+            .bind(project).bind(same_time).execute(pool).await.unwrap();
+        let (s, a) = request(
+            router,
+            Method::GET,
+            &format!("{path}?limit=1"),
+            key,
+            Value::Null,
+            &[],
+        )
+        .await;
+        assert_eq!(s, 200, "{a}");
+        assert_eq!(a["items"][0]["user_id"], first.to_string());
+        sqlx::query("INSERT INTO project_users(project_id,id,created_at) VALUES($1,$2,'2025-01-02 00:00:00Z')")
+            .bind(project).bind(later).execute(pool).await.unwrap();
+        let cursor = a["next_cursor"].as_str().unwrap();
+        let (s, b) = request(
+            router,
+            Method::GET,
+            &format!("{path}?limit=1&cursor={cursor}"),
+            key,
+            Value::Null,
+            &[],
+        )
+        .await;
+        assert_eq!(s, 200, "{b}");
+        assert_eq!(b["items"][0]["user_id"], same_time.to_string());
+        let cursor = b["next_cursor"].as_str().unwrap();
+        let (s, c) = request(
+            router,
+            Method::GET,
+            &format!("{path}?limit=1&cursor={cursor}"),
+            key,
+            Value::Null,
+            &[],
+        )
+        .await;
+        assert_eq!(s, 200, "{c}");
+        assert_eq!(c["items"][0]["user_id"], later.to_string());
+        assert!(c["next_cursor"].is_null());
     }
 }
