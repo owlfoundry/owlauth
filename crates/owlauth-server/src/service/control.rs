@@ -57,6 +57,7 @@ pub(crate) struct Query {
     cursor: Option<String>,
     limit: Option<u16>,
     belongs_to: Option<String>,
+    user_id: Option<String>,
 }
 
 pub(crate) struct Call {
@@ -318,6 +319,9 @@ impl ControlService {
                 get_project_resource(conn, p, call.id("application_id")?, db::APPLICATION_CONFIG)
                     .await
             }
+            "listApplicationProviders" => {
+                db::application_providers(conn, p, call.id("application_id")?).await
+            }
             "listSigningKeys" => list_project(conn, call, p, db::SIGNING).await,
             "listProviders" => {
                 let mut body = list_project(conn, call, p, db::PROVIDER).await?;
@@ -370,6 +374,23 @@ impl ControlService {
                 .await
             }
             "listUserSessions" => db::sessions(conn, p, call.id("user_id")?, call.page()?).await,
+            "listIdentityMutationIntents" => {
+                let user = call
+                    .query
+                    .user_id
+                    .as_deref()
+                    .map(Uuid::parse_str)
+                    .transpose()
+                    .map_err(|_| invalid("Control user identifier"))?;
+                db::page(
+                    conn,
+                    db::INTENT,
+                    "r.project_id=$1 AND ($2::uuid IS NULL OR r.user_id=$2 OR r.other_user_id=$2)",
+                    args![p, user],
+                    call.page()?,
+                )
+                .await
+            }
             "getIdentityMutationIntent" => {
                 get_project_resource(conn, p, call.id("intent_id")?, db::INTENT).await
             }

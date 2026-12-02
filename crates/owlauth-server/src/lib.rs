@@ -9,6 +9,8 @@ mod http;
 mod maintenance;
 mod providers;
 mod service;
+mod web_assets;
+mod web_manifest;
 mod workers;
 
 pub use crypto::providers::{ActiveProvider, ProviderCompositionError, ProviderRegistrations};

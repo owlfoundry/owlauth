@@ -2,8 +2,9 @@
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, MatchedPath, Path, Query, Request, State},
-    http::{HeaderMap, Method, StatusCode},
-    response::{IntoResponse, Response},
+    http::{HeaderMap, Method, StatusCode, header},
+    middleware::{Next, from_fn},
+    response::{IntoResponse, Redirect, Response},
     routing::{MethodFilter, get, on},
 };
 use owlauth_types::control::{ServiceDescriptor, SystemCapabilities};
@@ -22,6 +23,7 @@ use crate::{
     config::ControlApiKey,
     error::{AppError, ErrorKind},
     service::control::{Call, ControlService, Query as ControlQuery},
+    web_assets::{self, Plane as WebPlane},
 };
 
 #[derive(Clone)]
@@ -82,7 +84,71 @@ pub(crate) fn full_router(
         );
         routes = routes.merge(mcp);
     }
-    super::shell(routes, true, timeout)
+    // MCP uses its own admission and invokes an ordinary authenticated API router.
+    let origin = control_url.origin().ascii_serialization();
+    let routes = routes.layer(from_fn(move |request: Request, next: Next| {
+        let origin = origin.clone();
+        async move { api_browser_admission(&origin, request, next).await }
+    }));
+    super::shell(routes.merge(console(control_url)), true, timeout)
+}
+
+fn console(url: &Url) -> Router {
+    let base = url.path().to_owned();
+    let canonical = format!("{}/console/", base.trim_end_matches('/'));
+    let redirect = move || {
+        let canonical = canonical.clone();
+        async move { Redirect::permanent(&canonical) }
+    };
+    let shell = move || {
+        let base = base.clone();
+        async move { web_assets::shell(WebPlane::Control, &base, None) }
+    };
+    Router::new()
+        .route("/", get(redirect.clone()))
+        .route("/console", get(redirect))
+        .route("/console/", get(shell.clone()))
+        .route("/console/{*path}", get(shell))
+        .merge(web_assets::assets(WebPlane::Control))
+}
+
+async fn api_browser_admission(origin: &str, request: Request, next: Next) -> Response {
+    let ctx = request
+        .extensions()
+        .get::<RequestContext>()
+        .expect("Control request context");
+    if request.uri().path().starts_with("/v1/")
+        && !admitted_browser_request(request.headers(), request.method(), origin)
+    {
+        return super::error::response(
+            &AppError::new(ErrorKind::Forbidden, "Control browser origin"),
+            Plane::Control,
+            &ctx.id,
+        );
+    }
+    next.run(request).await
+}
+
+fn admitted_browser_request(headers: &HeaderMap, method: &Method, origin: &str) -> bool {
+    let has_metadata = headers
+        .keys()
+        .any(|name| name.as_str().starts_with("sec-fetch-"));
+    let origin_required =
+        has_metadata && !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    let matches = |name: &str, values: &[&str], required: bool| {
+        let mut headers = headers.get_all(name).iter();
+        match headers.next() {
+            Some(value) => {
+                headers.next().is_none()
+                    && value.to_str().is_ok_and(|value| values.contains(&value))
+            }
+            None => !required,
+        }
+    };
+    matches(header::ORIGIN.as_str(), &[origin], origin_required)
+        && matches("sec-fetch-site", &["same-origin"], false)
+        && matches("sec-fetch-mode", &["cors", "same-origin"], false)
+        && matches("sec-fetch-dest", &["empty"], false)
 }
 
 fn base_capabilities() -> Vec<String> {
@@ -1149,5 +1215,163 @@ pub(super) mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod web_tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use tower::ServiceExt as _;
+
+    #[tokio::test]
+    async fn console_handles_only_its_documents_and_exact_immutable_assets() {
+        let router = console(&Url::parse("https://control.example/").unwrap());
+        let request = |method, path: &str, accept_encoding: &'static str| {
+            router.clone().oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(header::ACCEPT_ENCODING, accept_encoding)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        for path in ["/", "/console"] {
+            let response = request(Method::GET, path, "identity").await.unwrap();
+            assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+            assert_eq!(response.headers()[header::LOCATION], "/console/");
+        }
+        let response = request(Method::GET, "/console/projects/safe-id", "gzip")
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        let entry = html
+            .split_once("<script type=\"module\" src=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        assert!(entry.starts_with("/console/assets/control-"));
+        let alias = entry.replacen("control-", "%63ontrol-", 1);
+        assert_eq!(
+            request(Method::GET, &alias, "identity")
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        let gzip = request(Method::GET, entry, "gzip").await.unwrap();
+        assert_eq!(gzip.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(gzip.headers()[header::VARY], "accept-encoding");
+        let head = request(Method::HEAD, entry, "identity").await.unwrap();
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(
+            head.headers()[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        assert!(head.headers().contains_key(header::CONTENT_LENGTH));
+        assert!(to_bytes(head.into_body(), 1024).await.unwrap().is_empty());
+        for path in [
+            "/console/assets",
+            "/console/assets/",
+            "/console/assets/no.js",
+            "/v1/system",
+            "/health",
+            "/ready",
+            "/.well-known/owlauth",
+            "/mcp",
+            "/auth/",
+        ] {
+            assert_eq!(
+                request(Method::GET, path, "identity")
+                    .await
+                    .unwrap()
+                    .status(),
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn browser_admission_is_api_scoped_and_does_not_require_client_headers() {
+        let origin = "https://control.example";
+        let router = super::super::shell(
+            Router::new()
+                .route(
+                    "/v1/test",
+                    get(|| async { StatusCode::OK }).post(|| async { StatusCode::OK }),
+                )
+                .route("/mcp", get(|| async { StatusCode::OK }))
+                .layer(from_fn(move |request, next| {
+                    api_browser_admission(origin, request, next)
+                })),
+            true,
+            Duration::from_secs(1),
+        );
+        let request = |method, path: &str, headers: &[(&str, &str)]| {
+            let mut request = Request::builder().method(method).uri(path);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            router.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+        let browser = [
+            ("sec-fetch-site", "same-origin"),
+            ("sec-fetch-mode", "cors"),
+            ("sec-fetch-dest", "empty"),
+        ];
+        for (method, headers, expected) in [
+            (Method::POST, vec![], StatusCode::OK),
+            (Method::GET, browser.to_vec(), StatusCode::OK),
+            (Method::POST, browser.to_vec(), StatusCode::FORBIDDEN),
+            (
+                Method::POST,
+                [browser.as_slice(), &[("origin", origin)]].concat(),
+                StatusCode::OK,
+            ),
+            (Method::GET, vec![("origin", "null")], StatusCode::FORBIDDEN),
+            (
+                Method::GET,
+                vec![("origin", origin), ("origin", origin)],
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                Method::GET,
+                vec![("sec-fetch-site", "same-site")],
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                Method::GET,
+                vec![("sec-fetch-mode", "navigate")],
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                Method::GET,
+                vec![("sec-fetch-dest", "document")],
+                StatusCode::FORBIDDEN,
+            ),
+        ] {
+            let response = request(method, "/v1/test", &headers).await.unwrap();
+            assert_eq!(response.status(), expected, "{headers:?}");
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            );
+        }
+        assert_eq!(
+            request(Method::GET, "/mcp", &[("origin", "null")])
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
     }
 }

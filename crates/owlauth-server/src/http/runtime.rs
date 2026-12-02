@@ -27,7 +27,7 @@ use axum::{
     extract::{FromRequestParts, Path, Query, Request},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{Next, from_fn_with_state},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::post,
 };
 use owlauth_types::runtime::{
@@ -35,7 +35,7 @@ use owlauth_types::runtime::{
     LoginStartRequest, MagicConfirmRequest, NavigationResponse, OtpVerifyRequest, RefreshRequest,
     SelectProviderRequest,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -44,10 +44,11 @@ use crate::{
     service::{
         auth::{
             BrowserCookie, BrowserProof, Completion, EmailBrowserProof, PresentedEmail, Runtime,
-            invalid, secret,
+            internal, invalid,
         },
         server_api::ServerService,
     },
+    web_assets::{self, Plane},
 };
 
 const INTERACTION: &str = "owl_interaction";
@@ -119,6 +120,7 @@ pub(crate) fn full_router(runtime: Runtime, server: ServerService, timeout: Dura
             "/projects/{project}/auth/callback/{provider}",
             get(callback),
         )
+        .route("/auth/", get(idle))
         .route("/auth/interactions/{interaction}", get(bootstrap))
         .route("/auth/email/confirm/{challenge}", get(magic_page::<false>))
         .route("/auth/browser-logout/{preparation}", get(bootstrap_logout))
@@ -134,6 +136,7 @@ pub(crate) fn full_router(runtime: Runtime, server: ServerService, timeout: Dura
         .with_state(readiness);
     super::shell(
         routes
+            .merge(web_assets::assets(Plane::Runtime))
             .merge(health)
             .merge(super::server::full_router(server)),
         false,
@@ -359,13 +362,64 @@ fn browser_cookies(
 }
 
 fn hosted_headers(response: &mut Response) {
-    response.headers_mut().insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
+    web_assets::document_headers(response.headers_mut());
+}
+
+async fn idle(State(RuntimeState(runtime)): State<RuntimeState>) -> Response {
+    web_assets::shell(Plane::Runtime, runtime.origin.path(), None)
+}
+
+fn accepts_html(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|range| {
+            let mut params = range.split(';');
+            params
+                .next()
+                .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/html"))
+                && params.all(|param| {
+                    let Some((name, value)) = param.split_once('=') else {
+                        return true;
+                    };
+                    !name.trim().eq_ignore_ascii_case("q")
+                        || value
+                            .trim()
+                            .parse::<f32>()
+                            .is_ok_and(|q| q > 0.0 && q <= 1.0)
+                })
+        })
+}
+
+fn hosted_shell(runtime: &Runtime, flow: &str, dto: &impl Serialize) -> Result<Response, AppError> {
+    let data = serde_json::to_string(dto).map_err(internal)?;
+    Ok(web_assets::shell(
+        Plane::Runtime,
+        runtime.origin.path(),
+        Some((flow, &data)),
+    ))
+}
+
+fn bootstrap_representation(
+    runtime: &Runtime,
+    meta: &Meta,
+    flow: &str,
+    dto: &impl Serialize,
+) -> Response {
+    if accepts_html(&meta.headers) {
+        meta.reply(hosted_shell(runtime, flow, dto))
+    } else {
+        Json(dto).into_response()
+    }
+}
+
+fn negotiated_headers(response: &mut Response) {
+    hosted_headers(response);
     response
         .headers_mut()
-        .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        .append(header::VARY, HeaderValue::from_static("Accept"));
 }
 
 #[derive(Deserialize)]
@@ -432,14 +486,15 @@ async fn bootstrap(
     .await;
     let mut response = match result {
         Ok(boot) => {
-            let id = boot.dto.interaction_id.clone();
-            let mut response = Json(boot.dto).into_response();
-            browser_cookies(&mut response, &runtime, &boot.project, &browser, None);
+            let id = &boot.dto.interaction_id;
+            let project = &boot.dto.project_public_id;
+            let mut response = bootstrap_representation(&runtime, &meta, "interaction", &boot.dto);
+            browser_cookies(&mut response, &runtime, project, &browser, None);
             if let Some(binding) = boot.binding {
                 for path in [
                     "/auth".into(),
-                    format!("/v1/projects/{}/auth/interactions/{id}", boot.project),
-                    format!("/projects/{}/auth/callback", boot.project),
+                    format!("/v1/projects/{project}/auth/interactions/{id}"),
+                    format!("/projects/{project}/auth/callback"),
                 ] {
                     secure_cookie(&mut response, &runtime, INTERACTION, &binding, &path, 600);
                 }
@@ -455,7 +510,7 @@ async fn bootstrap(
             resp
         }
     };
-    hosted_headers(&mut response);
+    negotiated_headers(&mut response);
     response
 }
 
@@ -749,8 +804,9 @@ async fn bootstrap_logout(
             .await
     }
     .await;
-    let mut response = meta.reply(result.map(|(dto, binding, project)| {
-        let mut response = Json(dto).into_response();
+    let mut response = meta.reply(result.map(|(dto, binding)| {
+        let project = &dto.project_public_id;
+        let mut response = bootstrap_representation(&runtime, &meta, "browser-logout", &dto);
         if let Some(binding) = binding {
             secure_cookie(
                 &mut response,
@@ -774,7 +830,7 @@ async fn bootstrap_logout(
     if matches!(browser, BrowserCookie::Retired) {
         secure_cookie(&mut response, &runtime, BROWSER, "", "/auth", 0);
     }
-    hosted_headers(&mut response);
+    negotiated_headers(&mut response);
     response
 }
 
@@ -819,7 +875,7 @@ async fn mutation_bootstrap(
     }
     .await;
     let mut response = meta.reply(result.map(|(dto, binding)| {
-        let mut response = Json(dto).into_response();
+        let mut response = bootstrap_representation(&runtime, &meta, "identity-mutation", &dto);
         if let Some(binding) = binding {
             for path in ["/auth/identity-mutations", "/v1/projects", "/projects"] {
                 secure_cookie(&mut response, &runtime, IDENTITY, &binding, path, 600);
@@ -827,7 +883,7 @@ async fn mutation_bootstrap(
         }
         response
     }));
-    hosted_headers(&mut response);
+    negotiated_headers(&mut response);
     response
 }
 
@@ -960,39 +1016,30 @@ async fn magic_page<const MUTATION: bool>(
     let result = async {
         meta.navigation()?;
         let cookie = meta.cookie(if MUTATION { IDENTITY } else { INTERACTION });
-        let (page, transfer) = runtime.magic_page(challenge, MUTATION, cookie, meta.cookie(EMAIL_TRANSFER)).await?;
-        let data = serde_json::to_string(&page).map_err(crate::service::auth::internal)?.replace('<', "\\u003c");
-        let nonce = secret()?;
-        let mut response = Html(format!(r#"<!doctype html><meta charset="utf-8"><title>Verify email</title>
-<button id="continue" type="button">Continue</button><p id="result" role="status"></p>
-<script nonce="{nonce}">
-const page = {data};
-let proof = location.hash.slice(1);
-history.replaceState(null, "", location.pathname);
-const button = document.getElementById("continue");
-button.disabled = !proof;
-button.onclick = async () => {{
-  button.disabled = true;
-  const transfer_token = proof;
-  proof = "";
-  try {{
-    const response = await fetch(page.action, {{method: "POST", headers: {{"Content-Type": "application/json"}},
-      body: JSON.stringify({{challenge_id: page.challenge_id, csrf: page.csrf, transfer_token}})}});
-    if (!response.ok) throw new Error();
-    const reply = await response.json();
-    location.assign(page.after || reply.url);
-  }} catch {{ document.getElementById("result").textContent = "This link could not be verified."; }}
-}};
-</script>"#)).into_response();
-        let csp = format!("default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
-        response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).map_err(crate::service::auth::internal)?);
+        let (page, transfer) = runtime
+            .magic_page(challenge, MUTATION, cookie, meta.cookie(EMAIL_TRANSFER))
+            .await?;
+        let flow = if MUTATION {
+            "identity-mutation-magic"
+        } else {
+            "email-magic"
+        };
+        let mut response = hosted_shell(&runtime, flow, &page)?;
         if let Some(transfer) = transfer {
             for path in [format!("/auth/email/confirm/{challenge}"), page.action] {
-                secure_cookie(&mut response, &runtime, EMAIL_TRANSFER, &transfer, &path, 300);
+                secure_cookie(
+                    &mut response,
+                    &runtime,
+                    EMAIL_TRANSFER,
+                    &transfer,
+                    &path,
+                    300,
+                );
             }
         }
         Ok::<_, AppError>(response)
-    }.await;
+    }
+    .await;
     let mut response = meta.reply(result);
     hosted_headers(&mut response);
     response
@@ -1166,8 +1213,14 @@ mod tests {
             .next()
             .unwrap()
             .to_owned();
+        assert_eq!(boot.headers()[header::VARY], "Accept");
         let dto = body(boot).await;
         assert_eq!(dto["session_reuse_available"], false);
+        assert_eq!(dto["project_public_id"], "prj_test");
+        assert_eq!(dto["project_name"], "Test");
+        let html = document(router, hosted.path(), &binding).await;
+        assert_eq!(html.headers()[header::VARY], "Accept");
+        assert_eq!(parse_hosted_bootstrap(html, "interaction").await, dto);
         (
             format!(
                 "/v1/projects/prj_test/auth/interactions/{}",
@@ -1455,14 +1508,65 @@ mod tests {
         Url::parse(link).unwrap()
     }
 
-    async fn parse_magic_page(response: Response) -> Value {
-        let html = to_bytes(response.into_body(), 65_536).await.unwrap();
-        let raw = std::str::from_utf8(&html)
+    async fn document(router: &Router, path: &str, cookie: &str) -> Response {
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::ACCEPT, "application/xhtml+xml, text/html; q=0.9")
+                    .header(header::COOKIE, cookie)
+                    .header("sec-fetch-mode", "navigate")
+                    .header("sec-fetch-dest", "document")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
             .unwrap()
-            .split_once("const page = ")
+    }
+
+    #[test]
+    fn accepts_explicit_nonzero_html_not_wildcard_or_disabled_html() {
+        for (accept, expected) in [
+            ("*/*", false),
+            ("application/json", false),
+            ("application/json, text/html;q=0", false),
+            ("TEXT/HTML;q=0.9, */*", true),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT, accept.parse().unwrap());
+            assert_eq!(accepts_html(&headers), expected);
+        }
+    }
+
+    async fn parse_hosted_bootstrap(response: Response, flow: &str) -> Value {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        let csp = response.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("script-src 'self';") && !csp.contains("nonce-"));
+        let html = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let html = std::str::from_utf8(&html).unwrap();
+        assert!(html.contains(&format!("name=\"owlauth-runtime-flow\" content=\"{flow}\"")));
+        let raw = html
+            .split_once("<meta name=\"owlauth-runtime-bootstrap\" content=\"")
             .unwrap()
-            .1;
-        serde_json::from_str(raw.split_once(";\n").unwrap().0).unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0;
+        serde_json::from_str(
+            &raw.replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&"),
+        )
+        .unwrap()
     }
 
     fn first_cookie_pair(response: &Response) -> String {
@@ -1515,7 +1619,7 @@ mod tests {
             get.headers()[header::CONTENT_SECURITY_POLICY]
                 .to_str()
                 .unwrap()
-                .contains("script-src 'nonce-")
+                .contains("script-src 'self';")
         );
         let transfer_cookies: Vec<_> = cookies(&get).collect();
         assert_eq!(transfer_cookies.len(), 2);
@@ -1528,7 +1632,10 @@ mod tests {
             }));
         }
         let transfer = first_cookie_pair(&get);
-        let page = parse_magic_page(get).await;
+        let page = parse_hosted_bootstrap(get, "email-magic").await;
+        assert_eq!(page["project_public_id"], "prj_test");
+        assert_eq!(page["project_name"], "Test");
+        assert_eq!(page["mutation"], false);
         assert_eq!(page["action"], action);
         let old = format!("owl_interaction={}; {transfer}", "Z".repeat(43));
         let reload = request(&router, Method::GET, link.path(), Some(&old), None).await;
@@ -1557,6 +1664,7 @@ mod tests {
         .await;
         assert_eq!(done.status(), StatusCode::OK, "{}", body(done).await);
         assert!(cookies(&done).all(|cookie| !cookie.starts_with("owl_interaction=")));
+        let browser = first_cookie_pair(&done);
         let next = Url::parse(body(done).await["url"].as_str().unwrap()).unwrap();
         let handoff = next
             .query_pairs()
@@ -1568,6 +1676,47 @@ mod tests {
         let tokens = request(&router, Method::POST, "/v1/projects/prj_test/auth/handoff/exchange", None,
             Some(json!({"application_id":"app_test","handoff_code":handoff,"pkce_verifier":"v".repeat(43)}))).await;
         assert_eq!(tokens.status(), StatusCode::OK, "{}", body(tokens).await);
+        let tokens = body(tokens).await;
+        verify_logout_bootstrap(&router, tokens["access_token"].as_str().unwrap(), &browser).await;
+    }
+
+    async fn verify_logout_bootstrap(router: &Router, access: &str, browser: &str) {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/projects/prj_test/auth/browser-logout/prepare")
+                    .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"redirect_uri":"https://app.example/cb"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::CREATED,
+            "{}",
+            body(response).await
+        );
+        let url = Url::parse(body(response).await["hosted_url"].as_str().unwrap()).unwrap();
+        let response = document(router, url.path(), browser).await;
+        assert_eq!(response.headers()[header::VARY], "Accept");
+        let bound = first_cookie_pair(&response);
+        assert!(bound.starts_with("owl_logout="));
+        let dto = parse_hosted_bootstrap(response, "browser-logout").await;
+        assert_eq!(dto["project_public_id"], "prj_test");
+        assert_eq!(dto["project_name"], "Test");
+        let id = Uuid::parse_str(dto["preparation_id"].as_str().unwrap()).unwrap();
+        assert!(
+            url.path()
+                .starts_with(&format!("/auth/browser-logout/{id}."))
+        );
+        let cookies = format!("{browser}; {bound}");
+        let response = request(router, Method::GET, url.path(), Some(&cookies), None).await;
+        assert_eq!(response.headers()[header::VARY], "Accept");
+        assert_eq!(body(response).await, dto);
     }
 
     #[tokio::test]

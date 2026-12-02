@@ -64,7 +64,7 @@ resources! {
         created_at, updated_at";
     IDENTITY: "user_identities" => "id, kind, provider_issuer AS issuer, provider_subject AS subject, created_at, primary_profile";
     SESSION: "" => "id, kind, application_id, created_at, expires_at, revoked_at";
-    INTENT: "identity_mutation_intents" => "id, kind, status, user_id, other_user_id, identity_id, expires_at";
+    INTENT: "identity_mutation_intents" => "id, kind, status, user_id, other_user_id, identity_id, expires_at, ready_at";
     ENDPOINT: "webhook_endpoints" => "id, application_id, url, event_types, status, security_revision AS revision,
         secret_generation, previous_secret_expires_at, last_test_at";
     EVENT: "webhook_events" => "id, application_id, event_type, payload, created_at";
@@ -108,6 +108,25 @@ pub(crate) async fn page(
         .await?;
     let next = page.trim(&mut rows, |row| row.1.to_string());
     Ok(json!({"items": rows.into_iter().map(|row| row.0).collect::<Vec<_>>(), "next_cursor": next}))
+}
+
+pub(crate) async fn application_providers(
+    conn: &mut PgConnection,
+    project: Uuid,
+    application: Uuid,
+) -> Result<Value, AppError> {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object('items', COALESCE((SELECT jsonb_agg(
+             jsonb_build_object('application_id', a.id, 'provider_id', m.provider_id)
+             ORDER BY m.provider_id) FROM application_provider_assignments m
+             WHERE m.project_id=a.project_id AND m.application_id=a.id), '[]'::jsonb))
+         FROM applications a WHERE a.project_id=$1 AND a.id=$2",
+    )
+    .bind(project)
+    .bind(application)
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| AppError::new(ErrorKind::NotFound, "application"))
 }
 
 /// Run a fixed resource mutation; caller checks project ownership before reaching this boundary.

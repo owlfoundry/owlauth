@@ -33,6 +33,7 @@ pub(crate) async fn run(
     config: Config,
     custom: Option<ProviderRegistrations>,
 ) -> Result<(), AppError> {
+    crate::web_assets::initialize();
     let registrations = Arc::new(
         custom
             .map_or_else(|| bundled(&config), Ok)
@@ -694,6 +695,32 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::OK);
 
+        let (st, _, assigned) = call(
+            &ctx.control,
+            Method::GET,
+            &format!("/v1/projects/{project_id}/applications/{app_id}/providers"),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{assigned}");
+        assert_eq!(
+            assigned,
+            json!({"items": [{"application_id": app_id, "provider_id": provider_id}]})
+        );
+        let (st, _, _) = call(
+            &ctx.control,
+            Method::GET,
+            &format!(
+                "/v1/projects/{}/applications/{app_id}/providers",
+                Uuid::new_v4()
+            ),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
         let (st, _, key) = call(
             &ctx.control,
             Method::POST,
@@ -725,6 +752,7 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::CREATED, "{created_intent}");
+        assert!(created_intent["intent"].get("ready_at").unwrap().is_null());
         let intent_id = created_intent["intent"]["id"].as_str().unwrap();
         let mutation_path = Url::parse(created_intent["hosted_url"].as_str().unwrap())
             .unwrap()
@@ -733,6 +761,8 @@ mod tests {
         let (st, headers, mboot) = call(&ctx.auth, Method::GET, &mutation_path, &[], None).await;
         assert_eq!(st, StatusCode::OK, "{mboot}");
         let mcookie = cookie_pair(&headers, "owl_identity_proof");
+        assert_eq!(mboot["project_public_id"], prov.project_public);
+        assert_eq!(mboot["project_name"], "Acme");
         let mcsrf = mboot["csrf"].as_str().unwrap();
         let slots = mboot["slots"].as_array().unwrap();
         assert_eq!(slots.len(), 2);
@@ -802,11 +832,53 @@ mod tests {
         .await
         .unwrap();
         assert!(persisted);
+        verify_ready_intent_reads(ctx, prov, intent_id, bob_id).await;
         let (st, _, confirmed) = call(&ctx.control, Method::POST, &confirm_path, &ctrl, None).await;
         assert_eq!(st, StatusCode::OK, "{confirmed}");
         assert_eq!(confirmed["status"], "confirmed");
 
         verify_merged_user(ctx, prov, alice_id, bob_id, &srv).await;
+    }
+
+    async fn verify_ready_intent_reads(
+        ctx: &E2eContext,
+        prov: &Provisioned,
+        intent: &str,
+        other_user: &str,
+    ) {
+        let ctrl = [("authorization", ctx.ctrl_auth.as_str())];
+        let base = format!("/v1/projects/{}/identity-mutation-intents", prov.project_id);
+        let (st, _, details) = call(
+            &ctx.control,
+            Method::GET,
+            &format!("{base}/{intent}"),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{details}");
+        assert!(details["ready_at"].is_string());
+        assert_eq!(details["status"], "pending");
+        let (st, _, page) = call(
+            &ctx.control,
+            Method::GET,
+            &format!("{base}?user_id={other_user}&limit=1"),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{page}");
+        assert_eq!(page["items"], json!([details]));
+        let (st, _, page) = call(
+            &ctx.control,
+            Method::GET,
+            &format!("{base}?user_id={}", Uuid::new_v4()),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{page}");
+        assert_eq!(page["items"], json!([]));
     }
 
     async fn verify_merged_user(

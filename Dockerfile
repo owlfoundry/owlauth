@@ -7,6 +7,7 @@ COPY crates/owlauth-types crates/owlauth-types
 COPY crates/owlauth-server/Cargo.toml crates/owlauth-server/build.rs crates/owlauth-server/README.md crates/owlauth-server/LICENSE crates/owlauth-server/
 COPY crates/owlauth-server/migrations crates/owlauth-server/migrations
 COPY crates/owlauth-server/src crates/owlauth-server/src
+COPY crates/owlauth-server/web/dist crates/owlauth-server/web/dist
 RUN cargo build --release --locked --package owlauth-server
 
 FROM debian:bookworm-slim AS runtime

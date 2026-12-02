@@ -63,7 +63,14 @@ impl Runtime {
             .collect::<Result<_, _>>()?;
         let providers = public_methods(&db::methods(&mut tx, intent.project_id, None).await?)?;
         let modes = mutation_email_modes(&mut tx, intent.project_id).await?;
+        let (project_public_id, project_name) =
+            sqlx::query_as("SELECT public_id, name FROM projects WHERE id=$1")
+                .bind(intent.project_id)
+                .fetch_one(&mut *tx)
+                .await?;
         let result = MutationBootstrap {
+            project_public_id,
+            project_name,
             intent_id: id.to_string(),
             kind: kind(&intent.kind)?,
             status: MutationStatus::Pending,

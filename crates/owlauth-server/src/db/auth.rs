@@ -27,6 +27,7 @@ use crate::{
 pub(crate) struct App {
     pub project: Uuid,
     pub project_public: String,
+    pub project_name: String,
     pub application: Uuid,
     pub application_public: String,
     pub name: String,
@@ -39,7 +40,7 @@ pub(crate) struct App {
     pub browser_ttl: i32,
 }
 
-const SCOPE: &str = "SELECT p.id AS project,p.public_id AS project_public,a.id AS application,a.public_id AS application_public,
+const SCOPE: &str = "SELECT p.id AS project,p.public_id AS project_public,p.name AS project_name,a.id AS application,a.public_id AS application_public,
     a.name,p.security_revision AS project_revision,a.security_revision AS application_revision,a.allowed_origins,a.redirect_uris,
     (p.email_enabled AND a.email_enabled AND p.email_otp_enabled) AS otp,
     (p.email_enabled AND a.email_enabled AND p.email_magic_link_enabled) AS magic,p.browser_session_ttl_seconds AS browser_ttl

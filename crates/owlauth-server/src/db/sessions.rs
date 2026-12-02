@@ -513,6 +513,7 @@ pub(crate) async fn logout(pool: &PgPool, snapshot: &RefreshSession) -> Result<(
 #[derive(FromRow)]
 pub(crate) struct LogoutPreparation {
     pub project_public: String,
+    pub project_name: String,
     pub project_id: Uuid,
     pub application_public: String,
     pub session_id: Uuid,
@@ -527,7 +528,7 @@ pub(crate) async fn logout_preparation(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<LogoutPreparation, AppError> {
-    sqlx::query_as("SELECT p.public_id AS project_public,l.project_id,a.public_id AS application_public,
+    sqlx::query_as("SELECT p.public_id AS project_public,p.name AS project_name,l.project_id,a.public_id AS application_public,
         l.application_session_id AS session_id,l.id,l.redirect_uri,l.expires_at,l.challenge_digest,l.digest_version
         FROM browser_logout_preparations l JOIN projects p ON p.id=l.project_id
         JOIN application_sessions s ON s.project_id=l.project_id AND s.id=l.application_session_id

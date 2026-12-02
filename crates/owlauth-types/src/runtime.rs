@@ -63,6 +63,8 @@ response!(LoginStartResponse {
     expires_at: String
 });
 response!(InteractionBootstrap {
+    project_public_id: String,
+    project_name: String,
     interaction_id: String, application_id: String, application_name: String,
     status: InteractionStatus, providers: Vec<PublicProvider>, email_proof_modes: Vec<EmailProofMode>,
     session_reuse_available: bool, csrf: String, expires_at: String,
@@ -133,6 +135,9 @@ response!(BrowserLogoutPreparation {
     expires_at: String
 });
 response!(BrowserLogoutBootstrap {
+    project_public_id: String,
+    project_name: String,
+    preparation_id: String,
     csrf: String,
     expires_at: String
 });
@@ -142,6 +147,8 @@ response!(MutationSlot {
     verified: bool,
 });
 response!(MutationBootstrap {
+    project_public_id: String,
+    project_name: String,
     intent_id: String, kind: MutationKind, status: MutationStatus,
     slots: Vec<MutationSlot>, providers: Vec<PublicProvider>, email_proof_modes: Vec<EmailProofMode>,
     csrf: String, expires_at: String,
@@ -190,5 +197,28 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/magic/confirm", "confirmIdentityProofMagicLink", proof, "200", MagicConfirmRequest => MutationSlotResult;
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/confirm", "confirmIdentityMutation", proof, "200", BrowserAction => MutationResult;
     );
-    api.finish("OwlAuth Runtime API")
+    let mut document = api.finish("OwlAuth Runtime API");
+    for path in [
+        "/auth/interactions/{interaction}",
+        "/auth/browser-logout/{preparation}",
+        "/auth/identity-mutations/{intent}",
+        "/auth/email/confirm/{challenge_id}",
+        "/auth/identity-mutations/email/confirm/{challenge_id}",
+    ] {
+        use utoipa::openapi::{Content, RefOr, schema::Type};
+        let response = document
+            .paths
+            .paths
+            .get_mut(path)
+            .and_then(|item| item.get.as_mut())
+            .and_then(|op| op.responses.responses.get_mut("200"));
+        let Some(RefOr::T(response)) = response else {
+            unreachable!("declared hosted GET")
+        };
+        response.content.insert(
+            "text/html".into(),
+            Content::new(Some(utoipa::openapi::Object::with_type(Type::String))),
+        );
+    }
+    document
 }

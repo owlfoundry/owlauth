@@ -6,6 +6,9 @@ target
 **/target
 **/node_modules
 **/dist
+!crates/owlauth-server/web/dist
+!crates/owlauth-server/web/dist/**
+.worktrees
 **/.venv
 **/__pycache__
 docs

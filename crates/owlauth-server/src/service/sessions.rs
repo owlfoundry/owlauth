@@ -537,7 +537,7 @@ impl Runtime {
         handle: &str,
         prior: Option<&str>,
         browser: &BrowserCookie,
-    ) -> Result<(BrowserLogoutBootstrap, Option<String>, String), AppError> {
+    ) -> Result<(BrowserLogoutBootstrap, Option<String>), AppError> {
         let (id, raw) = parse_handle(handle)?;
         let mut tx = store::read_snapshot(&self.pool).await?;
         let prep = store::logout_preparation(&mut tx, id).await?;
@@ -579,10 +579,13 @@ impl Runtime {
             (digest.version, new.clone(), Some(new))
         };
         let dto = BrowserLogoutBootstrap {
+            project_public_id: prep.project_public,
+            project_name: prep.project_name,
+            preparation_id: id.to_string(),
             csrf: self.csrf(b"browser-logout-csrf", context, version, &browser)?,
             expires_at: timestamp(prep.expires_at)?,
         };
-        Ok((dto, binding, prep.project_public))
+        Ok((dto, binding))
     }
 
     pub(crate) async fn confirm_browser_logout(

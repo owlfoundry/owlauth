@@ -131,7 +131,6 @@ pub(crate) enum BrowserCookie {
 }
 
 pub(crate) struct Bootstrap {
-    pub project: String,
     pub dto: InteractionBootstrap,
     pub binding: Option<String>,
 }
@@ -304,6 +303,8 @@ impl Runtime {
         });
         let reused = self.browser(&mut tx, app.project, browser).await?.is_some();
         let dto = InteractionBootstrap {
+            project_public_id: app.project_public,
+            project_name: app.project_name,
             interaction_id: id.to_string(),
             application_id: app.application_public,
             application_name: app.name,
@@ -315,11 +316,7 @@ impl Runtime {
             expires_at: timestamp(interaction.expires_at)?,
         };
         tx.commit().await?;
-        Ok(Bootstrap {
-            dto,
-            binding,
-            project: app.project_public,
-        })
+        Ok(Bootstrap { dto, binding })
     }
 
     pub(crate) async fn select_provider(
@@ -1362,6 +1359,9 @@ pub(crate) struct PresentedEmail<'a> {
 
 #[derive(Serialize)]
 pub(crate) struct MagicPage {
+    pub mutation: bool,
+    pub project_public_id: String,
+    pub project_name: String,
     pub action: String,
     pub csrf: String,
     pub challenge_id: String,
@@ -1377,8 +1377,8 @@ impl Runtime {
         transfer: Option<&str>,
     ) -> Result<(MagicPage, Option<String>), AppError> {
         let mut tx = self.pool.begin().await?;
-        let (project_id, project, interaction, slot): (Uuid, String, Option<Uuid>, Option<Uuid>) = sqlx::query_as(
-            "SELECT c.project_id,p.public_id,c.interaction_id,c.mutation_slot_id FROM email_challenges c JOIN projects p ON p.id=c.project_id
+        let (project_id, project, project_name, interaction, slot): (Uuid, String, String, Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+            "SELECT c.project_id,p.public_id,p.name,c.interaction_id,c.mutation_slot_id FROM email_challenges c JOIN projects p ON p.id=c.project_id
              WHERE c.id=$1 AND c.method='magic_link' AND c.expires_at>now() AND c.consumed_at IS NULL AND c.attempts<5 AND p.status='active'")
             .bind(challenge).fetch_optional(&mut *tx).await?.ok_or_else(unauthorized)?;
         let (action, csrf, after, issued) = match (mutation, interaction, slot) {
@@ -1464,6 +1464,9 @@ impl Runtime {
         tx.commit().await?;
         Ok((
             MagicPage {
+                mutation,
+                project_public_id: project,
+                project_name,
                 action,
                 csrf,
                 challenge_id: challenge.to_string(),

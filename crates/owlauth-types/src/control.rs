@@ -158,6 +158,7 @@ response!(ProviderAssignment {
     application_id: String,
     provider_id: String
 });
+response!(ProviderAssignments { items: Vec<ProviderAssignment> });
 
 request!(CreateServerKey { name: String });
 response!(ServerKey { id: String, key_id: String, name: String, display_prefix: String, created_at: String, revoked_at: Option<String>, last_used_at: Option<String> });
@@ -230,8 +231,9 @@ request!(CreateIdentityMutationIntent {
 });
 response!(IdentityMutationIntent {
     id: String, kind: MutationKind, status: MutationStatus, user_id: String,
-    other_user_id: Option<String>, identity_id: Option<String>, expires_at: String,
+    other_user_id: Option<String>, identity_id: Option<String>, expires_at: String, ready_at: Option<String>,
 });
+page!(IdentityMutationIntents, IdentityMutationIntent);
 response!(CreatedIdentityMutationIntent {
     intent: IdentityMutationIntent,
     hosted_url: String
@@ -329,6 +331,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Post project!("/providers/preflight"), "preflightProvider", key, "200", ProviderPreflight => ProviderPreflightResult;
         Get project!("/provider-egress-policy"), "getProviderEgressPolicy", key, "200", _ => ProviderEgressPolicy;
         Put project!("/provider-egress-policy"), "updateProviderEgressPolicy", key, "200", ProviderEgressPolicyUpdate => ProviderEgressPolicy;
+        Get app!("/providers"), "listApplicationProviders", key, "200", _ => ProviderAssignments;
         Put app!("/providers/{provider_id}"), "assignProvider", key, "200", _ => ProviderAssignment;
         Delete app!("/providers/{provider_id}"), "unassignProvider", key, "204", _ => _;
         Post provider!("/replace-secret"), "replaceProviderSecret", key, "200", ReplaceProviderSecret => Provider;
@@ -365,6 +368,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Get user!("/sessions"), "listUserSessions", key, "200", _ => UserSessions, PAGINATION;
         Post user!("/application-sessions/{session_id}/revoke"), "revokeApplicationSession", key, "200", _ => UserSession;
         Post user!("/browser-sessions/{session_id}/revoke"), "revokeBrowserSession", key, "200", _ => UserSession;
+        Get project!("/identity-mutation-intents"), "listIdentityMutationIntents", key, "200", _ => IdentityMutationIntents, &[("user_id", false), ("cursor", false), ("limit", false)][..];
         Post project!("/identity-mutation-intents"), "createIdentityMutationIntent", key, "201", CreateIdentityMutationIntent => CreatedIdentityMutationIntent;
         Get project!("/identity-mutation-intents/{intent_id}"), "getIdentityMutationIntent", key, "200", _ => IdentityMutationIntent;
         Post project!("/identity-mutation-intents/{intent_id}/cancel"), "cancelIdentityMutationIntent", key, "200", _ => IdentityMutationIntent;
