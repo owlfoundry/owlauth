@@ -7,6 +7,7 @@ cargo package --locked --allow-dirty --package owlauth-types --package owlauth-c
 python3 scripts/check-crate-package.py \
   crates/owlauth-types/Cargo.toml crates/owlauth-cli/Cargo.toml
 
+cargo build --locked --package owlauth-cli --bin owlauth
 binary="${CARGO_TARGET_DIR:-target}/debug/owlauth"
 if [[ -f "${binary}.exe" ]]; then binary="${binary}.exe"; fi
 "$binary" --version
