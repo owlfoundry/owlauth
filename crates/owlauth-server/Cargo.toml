@@ -8,6 +8,16 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["authentication", "identity", "self-hosted", "server"]
 categories = ["authentication", "web-programming::http-server"]
+exclude = [
+    "web/src/**",
+    "web/scripts/**",
+    "web/*.config.*",
+    "web/tsconfig*.json",
+    "web/package.json",
+    "web/.npmrc",
+    "web/.prettier*",
+    "web/README.md",
+]
 
 [features]
 default = []
