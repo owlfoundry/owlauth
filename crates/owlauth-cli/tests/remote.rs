@@ -335,7 +335,7 @@ fn problems_require_rfc9457_media_type_and_matching_status() {
             .env("TEST_OPERATOR", OPERATOR)
             .output()
             .unwrap();
-        assert!(result.stdout.is_empty());
+        assert_eq!(result.stdout, b"");
         failure(result, expected);
     }
     assert_eq!(worker.join().unwrap().len(), 7);
@@ -491,7 +491,7 @@ fn project_change_without_confirmation_prints_preview_without_authentication() {
     assert!(stderr.contains(&format!(
         "profile local, DELETE {origin}v1/projects/{PROJECT}, expected revision 4"
     )));
-    assert!(result.stdout.is_empty());
+    assert_eq!(result.stdout, b"");
     failure(result, "--yes");
     assert!(worker.join().unwrap().iter().all(
         |request| request.target == DISCOVERY && !request.headers.contains_key("authorization")
@@ -514,7 +514,7 @@ fn credential_reference_rejects_an_accidentally_passed_raw_key() {
         ])
         .output()
         .unwrap();
-    assert!(result.stdout.is_empty());
+    assert_eq!(result.stdout, b"");
     failure(result, "invalid credential environment variable name");
     assert!(!dir.path().join("profiles.json").exists());
 }

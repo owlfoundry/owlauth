@@ -201,7 +201,7 @@ fn assert_request(
         mutation.then_some("retry:1")
     );
     if expected_input.is_null() {
-        assert!(request.body.is_empty());
+        assert_eq!(request.body, b"");
         assert!(!request.headers.contains_key("content-type"));
     } else {
         assert_eq!(request.headers["content-type"], "application/json");
