@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use owlauth_key_provider::{
-    ConfigurationSecretOpener, ConfigurationSecretSealer, MaterialKind, ProviderFormatVersion,
-    ProviderId, RuntimeSigner, SigningAlgorithm, SigningKeyProvisioner,
+    ConfigurationSecretOpener, ConfigurationSecretSealer, ProviderFormatVersion, ProviderId,
+    RuntimeSigner, SigningAlgorithm, SigningKeyProvisioner,
 };
 use thiserror::Error;
 
@@ -290,37 +290,10 @@ impl ProviderRegistrations {
         Ok((selection, capability))
     }
 
-    pub(crate) fn supports_runtime_material(
-        &self,
-        provider_id: &ProviderId,
-        format_version: ProviderFormatVersion,
-        material_kind: MaterialKind,
-    ) -> bool {
-        match material_kind {
-            MaterialKind::SigningKey => {
-                self.runtime_signers.get(provider_id).is_some_and(|signer| {
-                    let capabilities = signer.capabilities();
-                    capabilities.supports_algorithm(SigningAlgorithm::Ed25519)
-                        && capabilities.format_versions().contains(format_version)
-                })
-            }
-            MaterialKind::ConfigurationSecret => self
-                .secret_openers
-                .get(provider_id)
-                .is_some_and(|opener| opener.supported_format_versions().contains(format_version)),
-        }
-    }
-
     pub(crate) fn signing_provisioners(
         &self,
     ) -> &BTreeMap<ProviderId, Arc<dyn SigningKeyProvisioner>> {
         &self.signing_provisioners
-    }
-
-    pub(crate) fn secret_sealers(
-        &self,
-    ) -> &BTreeMap<ProviderId, Arc<dyn ConfigurationSecretSealer>> {
-        &self.secret_sealers
     }
 
     pub(crate) fn runtime_signers(&self) -> &BTreeMap<ProviderId, Arc<dyn RuntimeSigner>> {

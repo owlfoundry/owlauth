@@ -23,11 +23,6 @@ const USER: &str = "/v1/projects/{project_id}/users/{user_id}";
 const PROJECTION: &str = "/v1/projects/{project_id}/applications/{application_id}/users/{user_id}";
 const INTROSPECT: &str = "/v1/projects/{project_id}/tokens/introspect";
 
-pub(super) fn router() -> Router {
-    Router::new()
-}
-
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in Wave 3 composition"))]
 pub(crate) fn full_router(service: ServerService) -> Router {
     Router::new()
         .route(USERS, get(dispatch))

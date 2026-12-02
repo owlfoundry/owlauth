@@ -29,10 +29,6 @@ pub struct PruneReport {
     pub control_idempotency_records: u64,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired in Wave 3 maintenance CLI")
-)]
 pub async fn prune(pool: &PgPool, options: PruneOptions) -> Result<PruneReport, AppError> {
     if !(1..=10_000).contains(&options.batch_size) {
         return Err(AppError::new(

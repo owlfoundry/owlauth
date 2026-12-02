@@ -468,10 +468,15 @@ impl SigningOperation {
         let (key_row, key_id) = self.key_identity();
         let status = if deleting { "revoked" } else { "active" };
         if !deleting {
-            sqlx::query("UPDATE project_signing_keys k SET status = 'verify_only',
-                    verify_until = now() + make_interval(secs => p.access_token_ttl_seconds + 60)
-                    FROM projects p WHERE k.project_id = p.id AND p.id = $1 AND k.status = 'active' AND k.id <> $2")
-                .bind(self.project_id).bind(key_row).execute(&mut **tx).await?;
+            sqlx::query(
+                "UPDATE project_signing_keys SET status = 'verify_only',
+                    verify_until = now() + interval '3660 seconds'
+                 WHERE project_id = $1 AND status = 'active' AND id <> $2",
+            )
+            .bind(self.project_id)
+            .bind(key_row)
+            .execute(&mut **tx)
+            .await?;
         }
         let handle = key.handle.into_zeroizing();
         let saved = sqlx::query("INSERT INTO project_signing_keys

@@ -905,8 +905,13 @@ impl ControlService {
             .await
             .map_err(|e| unavailable("provision signing key").with_cause(e))?;
         if delay == 0 {
-            db::execute(conn, "UPDATE project_signing_keys k SET status='verify_only',verify_until=now()+make_interval(secs=>p.access_token_ttl_seconds+60)
-                FROM projects p WHERE k.project_id=$1 AND p.id=k.project_id AND k.status='active'", args![p]).await?;
+            db::execute(
+                conn,
+                "UPDATE project_signing_keys SET status='verify_only',verify_until=now()+interval '3660 seconds'
+                 WHERE project_id=$1 AND status='active'",
+                args![p],
+            )
+            .await?;
         }
         let status = if delay == 0 { "active" } else { "pending" };
         let value = db::change(conn, db::SIGNING, "INSERT INTO project_signing_keys(project_id,id,key_id,provider_id,provider_format_version,signing_handle,public_key,status,activates_at)

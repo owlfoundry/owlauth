@@ -50,16 +50,8 @@ pub(crate) struct Config {
     pub control_url: Url,
     pub deployment_id: DeploymentId,
     pub pg: PgConfig,
-    #[allow(
-        dead_code,
-        reason = "Runtime business operations are staged for Wave 2"
-    )]
     pub runtime_root_keys: VersionedKeyRing,
     pub custody_root_keys: VersionedKeyRing,
-    #[allow(
-        dead_code,
-        reason = "Server API business operations are staged for Wave 2"
-    )]
     pub server_key_digest_keys: VersionedKeyRing,
     pub control_api_key: Option<ControlApiKey>,
     pub request_timeout: Duration,
@@ -136,7 +128,7 @@ impl Config {
         Self::load(|key| env::var(key).ok())
     }
 
-    fn load(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+    pub(crate) fn load(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let read = |key| get(key).filter(|x| !x.is_empty());
         let required = |key| {
             read(key).ok_or(ConfigError {

@@ -32,25 +32,6 @@ struct ControlState {
     capabilities: Vec<String>,
 }
 
-pub(crate) fn router(
-    pool: PgPool,
-    key: ControlApiKey,
-    descriptor: ServiceDescriptor,
-    timeout: Duration,
-) -> Router {
-    super::shell(
-        base(ControlState {
-            pool,
-            key,
-            descriptor,
-            capabilities: base_capabilities(),
-        }),
-        true,
-        timeout,
-    )
-}
-
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in Wave 3 composition"))]
 pub(crate) fn full_router(
     service: ControlService,
     key: ControlApiKey,

@@ -2,28 +2,17 @@
 
 mod composition;
 mod config;
-#[allow(
-    dead_code,
-    reason = "Wave 2 consumes the staged cryptography primitives and provider registries"
-)]
 mod crypto;
 mod db;
-#[allow(
-    dead_code,
-    reason = "Wave 2 HTTP handlers construct the remaining error kinds"
-)]
 mod error;
 mod http;
 mod maintenance;
-#[allow(
-    dead_code,
-    reason = "Wave 2 implements the external adapters and consumes their guard"
-)]
 mod providers;
 mod service;
 mod workers;
 
 pub use crypto::providers::{ActiveProvider, ProviderCompositionError, ProviderRegistrations};
+pub use maintenance::{PruneOptions, PruneReport};
 
 /// Loads environment configuration and serves the enabled listeners with software custody.
 ///
@@ -55,4 +44,19 @@ pub async fn run_with_providers_from_env(
             error.log();
             Box::new(error) as _
         })
+}
+
+/// Runs one bounded retention-pruning pass against the configured `PostgreSQL` authority.
+///
+/// # Errors
+/// Fails on invalid configuration, invalid batch size, incompatible `PostgreSQL` history, or
+/// database errors.
+pub async fn run_prune_from_env(
+    options: PruneOptions,
+) -> Result<PruneReport, Box<dyn std::error::Error + Send + Sync>> {
+    let config = config::Config::from_env()?;
+    composition::prune(config, options).await.map_err(|error| {
+        error.log();
+        Box::new(error) as _
+    })
 }

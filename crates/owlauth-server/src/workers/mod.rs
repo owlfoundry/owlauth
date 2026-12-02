@@ -32,7 +32,6 @@ pub(crate) struct WorkerConfig {
 }
 
 /// Starts only the workers whose serving roles are present. Join the returned tasks after shutdown.
-#[expect(dead_code, reason = "wired in Wave 3 composition")]
 pub(crate) fn spawn(config: WorkerConfig, shutdown: watch::Receiver<bool>) -> Vec<JoinHandle<()>> {
     let WorkerConfig {
         runtime,

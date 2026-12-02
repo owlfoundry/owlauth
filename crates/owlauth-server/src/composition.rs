@@ -3,7 +3,8 @@ use std::{net::SocketAddr, sync::Arc};
 use axum::Router;
 use owlauth_key_provider::{ProviderFormatVersion, ProviderId};
 use owlauth_types::control::ServiceDescriptor;
-use tokio::net::TcpListener;
+use sqlx::PgPool;
+use tokio::{net::TcpListener, sync::watch};
 
 use crate::{
     ActiveProvider, ProviderCompositionError, ProviderRegistrations,
@@ -11,24 +12,35 @@ use crate::{
     crypto::SoftwareCustodyProvider,
     db::{
         migrate::{MigrationMode, migrate},
-        pool::DatabasePools,
+        pool::{DatabasePools, connect_pool},
     },
     error::{AppError, ErrorKind},
     http,
-    providers::egress::EgressGuard,
+    maintenance::{self, PruneOptions, PruneReport},
+    providers::{
+        Clock, MailTransport, SystemClock, UpstreamProviderClient, egress::EgressGuard,
+        oidc::UpstreamRouter, smtp::SmtpTransport,
+    },
+    service::{
+        auth::Runtime,
+        control::ControlService,
+        server_api::{EmailData, ServerService},
+    },
+    workers::{self, WorkerConfig},
 };
 
 pub(crate) async fn run(
     config: Config,
     custom: Option<ProviderRegistrations>,
 ) -> Result<(), AppError> {
-    let registrations = custom
-        .map_or_else(|| bundled(&config), Ok)
-        .map_err(provider_error)?;
+    let registrations = Arc::new(
+        custom
+            .map_or_else(|| bundled(&config), Ok)
+            .map_err(provider_error)?,
+    );
     registrations
         .validate_for_mode(config.mode)
         .map_err(provider_error)?;
-    // Validate common TLS/DNS configuration before serving. Adapters are attached in Wave 2.
     let extra_ca = config
         .egress_ca_path
         .as_ref()
@@ -37,11 +49,79 @@ pub(crate) async fn run(
         .map_err(|cause| {
             AppError::new(ErrorKind::Invalid, "read egress CA file").with_cause(cause)
         })?;
-    let _egress = EgressGuard::new(
+    let egress = EgressGuard::new(
         config.egress_timeout,
         extra_ca.as_deref(),
         config.allow_http_loopback_providers,
     )?;
+    prepare_database(&config).await?;
+    let pools = DatabasePools::connect(&config.pg).await?;
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let upstream: Arc<dyn UpstreamProviderClient> =
+        Arc::new(UpstreamRouter::new(egress.clone(), clock.clone()));
+    let mail: Arc<dyn MailTransport> =
+        Arc::new(SmtpTransport::new(egress.clone(), config.egress_timeout));
+    let runtime_worker_pool = pools.runtime.clone();
+    let control_worker_pool = pools.control.clone();
+    let auth = bind_auth(
+        &config,
+        pools.runtime,
+        pools.server,
+        clock,
+        upstream.clone(),
+        registrations.clone(),
+    )
+    .await?;
+    let control = bind_control(
+        &config,
+        pools.control,
+        registrations.clone(),
+        upstream,
+        mail,
+    )
+    .await?;
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let signal_tx = shutdown_tx.clone();
+    tokio::spawn(async move {
+        shutdown().await;
+        let _ = signal_tx.send(true);
+    });
+    let worker_handles = workers::spawn(
+        WorkerConfig {
+            runtime: runtime_worker_pool,
+            control: control_worker_pool,
+            deployment: config.deployment_id.clone(),
+            runtime_root_keys: config.runtime_root_keys.clone(),
+            registrations,
+            egress,
+            egress_timeout: config.egress_timeout,
+        },
+        shutdown_rx.clone(),
+    );
+    tracing::info!(
+        mode = ?config.mode,
+        auth_url = %config.auth_url,
+        control_url = %config.control_url,
+        mcp_enabled = config.control_mcp_enabled,
+        workers = worker_handles.len(),
+        "OwlAuth listeners ready"
+    );
+    let served = tokio::try_join!(
+        serve(auth, shutdown_rx.clone()),
+        serve(control, shutdown_rx),
+    );
+    let _ = shutdown_tx.send(true);
+    for handle in worker_handles {
+        if let Err(error) = handle.await {
+            tracing::error!(?error, "background worker terminated unexpectedly");
+        }
+    }
+    served?;
+    Ok(())
+}
+
+async fn prepare_database(config: &Config) -> Result<(), AppError> {
     let mut limits = config.pg.limits;
     limits.statement = config.pg.migration_statement_timeout;
     if let Some(options) = &config.pg.migration {
@@ -54,43 +134,99 @@ pub(crate) async fn run(
     {
         migrate(options, config.pg.limits, MigrationMode::Verify).await?;
     }
-    let pools = DatabasePools::connect(&config.pg).await?;
-    let auth = match (pools.runtime, pools.server) {
-        (Some(runtime), Some(server)) => {
-            let listener = bind(config.auth_listen).await?;
-            Some((
-                listener,
-                http::runtime::router(runtime, server, config.request_timeout),
-            ))
-        }
-        _ => None,
-    };
-    let control = match (pools.control, config.control_api_key) {
-        (Some(control), Some(key)) => {
-            let listener = bind(config.control_listen).await?;
-            let descriptor = ServiceDescriptor {
-                schema_version: "1".into(),
-                product: "owlauth-server".into(),
-                instance_id: config.deployment_id.as_str().into(),
-                api_base_url: config
-                    .control_url
-                    .join("v1/")
-                    .expect("validated Control origin")
-                    .to_string(),
-                api_versions: vec!["v1".into()],
-                credential_class: "operator-api-key".into(),
-                mcp_url: None,
-            };
-            Some((
-                listener,
-                http::control::router(control, key, descriptor, config.request_timeout),
-            ))
-        }
-        _ => None,
-    };
-    tracing::info!(mode = ?config.mode, auth_url = %config.auth_url, control_url = %config.control_url, mcp_requested = config.control_mcp_enabled, "OwlAuth listeners ready");
-    tokio::try_join!(serve(auth), serve(control))?;
     Ok(())
+}
+
+async fn bind_auth(
+    config: &Config,
+    runtime: Option<PgPool>,
+    server: Option<PgPool>,
+    clock: Arc<dyn Clock>,
+    upstream: Arc<dyn UpstreamProviderClient>,
+    custody: Arc<ProviderRegistrations>,
+) -> Result<Option<(TcpListener, Router)>, AppError> {
+    let (Some(runtime_pool), Some(server_pool)) = (runtime, server) else {
+        return Ok(None);
+    };
+    let listener = bind(config.auth_listen).await?;
+    let runtime = Runtime {
+        pool: runtime_pool,
+        keys: config.runtime_root_keys.clone(),
+        clock,
+        upstream,
+        custody,
+        deployment: config.deployment_id.clone(),
+        origin: config.auth_url.clone(),
+    };
+    let server = ServerService {
+        pool: server_pool,
+        key_ring: config.server_key_digest_keys.clone(),
+        email: EmailData(config.runtime_root_keys.clone()),
+        auth_url: config.auth_url.clone(),
+    };
+    Ok(Some((
+        listener,
+        http::runtime::full_router(runtime, server, config.request_timeout),
+    )))
+}
+
+async fn bind_control(
+    config: &Config,
+    control: Option<PgPool>,
+    registrations: Arc<ProviderRegistrations>,
+    upstream: Arc<dyn UpstreamProviderClient>,
+    mail: Arc<dyn MailTransport>,
+) -> Result<Option<(TcpListener, Router)>, AppError> {
+    let (Some(control_pool), Some(key)) = (control, config.control_api_key.clone()) else {
+        return Ok(None);
+    };
+    let listener = bind(config.control_listen).await?;
+    let descriptor = ServiceDescriptor {
+        schema_version: "1".into(),
+        product: "owlauth-server".into(),
+        instance_id: config.deployment_id.as_str().into(),
+        api_base_url: config
+            .control_url
+            .join("v1/")
+            .expect("validated Control origin")
+            .to_string(),
+        api_versions: vec!["v1".into()],
+        credential_class: "operator-api-key".into(),
+        mcp_url: None,
+    };
+    let service = ControlService {
+        pool: control_pool,
+        registrations,
+        deployment_id: config.deployment_id.clone(),
+        auth_url: config.auth_url.clone(),
+        server_keys: config.server_key_digest_keys.clone(),
+        email: EmailData(config.runtime_root_keys.clone()),
+        upstream,
+        mail,
+    };
+    Ok(Some((
+        listener,
+        http::control::full_router(
+            service,
+            key,
+            descriptor,
+            &config.control_url,
+            config.control_mcp_enabled,
+            config.request_timeout,
+        ),
+    )))
+}
+
+pub(crate) async fn prune(config: Config, options: PruneOptions) -> Result<PruneReport, AppError> {
+    let db = config
+        .pg
+        .control
+        .as_ref()
+        .or(config.pg.runtime.as_ref())
+        .ok_or_else(|| AppError::new(ErrorKind::Invalid, "maintenance requires a database URL"))?;
+    migrate(db, config.pg.limits, MigrationMode::Verify).await?;
+    let pool = connect_pool(db, 1, config.pg.limits, "owlauth-maintenance").await?;
+    maintenance::prune(&pool, options).await
 }
 
 async fn bind(address: SocketAddr) -> Result<TcpListener, AppError> {
@@ -99,10 +235,15 @@ async fn bind(address: SocketAddr) -> Result<TcpListener, AppError> {
         .map_err(|cause| AppError::new(ErrorKind::Unavailable, "bind listener").with_cause(cause))
 }
 
-async fn serve(listener: Option<(TcpListener, Router)>) -> Result<(), AppError> {
+async fn serve(
+    listener: Option<(TcpListener, Router)>,
+    mut shutdown: watch::Receiver<bool>,
+) -> Result<(), AppError> {
     if let Some((listener, router)) = listener {
         axum::serve(listener, router)
-            .with_graceful_shutdown(shutdown())
+            .with_graceful_shutdown(async move {
+                let _ = shutdown.wait_for(|done| *done).await;
+            })
             .await
             .map_err(|cause| {
                 AppError::new(ErrorKind::Unavailable, "serve listener").with_cause(cause)
@@ -133,6 +274,8 @@ fn bundled(config: &Config) -> Result<ProviderRegistrations, ProviderComposition
     let mut registry = ProviderRegistrations::new();
     if config.mode.has_auth() {
         registry.register_runtime_signer(id.clone(), provider.clone())?;
+    }
+    if config.mode.has_auth() || config.mode.has_control() {
         registry.register_secret_opener(id.clone(), provider.clone())?;
     }
     if config.mode.has_control() {
@@ -148,4 +291,710 @@ fn provider_error(cause: ProviderCompositionError) -> AppError {
     AppError::new(ErrorKind::Invalid, "compose custody providers")
         .with_detail(cause.to_string())
         .with_cause(cause)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use async_trait::async_trait;
+    use axum::{
+        Router,
+        body::{Body, to_bytes},
+        http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
+    };
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use hmac::{Hmac, KeyInit, Mac};
+    use owlauth_types::control::{ProviderKind, ServiceDescriptor};
+    use serde_json::{Value, json};
+    use sha2::{Digest as _, Sha256};
+    use tower::ServiceExt as _;
+    use url::Url;
+
+    use super::*;
+    use crate::{
+        db::outbox,
+        providers::{
+            MailOutcome, SmtpTarget, UpstreamAuthRequest, UpstreamIdentity, UpstreamProof,
+            WebhookOutcome, WebhookTransport, egress::EgressPolicy,
+        },
+        service::webhooks,
+    };
+
+    struct E2eUpstream;
+
+    #[async_trait]
+    impl UpstreamProviderClient for E2eUpstream {
+        async fn preflight(
+            &self,
+            _: ProviderKind,
+            _: &Url,
+            _: &EgressPolicy,
+        ) -> Result<(), AppError> {
+            Ok(())
+        }
+
+        async fn authorization_url(
+            &self,
+            request: UpstreamAuthRequest,
+            _: &EgressPolicy,
+        ) -> Result<Url, AppError> {
+            let mut url = Url::parse("https://upstream.example/authorize").unwrap();
+            url.query_pairs_mut()
+                .append_pair("state", &request.state)
+                .append_pair("client_id", &request.client_id);
+            Ok(url)
+        }
+
+        async fn verify(
+            &self,
+            proof: UpstreamProof,
+            _: &EgressPolicy,
+        ) -> Result<UpstreamIdentity, AppError> {
+            assert_eq!(proof.client_secret.as_str(), "provider-client-secret");
+            let (subject, name, email) = match proof.code.as_str() {
+                "code-alice" => ("gh-alice", "Alice", "alice@example.com"),
+                "code-bob" => ("gh-bob", "Bob", "bob@example.com"),
+                other => panic!("unexpected mock auth code: {other}"),
+            };
+            Ok(UpstreamIdentity {
+                issuer: "https://github.com".into(),
+                subject: subject.into(),
+                name: Some(name.into()),
+                avatar_url: None,
+                locale: Some("en-US".into()),
+                verified_email: Some(email.into()),
+            })
+        }
+    }
+
+    struct E2eMail;
+
+    #[async_trait]
+    impl MailTransport for E2eMail {
+        async fn send(
+            &self,
+            _: SmtpTarget,
+            _: lettre::Message,
+            _: &EgressPolicy,
+        ) -> Result<MailOutcome, AppError> {
+            Ok(MailOutcome::Sent)
+        }
+    }
+
+    #[derive(Default)]
+    struct CapturedWebhook(Mutex<Vec<(HeaderMap, Vec<u8>)>>);
+
+    #[async_trait]
+    impl WebhookTransport for CapturedWebhook {
+        async fn deliver(
+            &self,
+            _: Url,
+            headers: reqwest::header::HeaderMap,
+            body: Vec<u8>,
+            _: &EgressPolicy,
+        ) -> Result<WebhookOutcome, AppError> {
+            self.0.lock().unwrap().push((headers, body));
+            Ok(WebhookOutcome::Delivered(200))
+        }
+    }
+
+    async fn call(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> (StatusCode, HeaderMap, Value) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let body = match body {
+            Some(value) => {
+                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                Body::from(value.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = router
+            .clone()
+            .oneshot(builder.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let json = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        };
+        (status, headers, json)
+    }
+
+    fn cookie_pair(headers: &HeaderMap, name: &str) -> String {
+        headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .filter_map(|raw| raw.split(';').next())
+            .find(|pair| pair.starts_with(&format!("{name}=")))
+            .expect("expected cookie")
+            .to_owned()
+    }
+
+    fn query_param(url: &str, key: &str) -> String {
+        Url::parse(url)
+            .unwrap()
+            .query_pairs()
+            .find_map(|(k, v)| (k == key).then(|| v.into_owned()))
+            .expect("expected query parameter")
+    }
+
+    async fn sign_in_github(
+        auth: &Router,
+        project_public: &str,
+        app_public: &str,
+        publishable_key: &str,
+        code: &str,
+    ) -> Value {
+        let verifier = "v".repeat(48);
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let (status, _, started) = call(
+            auth,
+            Method::POST,
+            &format!("/v1/projects/{project_public}/auth/login/start"),
+            &[("origin", "https://app.example")],
+            Some(json!({
+                "application_id": app_public,
+                "publishable_key": publishable_key,
+                "redirect_uri": "https://app.example/callback",
+                "state": "client-state",
+                "pkce_challenge": challenge,
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{started}");
+        let hosted_path = Url::parse(started["hosted_url"].as_str().unwrap())
+            .unwrap()
+            .path()
+            .to_owned();
+        let (status, headers, boot) = call(auth, Method::GET, &hosted_path, &[], None).await;
+        assert_eq!(status, StatusCode::OK, "{boot}");
+        let cookie = cookie_pair(&headers, "owl_interaction");
+        let interaction = boot["interaction_id"].as_str().unwrap();
+        let csrf = boot["csrf"].as_str().unwrap();
+        let (status, _, nav) = call(
+            auth,
+            Method::POST,
+            &format!("/v1/projects/{project_public}/auth/interactions/{interaction}/provider"),
+            &[
+                ("origin", "https://auth.example"),
+                ("sec-fetch-site", "same-origin"),
+                ("cookie", &cookie),
+            ],
+            Some(json!({"provider_key": "github", "csrf": csrf})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{nav}");
+        let state = query_param(nav["url"].as_str().unwrap(), "state");
+        let (status, headers, _) = call(
+            auth,
+            Method::GET,
+            &format!("/projects/{project_public}/auth/callback/github?state={state}&code={code}"),
+            &[("cookie", &cookie)],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let handoff = query_param(headers[header::LOCATION].to_str().unwrap(), "handoff_code");
+        let (status, _, tokens) = call(
+            auth,
+            Method::POST,
+            &format!("/v1/projects/{project_public}/auth/handoff/exchange"),
+            &[("origin", "https://app.example")],
+            Some(json!({
+                "application_id": app_public,
+                "handoff_code": handoff,
+                "pkce_verifier": verifier,
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{tokens}");
+        tokens
+    }
+
+    struct E2eContext {
+        pool: PgPool,
+        auth: Router,
+        control: Router,
+        ctrl_auth: String,
+        registrations: Arc<ProviderRegistrations>,
+        deployment: owlauth_key_provider::DeploymentId,
+    }
+
+    struct Provisioned {
+        project_id: String,
+        project_public: String,
+        app_id: String,
+        app_public: String,
+        publishable_key: String,
+        server_auth: String,
+    }
+
+    fn build_e2e_context(pool: PgPool) -> E2eContext {
+        let operator = format!("owl_ctrl_v1_{}", URL_SAFE_NO_PAD.encode([4; 32]));
+        let env: HashMap<String, String> = HashMap::from([
+            ("OWLAUTH_MODE".into(), "all".into()),
+            ("OWLAUTH_AUTH_URL".into(), "https://auth.example".into()),
+            (
+                "OWLAUTH_CONTROL_URL".into(),
+                "https://control.example".into(),
+            ),
+            ("OWLAUTH_DEPLOYMENT_ID".into(), "e2e-deployment".into()),
+            (
+                "OWLAUTH_DATABASE_URL".into(),
+                "postgres://u:p@127.0.0.1:5432/db".into(),
+            ),
+            (
+                "OWLAUTH_RUNTIME_ROOT_KEYS".into(),
+                format!("1:{}", URL_SAFE_NO_PAD.encode([1; 32])),
+            ),
+            (
+                "OWLAUTH_CUSTODY_ROOT_KEYS".into(),
+                format!("1:{}", URL_SAFE_NO_PAD.encode([2; 32])),
+            ),
+            (
+                "OWLAUTH_SERVER_KEY_DIGEST_KEYS".into(),
+                format!("1:{}", URL_SAFE_NO_PAD.encode([3; 32])),
+            ),
+            ("OWLAUTH_CONTROL_API_KEY".into(), operator.clone()),
+        ]);
+        let config = Config::load(|key| env.get(key).cloned()).unwrap();
+        let registrations = Arc::new(bundled(&config).unwrap());
+        registrations.validate_for_mode(config.mode).unwrap();
+        let upstream: Arc<dyn UpstreamProviderClient> = Arc::new(E2eUpstream);
+        let auth = http::runtime::full_router(
+            Runtime {
+                pool: pool.clone(),
+                keys: config.runtime_root_keys.clone(),
+                clock: Arc::new(SystemClock),
+                upstream: upstream.clone(),
+                custody: registrations.clone(),
+                deployment: config.deployment_id.clone(),
+                origin: config.auth_url.clone(),
+            },
+            ServerService {
+                pool: pool.clone(),
+                key_ring: config.server_key_digest_keys.clone(),
+                email: EmailData(config.runtime_root_keys.clone()),
+                auth_url: config.auth_url.clone(),
+            },
+            Duration::from_secs(5),
+        );
+        let control = http::control::full_router(
+            ControlService {
+                pool: pool.clone(),
+                registrations: registrations.clone(),
+                deployment_id: config.deployment_id.clone(),
+                auth_url: config.auth_url.clone(),
+                server_keys: config.server_key_digest_keys.clone(),
+                email: EmailData(config.runtime_root_keys.clone()),
+                upstream,
+                mail: Arc::new(E2eMail),
+            },
+            config.control_api_key.clone().unwrap(),
+            ServiceDescriptor {
+                schema_version: "1".into(),
+                product: "owlauth-server".into(),
+                instance_id: config.deployment_id.as_str().into(),
+                api_base_url: "https://control.example/v1/".into(),
+                api_versions: vec!["v1".into()],
+                credential_class: "operator-api-key".into(),
+                mcp_url: None,
+            },
+            &config.control_url,
+            false,
+            Duration::from_secs(5),
+        );
+        E2eContext {
+            pool,
+            auth,
+            control,
+            ctrl_auth: format!("Bearer {operator}"),
+            registrations,
+            deployment: config.deployment_id,
+        }
+    }
+
+    async fn provision_project(ctx: &E2eContext) -> Provisioned {
+        let ctrl = [("authorization", ctx.ctrl_auth.as_str())];
+        let (st, _, project) = call(
+            &ctx.control,
+            Method::POST,
+            "/v1/projects",
+            &ctrl,
+            Some(json!({"name": "Acme"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "{project}");
+        let project_id = project["id"].as_str().unwrap().to_owned();
+        let project_public = project["public_id"].as_str().unwrap().to_owned();
+
+        let (st, _, app) = call(
+            &ctx.control,
+            Method::POST,
+            &format!("/v1/projects/{project_id}/applications"),
+            &ctrl,
+            Some(json!({
+                "name": "Web",
+                "allowed_origins": ["https://app.example"],
+                "redirect_uris": ["https://app.example/callback"],
+                "projection_fields": ["display_name", "verified_email"],
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "{app}");
+        let app_id = app["id"].as_str().unwrap().to_owned();
+        let app_public = app["public_id"].as_str().unwrap().to_owned();
+        let publishable_key = app["publishable_keys"][0].as_str().unwrap().to_owned();
+
+        let (st, _, provider) = call(
+            &ctx.control,
+            Method::POST,
+            &format!("/v1/projects/{project_id}/providers"),
+            &ctrl,
+            Some(json!({
+                "key": "github",
+                "kind": "github",
+                "display_name": "GitHub",
+                "issuer": "https://github.com",
+                "client_id": "gh-client",
+                "client_secret": "provider-client-secret",
+                "scopes": ["read:user", "user:email"],
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "{provider}");
+        let provider_id = provider["id"].as_str().unwrap();
+        let (st, _, _) = call(
+            &ctx.control,
+            Method::PUT,
+            &format!("/v1/projects/{project_id}/applications/{app_id}/providers/{provider_id}"),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        let (st, _, key) = call(
+            &ctx.control,
+            Method::POST,
+            &format!("/v1/projects/{project_id}/server-keys"),
+            &ctrl,
+            Some(json!({"name": "backend"})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "{key}");
+        Provisioned {
+            project_id,
+            project_public,
+            app_id,
+            app_public,
+            publishable_key,
+            server_auth: format!("Bearer {}", key["credential"].as_str().unwrap()),
+        }
+    }
+
+    async fn verify_merge_flow(ctx: &E2eContext, prov: &Provisioned, alice_id: &str, bob_id: &str) {
+        let ctrl = [("authorization", ctx.ctrl_auth.as_str())];
+        let srv = [("authorization", prov.server_auth.as_str())];
+        let (st, _, created_intent) = call(
+            &ctx.control,
+            Method::POST,
+            &format!("/v1/projects/{}/identity-mutation-intents", prov.project_id),
+            &ctrl,
+            Some(json!({"kind": "merge", "user_id": alice_id, "other_user_id": bob_id})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "{created_intent}");
+        let intent_id = created_intent["intent"]["id"].as_str().unwrap();
+        let mutation_path = Url::parse(created_intent["hosted_url"].as_str().unwrap())
+            .unwrap()
+            .path()
+            .to_owned();
+        let (st, headers, mboot) = call(&ctx.auth, Method::GET, &mutation_path, &[], None).await;
+        assert_eq!(st, StatusCode::OK, "{mboot}");
+        let mcookie = cookie_pair(&headers, "owl_identity_proof");
+        let mcsrf = mboot["csrf"].as_str().unwrap();
+        let slots = mboot["slots"].as_array().unwrap();
+        assert_eq!(slots.len(), 2);
+        for (slot, code) in [
+            (slots[0]["id"].as_str().unwrap(), "code-alice"),
+            (slots[1]["id"].as_str().unwrap(), "code-bob"),
+        ] {
+            let (st, _, nav) = call(
+                &ctx.auth,
+                Method::POST,
+                &format!(
+                    "/v1/projects/{}/auth/identity-mutations/{intent_id}/slots/{slot}/provider",
+                    prov.project_public
+                ),
+                &[
+                    ("origin", "https://auth.example"),
+                    ("sec-fetch-site", "same-origin"),
+                    ("cookie", &mcookie),
+                ],
+                Some(json!({"provider_key": "github", "csrf": mcsrf})),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{nav}");
+            let state = query_param(nav["url"].as_str().unwrap(), "state");
+            let (st, _, _) = call(
+                &ctx.auth,
+                Method::GET,
+                &format!(
+                    "/projects/{}/auth/callback/github?state={state}&code={code}",
+                    prov.project_public
+                ),
+                &[("cookie", &mcookie)],
+                None,
+            )
+            .await;
+            assert_eq!(st, StatusCode::SEE_OTHER);
+        }
+        let (st, _, ready) = call(
+            &ctx.auth,
+            Method::POST,
+            &format!(
+                "/v1/projects/{}/auth/identity-mutations/{intent_id}/confirm",
+                prov.project_public
+            ),
+            &[
+                ("origin", "https://auth.example"),
+                ("sec-fetch-site", "same-origin"),
+                ("cookie", &mcookie),
+            ],
+            Some(json!({"csrf": mcsrf})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{ready}");
+        assert_eq!(ready["status"], "pending");
+
+        let (st, _, confirmed) = call(
+            &ctx.control,
+            Method::POST,
+            &format!(
+                "/v1/projects/{}/identity-mutation-intents/{intent_id}/confirm",
+                prov.project_id
+            ),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{confirmed}");
+        assert_eq!(confirmed["status"], "confirmed");
+
+        let (st, _, merged_bob) = call(
+            &ctx.auth,
+            Method::GET,
+            &format!("/v1/projects/{}/users/{bob_id}", prov.project_id),
+            &srv,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{merged_bob}");
+        assert_eq!(merged_bob["status"], "merged");
+        assert_eq!(merged_bob["merged_into_user_id"], alice_id);
+    }
+
+    async fn verify_webhook_flow(ctx: &E2eContext, prov: &Provisioned) {
+        let ctrl = [("authorization", ctx.ctrl_auth.as_str())];
+        let (st, _, created_wh) = call(
+            &ctx.control,
+            Method::POST,
+            &format!(
+                "/v1/projects/{}/applications/{}/webhook-endpoints",
+                prov.project_id, prov.app_id
+            ),
+            &ctrl,
+            Some(json!({
+                "url": "https://webhook.example/hook",
+                "event_types": ["user.projection.created"],
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "{created_wh}");
+        let wh_id = created_wh["endpoint"]["id"].as_str().unwrap();
+        let wh_secret = created_wh["secret"].as_str().unwrap();
+        let (st, _, test_del) = call(
+            &ctx.control,
+            Method::POST,
+            &format!(
+                "/v1/projects/{}/applications/{}/webhook-endpoints/{wh_id}/test",
+                prov.project_id, prov.app_id
+            ),
+            &ctrl,
+            Some(json!({"expected_revision": 1})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{test_del}");
+
+        let claim = outbox::claim_webhook(&ctx.pool)
+            .await
+            .unwrap()
+            .expect("claimed webhook.test");
+        let receiver = CapturedWebhook::default();
+        webhooks::deliver(
+            &ctx.pool,
+            &claim,
+            &ctx.registrations,
+            &ctx.deployment,
+            &receiver,
+        )
+        .await
+        .unwrap();
+        let (wh_headers, wh_body) = {
+            let mut delivered = receiver.0.lock().unwrap();
+            assert_eq!(delivered.len(), 1);
+            delivered.pop().unwrap()
+        };
+        let ts = wh_headers["owlauth-webhook-timestamp"].to_str().unwrap();
+        let mut mac = Hmac::<Sha256>::new_from_slice(wh_secret.as_bytes()).unwrap();
+        mac.update(ts.as_bytes());
+        mac.update(b".");
+        mac.update(&wh_body);
+        let expected_sig = format!(
+            "v1={}",
+            mac.finalize()
+                .into_bytes()
+                .iter()
+                .fold(String::new(), |mut acc, b| {
+                    use std::fmt::Write;
+                    let _ = write!(acc, "{b:02x}");
+                    acc
+                })
+        );
+        assert_eq!(
+            wh_headers["owlauth-webhook-signature"],
+            HeaderValue::from_str(&expected_sig).unwrap()
+        );
+
+        let (st, _, wh_after) = call(
+            &ctx.control,
+            Method::GET,
+            &format!(
+                "/v1/projects/{}/applications/{}/webhook-endpoints/{wh_id}",
+                prov.project_id, prov.app_id
+            ),
+            &ctrl,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{wh_after}");
+        assert!(wh_after["last_test_at"].is_string());
+    }
+
+    #[tokio::test]
+    async fn full_cross_track_control_runtime_server_mutation_and_webhook_flow() {
+        let Some((_container, pool)) = outbox::tests::postgres().await else {
+            return;
+        };
+        let ctx = build_e2e_context(pool);
+        let prov = provision_project(&ctx).await;
+
+        let alice_tokens = sign_in_github(
+            &ctx.auth,
+            &prov.project_public,
+            &prov.app_public,
+            &prov.publishable_key,
+            "code-alice",
+        )
+        .await;
+        let bob_tokens = sign_in_github(
+            &ctx.auth,
+            &prov.project_public,
+            &prov.app_public,
+            &prov.publishable_key,
+            "code-bob",
+        )
+        .await;
+
+        let alice_bearer = format!("Bearer {}", alice_tokens["access_token"].as_str().unwrap());
+        let (st, _, me) = call(
+            &ctx.auth,
+            Method::GET,
+            &format!("/v1/projects/{}/auth/users/me", prov.project_public),
+            &[
+                ("authorization", &alice_bearer),
+                ("origin", "https://app.example"),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{me}");
+        let alice_id = me["user_id"].as_str().unwrap().to_owned();
+        assert_eq!(me["projection"]["display_name"], "Alice");
+        assert_eq!(me["projection"]["verified_email"], "alice@example.com");
+
+        let bob_bearer = format!("Bearer {}", bob_tokens["access_token"].as_str().unwrap());
+        let (st, _, bob_me) = call(
+            &ctx.auth,
+            Method::GET,
+            &format!("/v1/projects/{}/auth/users/me", prov.project_public),
+            &[
+                ("authorization", &bob_bearer),
+                ("origin", "https://app.example"),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{bob_me}");
+        let bob_id = bob_me["user_id"].as_str().unwrap().to_owned();
+
+        let srv = [("authorization", prov.server_auth.as_str())];
+        let (st, _, intro) = call(
+            &ctx.auth,
+            Method::POST,
+            &format!("/v1/projects/{}/tokens/introspect", prov.project_id),
+            &srv,
+            Some(json!({
+                "token": alice_tokens["access_token"],
+                "expected_application_id": prov.app_public,
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{intro}");
+        assert_eq!(intro["status"], "active", "{intro}");
+        assert_eq!(intro["user_id"], alice_id);
+        assert_eq!(intro["application_id"], prov.app_id);
+
+        let (st, _, projection) = call(
+            &ctx.auth,
+            Method::GET,
+            &format!(
+                "/v1/projects/{}/applications/{}/users/{alice_id}",
+                prov.project_id, prov.app_id
+            ),
+            &srv,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{projection}");
+        assert_eq!(projection["verified_email"], "alice@example.com");
+
+        verify_merge_flow(&ctx, &prov, &alice_id, &bob_id).await;
+        verify_webhook_flow(&ctx, &prov).await;
+
+        let report = maintenance::prune(&ctx.pool, PruneOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(report.auth_interactions, 0);
+        assert_eq!(report.identity_mutation_intents, 0);
+    }
 }

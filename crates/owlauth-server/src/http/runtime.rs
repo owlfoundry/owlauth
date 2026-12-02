@@ -9,14 +9,6 @@ struct AuthReadiness {
     server: PgPool,
 }
 
-pub(crate) fn router(runtime: PgPool, server: PgPool, timeout: Duration) -> Router {
-    let routes = Router::new()
-        .route("/health", get(super::health))
-        .route("/ready", get(ready))
-        .with_state(AuthReadiness { runtime, server });
-    super::shell(routes.merge(super::server::router()), false, timeout)
-}
-
 async fn ready(State(state): State<AuthReadiness>) -> impl axum::response::IntoResponse {
     let result = tokio::try_join!(
         super::pool_ready(&state.runtime),
@@ -49,8 +41,9 @@ use uuid::Uuid;
 use crate::{
     db::{auth as db, sessions::unauthorized},
     error::{AppError, ErrorKind},
-    service::auth::{
-        BrowserCookie, BrowserProof, Completion, PresentedEmail, Runtime, invalid, secret,
+    service::{
+        auth::{BrowserCookie, BrowserProof, Completion, PresentedEmail, Runtime, invalid, secret},
+        server_api::ServerService,
     },
 };
 
@@ -62,11 +55,10 @@ const LOGOUT: &str = "owl_logout";
 #[derive(Clone)]
 struct RuntimeState(Arc<Runtime>);
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired in Wave 3 composition"))]
-pub(crate) fn full_router(runtime: Runtime, server: PgPool, timeout: Duration) -> Router {
+pub(crate) fn full_router(runtime: Runtime, server: ServerService, timeout: Duration) -> Router {
     let readiness = AuthReadiness {
         runtime: runtime.pool.clone(),
-        server,
+        server: server.pool.clone(),
     };
     let state = RuntimeState(Arc::new(runtime));
     let api = Router::new()
@@ -137,7 +129,9 @@ pub(crate) fn full_router(runtime: Runtime, server: PgPool, timeout: Duration) -
         .route("/ready", get(ready))
         .with_state(readiness);
     super::shell(
-        routes.merge(health).merge(super::server::router()),
+        routes
+            .merge(health)
+            .merge(super::server::full_router(server)),
         false,
         timeout,
     )
@@ -1061,17 +1055,23 @@ mod tests {
     }
 
     fn runtime(pool: &PgPool, keys: VersionedKeyRing, custody: ProviderRegistrations) -> Router {
+        let origin = Url::parse("https://auth.example").unwrap();
         full_router(
             Runtime {
                 pool: pool.clone(),
-                keys,
+                keys: keys.clone(),
                 clock: Arc::new(SystemClock),
                 upstream: Arc::new(Upstream),
                 custody: Arc::new(custody),
                 deployment: DeploymentId::new("test").unwrap(),
-                origin: Url::parse("https://auth.example").unwrap(),
+                origin: origin.clone(),
             },
-            pool.clone(),
+            ServerService {
+                pool: pool.clone(),
+                key_ring: keys.clone(),
+                email: crate::service::server_api::EmailData(keys),
+                auth_url: origin,
+            },
             Duration::from_secs(5),
         )
     }
