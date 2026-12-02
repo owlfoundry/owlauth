@@ -65,7 +65,7 @@ pub enum UpdateError {
     #[error("timed out while waiting for the Windows installer to stage the update")]
     InstallerTimeout,
     #[error(transparent)]
-    Output(#[from] std::io::Error),
+    Output(#[from] crate::remote::RemoteError),
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,26 +86,22 @@ pub fn run(args: &UpdateArgs) -> Result<(), UpdateError> {
         None => current_executable_directory()?,
     };
 
-    if !args.force && selected <= current {
-        if selected == current {
-            println!("owlauth {current} is already installed");
-            return Ok(());
-        }
+    let status = if !args.force && selected < current {
         return Err(UpdateError::NotNewer { current, selected });
-    }
-
-    println!("owlauth {current} -> {selected}");
-    println!("install directory: {}", install_dir.display());
-    if args.dry_run {
-        println!("status: dry-run");
-        return Ok(());
-    }
-
-    run_installer(&selected, &install_dir)?;
-    #[cfg(windows)]
-    println!("update staged; replacement will finish after this process exits");
-    #[cfg(not(windows))]
-    println!("updated owlauth to {selected}");
+    } else if !args.force && selected == current {
+        "already-installed"
+    } else if args.dry_run {
+        "dry-run"
+    } else {
+        run_installer(&selected, &install_dir)?;
+        if cfg!(windows) { "staged" } else { "updated" }
+    };
+    crate::remote::print_json(&serde_json::json!({
+        "status": status,
+        "current_version": current.to_string(),
+        "selected_version": selected.to_string(),
+        "install_dir": install_dir,
+    }))?;
     Ok(())
 }
 
@@ -178,7 +174,7 @@ fn run_installer(version: &Version, install_dir: &Path) -> Result<(), UpdateErro
         .wait_with_output()
         .map_err(UpdateError::InstallerStart)?;
     if output.status.success() {
-        print!("{}", String::from_utf8_lossy(&output.stdout));
+        eprint!("{}", String::from_utf8_lossy(&output.stdout));
         Ok(())
     } else {
         Err(UpdateError::InstallerFailed {
@@ -206,7 +202,7 @@ fn run_installer(version: &Version, install_dir: &Path) -> Result<(), UpdateErro
         .env("OWLAUTH_INSTALL_DIR", install_dir)
         .env("OWLAUTH_UPDATER_PID", process_id.to_string())
         .env("OWLAUTH_UPDATE_READY_FILE", &ready_file)
-        .stdout(Stdio::inherit())
+        .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn();
     let mut child = match child {

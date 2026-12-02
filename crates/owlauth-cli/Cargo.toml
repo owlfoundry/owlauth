@@ -8,7 +8,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["authentication", "identity", "management", "cli"]
 categories = ["authentication", "command-line-utilities"]
-include = ["src/**", "assets/**", "README.md", "LICENSE"]
+include = ["src/**", "tests/**", "assets/**", "README.md", "LICENSE"]
 
 [[bin]]
 name = "owlauth"
@@ -18,8 +18,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-clap = { version = "4.5.54", features = ["derive"] }
-fs2 = "0.4.3"
+clap = { version = "4.5.54", features = ["derive", "string"] }
 owlauth-types = { version = "=0.0.0-dev", path = "../owlauth-types" }
 reqwest = { version = "0.13.1", default-features = false, features = ["blocking", "json", "rustls"] }
 semver = "1.0.27"

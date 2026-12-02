@@ -1,2655 +1,690 @@
-use std::io::Write as _;
+//! Operator commands. Each leaf declares its arguments, fixed route and shared DTOs once.
+use std::io::{self, Write};
 
-use clap::{Args, Subcommand, ValueEnum};
-use owlauth_types::{
-    control::{
-        AcknowledgeProjectServerKeyDeliveryRequest, ActivateWebhookSecretRotationRequest,
-        Application, ApplicationList, ApplicationSession, ApplicationType, ApplicationUserEvent,
-        ApplicationUserEventList, ApplicationUserEventType, BrowserSession,
-        CreateApplicationRequest, CreateProjectRequest, CreateProjectServerKeyRequest,
-        CreateProjectServerKeyResponse, CreateProviderRequest, CreateWebhookEndpointRequest,
-        ExpectedSecurityRevision, ExpectedSessionRevision, ExpectedWebhookEndpointRevision,
-        KeyTransitionRequest, OidcPreflightRequest, OidcPreflightResult,
-        PrepareWebhookSecretRotationRequest, PreparedWebhookSecretRotation, Project, ProjectList,
-        ProjectPolicy, ProjectServerKey, ProjectServerKeyList, ProjectUser,
-        ProjectUserEmailLookupRequest, ProjectUserIdentityList, ProjectUserList, ProjectUserLookup,
-        ProjectUserSessions, ProjectUserStatus, Provider, ProviderAssignmentRequest,
-        ProviderEgressMode, ProviderEgressPolicy, ProviderList, ProviderRevisionRequest,
-        ReplayWebhookDeliveryRequest, RevokeProjectServerKeyRequest, RotateSigningKeyRequest,
-        SigningKey, SigningKeyList, UpdateProjectPolicyRequest, UpdateProviderEgressPolicyRequest,
-        UpdateWebhookEndpointRequest, WebhookDelivery, WebhookDeliveryList, WebhookEndpoint,
-        WebhookEndpointList,
-    },
-    runtime::ProviderKind,
-};
-use reqwest::Method;
-use serde::Serialize;
+use clap::{Arg, ArgAction, ArgMatches, Command, builder::PossibleValuesParser, value_parser};
+use owlauth_types::control;
+use reqwest::{Method, blocking::Response};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use zeroize::Zeroize;
 
-use crate::remote::{
-    AuthenticatedServerClient, RemoteError, StoredProfile, authenticated_server,
-    authenticated_server_snapshot, print_json, require_confirmation, validate_idempotency_key,
-    validate_resource_id,
-};
+use crate::remote::{self, ControlClient, RemoteError};
 
-#[derive(Debug, Serialize)]
-struct ProjectUserOutput {
-    id: String,
-    project_id: String,
-    public_id: String,
-    status: ProjectUserStatus,
-    user_revision: i64,
-    security_revision: i64,
-    created_at: String,
-    updated_at: String,
+type Encode = fn(&ArgMatches, &ControlClient) -> Result<Vec<u8>, RemoteError>;
+type Print = fn(Response, u16, &mut dyn Write) -> Result<(), RemoteError>;
+
+struct Input {
+    arguments: fn(Command) -> Command,
+    encode: Encode,
 }
 
-impl From<ProjectUser> for ProjectUserOutput {
-    fn from(value: ProjectUser) -> Self {
-        Self {
-            id: value.id,
-            project_id: value.project_id,
-            public_id: value.public_id,
-            status: value.status,
-            user_revision: value.user_revision,
-            security_revision: value.security_revision,
-            created_at: value.created_at,
-            updated_at: value.updated_at,
-        }
+struct Operation {
+    command: &'static str,
+    method: Method,
+    path: &'static str,
+    status: u16,
+    input: Option<Input>,
+    print: Print,
+    listing: Listing,
+    confirm: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Listing {
+    None,
+    Page,
+    OwnedPage,
+}
+
+macro_rules! input {
+    (-) => { None };
+    ($dto:ident { $($field:ident : $kind:ident),+ $(,)? }) => {
+        Some(Input {
+            arguments: |cmd| { $(let cmd = argument(cmd, stringify!($field), Field::$kind);)+ cmd },
+            encode: |args, client| {
+                // Read secret inputs before constructing the wire DTO; never leave a secret
+                // field allocated if another argument fails validation.
+                $(prepare_field!($field, $kind, args, client);)+
+                #[allow(unused_mut, reason = "secret-bearing DTO fields are wiped after encoding")]
+                let mut dto = control::$dto { $($field: read_field!($field, $kind, args)),+ };
+                let encoded = serde_json::to_vec(&dto).map_err(|_| RemoteError::InvalidRequest);
+                $(wipe_field!(dto, $field, $kind);)+
+                encoded
+            },
+        })
+    };
+}
+
+macro_rules! prepare_field {
+    ($name:ident, Secret, $args:ident, $client:ident) => {
+        let $name = secret($args, $client, stringify!($name))?.ok_or(RemoteError::InvalidSecret)?;
+    };
+    ($name:ident, OptionalSecret, $args:ident, $client:ident) => {
+        let $name = secret($args, $client, stringify!($name))?;
+    };
+    ($name:ident, $kind:ident, $args:ident, $client:ident) => {
+        let _ = $client;
+    };
+}
+
+macro_rules! read_field {
+    ($name:ident, Secret, $args:ident) => {
+        (*$name).clone()
+    };
+    ($name:ident, OptionalSecret, $args:ident) => {
+        $name.as_ref().map(|value| (**value).clone())
+    };
+    ($name:ident, Text, $args:ident) => {
+        field::<String>($args, stringify!($name)).expect("required flag")
+    };
+    ($name:ident, OptionalText, $args:ident) => {
+        field::<String>($args, stringify!($name))
+    };
+    ($name:ident, Strings, $args:ident) => {
+        $args
+            .get_many::<String>(stringify!($name))
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    };
+    ($name:ident, Revision, $args:ident) => {
+        field::<i64>($args, stringify!($name)).expect("required revision")
+    };
+    ($name:ident, SomeRevision, $args:ident) => {
+        field::<i64>($args, stringify!($name))
+    };
+    ($name:ident, NoRevision, $args:ident) => {
+        None
+    };
+    ($name:ident, Seconds, $args:ident) => {
+        field::<u32>($args, stringify!($name)).expect("required seconds")
+    };
+    ($name:ident, OptionalSeconds, $args:ident) => {
+        field::<u32>($args, stringify!($name))
+    };
+    ($name:ident, Port, $args:ident) => {
+        field::<u16>($args, stringify!($name)).expect("required port")
+    };
+    ($name:ident, Bool, $args:ident) => {
+        field::<bool>($args, stringify!($name)).expect("required boolean")
+    };
+    ($name:ident, $kind:ident, $args:ident) => {{
+        let value = text($args, stringify!($name)).expect("required enum");
+        control::$kind::deserialize(
+            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(value),
+        )
+        .expect("CLI enum matches shared Control DTO")
+    }};
+}
+
+macro_rules! wipe_field {
+    ($dto:ident, $name:ident, Secret) => {
+        $dto.$name.zeroize();
+    };
+    ($dto:ident, $name:ident, OptionalSecret) => {
+        $dto.$name.zeroize();
+    };
+    ($dto:ident, $name:ident, $kind:ident) => {};
+}
+
+macro_rules! response_output {
+    (()) => {
+        print_response::<()>
+    };
+    (WebhookEvent) => {
+        print_event
+    };
+    (WebhookEvents) => {
+        print_event_page
+    };
+    ($dto:ident) => {
+        print_response::<control::$dto>
+    };
+}
+
+macro_rules! operations {
+    ($($command:literal $method:ident $path:literal $status:literal $listing:ident $confirm:literal : $body:tt $({ $($fields:tt)* })? => $response:tt;)*) => {
+        static OPERATIONS: &[Operation] = &[$(Operation {
+            command: $command,
+            method: Method::$method,
+            path: $path,
+            status: $status,
+            input: input!($body $({ $($fields)* })?),
+            print: response_output!($response),
+            listing: Listing::$listing,
+            confirm: $confirm,
+        }),*];
+    };
+}
+
+operations! {
+    "application assign-provider" PUT "/v1/projects/{project_id}/applications/{application_id}/providers/{provider_id}"
+        200 None false: - => ProviderAssignment;
+    "application config get" GET "/v1/projects/{project_id}/applications/{application_id}/configuration"
+        200 None false: - => ApplicationConfiguration;
+    "application config update" PUT "/v1/projects/{project_id}/applications/{application_id}/configuration"
+        200 None false: ApplicationConfigurationUpdate {
+            allowed_origins: Strings, redirect_uris: Strings, projection_fields: Strings,
+            expected_revision: Revision,
+        } => ApplicationConfiguration;
+    "application create" POST "/v1/projects/{project_id}/applications"
+        201 None false: CreateApplication {
+            name: Text, allowed_origins: Strings, redirect_uris: Strings,
+            projection_fields: Strings,
+        } => Application;
+    "application delete" DELETE "/v1/projects/{project_id}/applications/{application_id}"
+        204 None false: RevisionRequest { expected_revision: Revision } => ();
+    "application disable" POST "/v1/projects/{project_id}/applications/{application_id}/disable"
+        200 None false: RevisionRequest { expected_revision: Revision } => Application;
+    "application email-assignment get" GET "/v1/projects/{project_id}/applications/{application_id}/email-assignment"
+        200 None false: - => EmailAssignment;
+    "application email-assignment update" PUT "/v1/projects/{project_id}/applications/{application_id}/email-assignment"
+        200 None false: EmailAssignmentUpdate { enabled: Bool, expected_revision: Revision } => EmailAssignment;
+    "application get" GET "/v1/projects/{project_id}/applications/{application_id}" 200 None false: - => Application;
+    "application list" GET "/v1/projects/{project_id}/applications" 200 Page false: - => Applications;
+    "application unassign-provider" DELETE "/v1/projects/{project_id}/applications/{application_id}/providers/{provider_id}" 204 None false: - => ();
+    "application update" PATCH "/v1/projects/{project_id}/applications/{application_id}"
+        200 None false: UpdateApplication { name: Text, expected_revision: Revision } => Application;
+
+    "email-policy get" GET "/v1/projects/{project_id}/email-policy" 200 None false: - => EmailPolicy;
+    "email-policy update" PUT "/v1/projects/{project_id}/email-policy"
+        200 None false: EmailPolicyUpdate {
+            enabled: Bool, otp_enabled: Bool, magic_link_enabled: Bool,
+            expected_revision: Revision,
+        } => EmailPolicy;
+
+    "identity-mutation cancel" POST "/v1/projects/{project_id}/identity-mutation-intents/{intent_id}/cancel"
+        200 None false: - => IdentityMutationIntent;
+    "identity-mutation confirm" POST "/v1/projects/{project_id}/identity-mutation-intents/{intent_id}/confirm"
+        200 None false: - => IdentityMutationIntent;
+    "identity-mutation create" POST "/v1/projects/{project_id}/identity-mutation-intents"
+        201 None false: CreateIdentityMutationIntent {
+            kind: MutationKind, user_id: Text, other_user_id: OptionalText,
+            identity_id: OptionalText,
+        } => CreatedIdentityMutationIntent;
+    "identity-mutation get" GET "/v1/projects/{project_id}/identity-mutation-intents/{intent_id}" 200 None false: - => IdentityMutationIntent;
+
+    "project create" POST "/v1/projects" 201 None false: CreateProject { name: Text, belongs_to: OptionalText } => Project;
+    "project delete" DELETE "/v1/projects/{project_id}" 202 None true: RevisionRequest { expected_revision: Revision } => Project;
+    "project disable" POST "/v1/projects/{project_id}/disable" 200 None true: RevisionRequest { expected_revision: Revision } => Project;
+    "project enable" POST "/v1/projects/{project_id}/enable" 200 None true: RevisionRequest { expected_revision: Revision } => Project;
+    "project get" GET "/v1/projects/{project_id}" 200 None false: - => Project;
+    "project list" GET "/v1/projects" 200 OwnedPage false: - => Projects;
+    "project overview" GET "/v1/projects/{project_id}/overview" 200 None false: - => ProjectOverview;
+    "project policy get" GET "/v1/projects/{project_id}/policy" 200 None false: - => ProjectPolicy;
+    "project policy update" PUT "/v1/projects/{project_id}/policy"
+        200 None false: ProjectPolicyUpdate {
+            access_token_ttl_seconds: Seconds, application_session_ttl_seconds: Seconds, browser_session_ttl_seconds: Seconds,
+            expected_revision: Revision,
+        } => ProjectPolicy;
+    "project update" PATCH "/v1/projects/{project_id}"
+        200 None false: UpdateProject { name: Text, belongs_to: OptionalText, expected_revision: Revision } => Project;
+
+    "provider create" POST "/v1/projects/{project_id}/providers"
+        201 None false: CreateProvider {
+            key: Text, kind: ProviderKind, display_name: Text,
+            issuer: Text, client_id: Text, scopes: Strings,
+            client_secret: Secret,
+        } => Provider;
+    "provider delete" DELETE "/v1/projects/{project_id}/providers/{provider_id}"
+        204 None false: RevisionRequest { expected_revision: Revision } => ();
+    "provider egress-policy get" GET "/v1/projects/{project_id}/provider-egress-policy" 200 None false: - => ProviderEgressPolicy;
+    "provider egress-policy update" PUT "/v1/projects/{project_id}/provider-egress-policy"
+        200 None false: ProviderEgressPolicyUpdate {
+            mode: EgressMode, allowed_origins: Strings, allowed_cidrs: Strings,
+            expected_revision: Revision,
+        } => ProviderEgressPolicy;
+    "provider get" GET "/v1/projects/{project_id}/providers/{provider_id}" 200 None false: - => Provider;
+    "provider list" GET "/v1/projects/{project_id}/providers" 200 Page false: - => Providers;
+    "provider preflight" POST "/v1/projects/{project_id}/providers/preflight"
+        200 None false: ProviderPreflight { kind: ProviderKind, issuer: Text } => ProviderPreflightResult;
+    "provider replace-secret" POST "/v1/projects/{project_id}/providers/{provider_id}/replace-secret"
+        200 None false: ReplaceProviderSecret { client_id: Text, client_secret: Secret, expected_revision: Revision } => Provider;
+    "provider update" PATCH "/v1/projects/{project_id}/providers/{provider_id}"
+        200 None false: UpdateProvider { display_name: Text, scopes: Strings, expected_revision: Revision } => Provider;
+
+    "server-key create" POST "/v1/projects/{project_id}/server-keys" 201 None false: CreateServerKey { name: Text } => CreatedServerKey;
+    "server-key get" GET "/v1/projects/{project_id}/server-keys/{key_id}" 200 None false: - => ServerKey;
+    "server-key list" GET "/v1/projects/{project_id}/server-keys" 200 Page false: - => ServerKeys;
+    "server-key revoke" POST "/v1/projects/{project_id}/server-keys/{key_id}/revoke" 200 None false: - => ServerKey;
+
+    "signing-key list" GET "/v1/projects/{project_id}/signing-keys" 200 Page false: - => SigningKeys;
+    "signing-key revoke" POST "/v1/projects/{project_id}/signing-keys/{key_id}/revoke" 200 None false: - => SigningKey;
+    "signing-key rotate" POST "/v1/projects/{project_id}/signing-keys/rotate"
+        202 None false: RotateSigningKey { activation_delay_seconds: OptionalSeconds } => SigningKeyRotation;
+
+    "smtp deployment activate" POST "/v1/smtp-configurations/{config_id}/activate"
+        200 None false: RevisionRequest { expected_revision: Revision } => SmtpConfiguration;
+    "smtp deployment create" POST "/v1/smtp-configurations"
+        201 None false: SmtpConfigUpdate {
+            name: Text, host: Text, port: Port,
+            tls_mode: SmtpTlsMode, sender_address: Text, username: OptionalText,
+            password: OptionalSecret, expected_revision: NoRevision,
+        } => SmtpConfiguration;
+    "smtp deployment delete" DELETE "/v1/smtp-configurations/{config_id}" 204 None false: RevisionRequest { expected_revision: Revision } => ();
+    "smtp deployment disable" POST "/v1/smtp-configurations/{config_id}/disable"
+        200 None false: RevisionRequest { expected_revision: Revision } => SmtpConfiguration;
+    "smtp deployment get" GET "/v1/smtp-configurations/{config_id}" 200 None false: - => SmtpConfiguration;
+    "smtp deployment list" GET "/v1/smtp-configurations" 200 Page false: - => SmtpConfigurations;
+    "smtp deployment test" POST "/v1/smtp-configurations/{config_id}/test"
+        200 None false: TestSmtpConfiguration { recipient: Text, expected_revision: Revision } => SmtpConfiguration;
+    "smtp deployment update" PATCH "/v1/smtp-configurations/{config_id}"
+        200 None false: SmtpConfigUpdate {
+            name: Text, host: Text, port: Port,
+            tls_mode: SmtpTlsMode, sender_address: Text, username: OptionalText,
+            password: OptionalSecret, expected_revision: SomeRevision,
+        } => SmtpConfiguration;
+    "smtp project activate" POST "/v1/projects/{project_id}/smtp-configurations/{config_id}/activate"
+        200 None false: RevisionRequest { expected_revision: Revision } => SmtpConfiguration;
+    "smtp project create" POST "/v1/projects/{project_id}/smtp-configurations"
+        201 None false: SmtpConfigUpdate {
+            name: Text, host: Text, port: Port,
+            tls_mode: SmtpTlsMode, sender_address: Text, username: OptionalText,
+            password: OptionalSecret, expected_revision: NoRevision,
+        } => SmtpConfiguration;
+    "smtp project delete" DELETE "/v1/projects/{project_id}/smtp-configurations/{config_id}"
+        204 None false: RevisionRequest { expected_revision: Revision } => ();
+    "smtp project disable" POST "/v1/projects/{project_id}/smtp-configurations/{config_id}/disable"
+        200 None false: RevisionRequest { expected_revision: Revision } => SmtpConfiguration;
+    "smtp project get" GET "/v1/projects/{project_id}/smtp-configurations/{config_id}" 200 None false: - => SmtpConfiguration;
+    "smtp project list" GET "/v1/projects/{project_id}/smtp-configurations" 200 Page false: - => SmtpConfigurations;
+    "smtp project test" POST "/v1/projects/{project_id}/smtp-configurations/{config_id}/test"
+        200 None false: TestSmtpConfiguration { recipient: Text, expected_revision: Revision } => SmtpConfiguration;
+    "smtp project update" PATCH "/v1/projects/{project_id}/smtp-configurations/{config_id}"
+        200 None false: SmtpConfigUpdate {
+            name: Text, host: Text, port: Port,
+            tls_mode: SmtpTlsMode, sender_address: Text, username: OptionalText,
+            password: OptionalSecret, expected_revision: SomeRevision,
+        } => SmtpConfiguration;
+
+    "system" GET "/v1/system" 200 None false: - => SystemCapabilities;
+
+    "user disable" POST "/v1/projects/{project_id}/users/{user_id}/disable" 200 None false: RevisionRequest { expected_revision: Revision } => User;
+    "user enable" POST "/v1/projects/{project_id}/users/{user_id}/enable" 200 None false: RevisionRequest { expected_revision: Revision } => User;
+    "user get" GET "/v1/projects/{project_id}/users/{user_id}" 200 None false: - => User;
+    "user identities" GET "/v1/projects/{project_id}/users/{user_id}/identities" 200 Page false: - => UserIdentities;
+    "user list" GET "/v1/projects/{project_id}/users" 200 Page false: - => Users;
+    "user lookup" POST "/v1/projects/{project_id}/users/lookup" 200 None false: LookupUserByEmail { email: Text } => User;
+    "user revoke-app-session" POST "/v1/projects/{project_id}/users/{user_id}/application-sessions/{session_id}/revoke"
+        200 None false: - => UserSession;
+    "user revoke-browser-session" POST "/v1/projects/{project_id}/users/{user_id}/browser-sessions/{session_id}/revoke"
+        200 None false: - => UserSession;
+    "user sessions" GET "/v1/projects/{project_id}/users/{user_id}/sessions" 200 Page false: - => UserSessions;
+
+    "webhook activate" POST "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/activate"
+        200 None false: RevisionRequest { expected_revision: Revision } => WebhookEndpoint;
+    "webhook create" POST "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints"
+        201 None false: CreateWebhookEndpoint { url: Text, event_types: Strings } => WebhookSecret;
+    "webhook delete" DELETE "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}"
+        204 None false: RevisionRequest { expected_revision: Revision } => ();
+    "webhook deliveries get" GET "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}"
+        200 None false: - => WebhookDelivery;
+    "webhook deliveries list" GET "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/deliveries"
+        200 Page false: - => WebhookDeliveries;
+    "webhook deliveries replay" POST "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/replay"
+        202 None false: - => WebhookDelivery;
+    "webhook disable" POST "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/disable"
+        200 None false: RevisionRequest { expected_revision: Revision } => WebhookEndpoint;
+    "webhook events get" GET "/v1/projects/{project_id}/applications/{application_id}/webhook-events/{event_id}" 200 None false: - => WebhookEvent;
+    "webhook events list" GET "/v1/projects/{project_id}/applications/{application_id}/webhook-events" 200 Page false: - => WebhookEvents;
+    "webhook get" GET "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}" 200 None false: - => WebhookEndpoint;
+    "webhook list" GET "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints" 200 Page false: - => WebhookEndpoints;
+    "webhook rotate-secret" POST "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/secret-rotations"
+        201 None false: RotateWebhookSecret { expected_revision: Revision, overlap_seconds: Seconds } => WebhookSecret;
+    "webhook test" POST "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}/test"
+        202 None false: RevisionRequest { expected_revision: Revision } => WebhookDelivery;
+    "webhook update" PATCH "/v1/projects/{project_id}/applications/{application_id}/webhook-endpoints/{endpoint_id}"
+        200 None false: UpdateWebhookEndpoint { url: Text, event_types: Strings, expected_revision: Revision } => WebhookEndpoint;
+}
+
+pub fn augment(mut root: Command) -> Command {
+    for op in OPERATIONS {
+        let words: Vec<_> = op.command.split(' ').collect();
+        root = register(root, &words, op);
+    }
+    root
+}
+
+fn register(root: Command, words: &[&'static str], op: &Operation) -> Command {
+    let (name, rest) = words.split_first().expect("CLI command is non-empty");
+    if rest.is_empty() {
+        return root.subcommand(op.arguments(Command::new(*name)));
+    }
+    if root.find_subcommand(name).is_some() {
+        root.mut_subcommand(*name, |child| register(child, rest, op))
+    } else {
+        root.subcommand(register(
+            Command::new(*name).subcommand_required(true),
+            rest,
+            op,
+        ))
     }
 }
 
-#[derive(Debug, Serialize)]
-struct ProjectUserListOutput {
-    items: Vec<ProjectUserOutput>,
-    next_cursor: Option<String>,
-}
-
-impl From<ProjectUserList> for ProjectUserListOutput {
-    fn from(value: ProjectUserList) -> Self {
-        Self {
-            items: value.items.into_iter().map(Into::into).collect(),
-            next_cursor: value.next_cursor,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct ApplicationUserEventOutput {
-    event_id: String,
-    project_id: String,
-    application_id: String,
-    user_id: String,
-    event_type: ApplicationUserEventType,
-    user_revision: i64,
-    projection_revision: i64,
-    projection_schema: String,
-    occurred_at: String,
-}
-
-impl From<ApplicationUserEvent> for ApplicationUserEventOutput {
-    fn from(value: ApplicationUserEvent) -> Self {
-        Self {
-            event_id: value.event_id,
-            project_id: value.project_id,
-            application_id: value.application_id,
-            user_id: value.user_id,
-            event_type: value.event_type,
-            user_revision: value.user_revision,
-            projection_revision: value.projection_revision,
-            projection_schema: value.projection_schema,
-            occurred_at: value.occurred_at,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct ApplicationUserEventListOutput {
-    items: Vec<ApplicationUserEventOutput>,
-    next_cursor: Option<String>,
-}
-
-impl From<ApplicationUserEventList> for ApplicationUserEventListOutput {
-    fn from(value: ApplicationUserEventList) -> Self {
-        Self {
-            items: value.items.into_iter().map(Into::into).collect(),
-            next_cursor: value.next_cursor,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct ProjectArgs {
-    #[command(subcommand)]
-    command: ProjectCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum ProjectCommand {
-    /// List the bounded Project inventory.
-    List {
-        #[arg(long)]
-        belongs_to: Option<String>,
-    },
-    /// Get one Project by its Control UUID.
-    Get { project_id: String },
-    /// Create a Project with a caller-retained idempotency key.
-    Create {
-        #[arg(long)]
-        display_name: String,
-        #[arg(long)]
-        belongs_to: Option<String>,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    /// Disable a Project until it is explicitly enabled again.
-    Disable {
-        project_id: String,
-        #[arg(long)]
-        expected_security_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Enable a disabled Project.
-    Enable {
-        project_id: String,
-        #[arg(long)]
-        expected_security_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Permanently delete a Project and all of its live authority data.
-    Delete {
-        project_id: String,
-        #[arg(long)]
-        expected_security_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Read or replace Project token/session policy.
-    Policy(ProjectPolicyArgs),
-    /// Inspect and administer Project users and their sessions.
-    User(ProjectUserArgs),
-}
-
-#[derive(Debug, Args)]
-struct ProjectUserArgs {
-    #[command(subcommand)]
-    command: ProjectUserCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum ProjectUserCommand {
-    /// Search, filter, sort, and page the authoritative Project user directory.
-    List {
-        project_id: String,
-        #[arg(long)]
-        status: Option<ProjectUserStatusArg>,
-        #[arg(long)]
-        search: Option<String>,
-        #[arg(long)]
-        identity: Option<ProjectUserIdentityFilterArg>,
-        #[arg(long, requires = "identity")]
-        provider_key: Option<String>,
-        #[arg(long)]
-        sort: Option<ProjectUserSortArg>,
-        #[arg(long)]
-        cursor: Option<String>,
-        #[arg(long)]
-        limit: Option<usize>,
-    },
-    /// Resolve zero or one Project user by exact canonical email.
-    LookupEmail {
-        project_id: String,
-        #[arg(long)]
-        email: String,
-    },
-    Get {
-        project_id: String,
-        user_id: String,
-    },
-    Identities {
-        project_id: String,
-        user_id: String,
-    },
-    Disable {
-        project_id: String,
-        user_id: String,
-        #[arg(long)]
-        expected_security_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    Enable {
-        project_id: String,
-        user_id: String,
-        #[arg(long)]
-        expected_security_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    Sessions {
-        project_id: String,
-        user_id: String,
-    },
-    RevokeApplicationSession {
-        project_id: String,
-        user_id: String,
-        session_id: String,
-        #[arg(long)]
-        expected_session_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    RevokeBrowserSession {
-        project_id: String,
-        user_id: String,
-        session_id: String,
-        #[arg(long)]
-        expected_session_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum ProjectUserStatusArg {
-    Active,
-    Disabled,
-    Merged,
-}
-
-impl ProjectUserStatusArg {
-    const fn query_value(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Disabled => "disabled",
-            Self::Merged => "merged",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum ProjectUserIdentityFilterArg {
-    Provider,
-    Email,
-}
-
-impl ProjectUserIdentityFilterArg {
-    const fn query_value(self) -> &'static str {
-        match self {
-            Self::Provider => "provider",
-            Self::Email => "email",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum ProjectUserSortArg {
-    CreatedNewest,
-    CreatedOldest,
-}
-
-impl ProjectUserSortArg {
-    const fn query_value(self) -> &'static str {
-        match self {
-            Self::CreatedNewest => "created_newest",
-            Self::CreatedOldest => "created_oldest",
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-struct ProjectPolicyArgs {
-    #[command(subcommand)]
-    command: ProjectPolicyCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum ProjectPolicyCommand {
-    Get {
-        project_id: String,
-    },
-    Set {
-        project_id: String,
-        #[arg(long)]
-        access_token_lifetime_seconds: i32,
-        #[arg(long, required = true, action = clap::ArgAction::Set)]
-        browser_session_reuse: bool,
-        #[arg(long)]
-        expected_claims_revision: i64,
-        #[arg(long)]
-        expected_session_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum ApplicationTypeArg {
-    Web,
-    Native,
-}
-
-impl From<ApplicationTypeArg> for ApplicationType {
-    fn from(value: ApplicationTypeArg) -> Self {
-        match value {
-            ApplicationTypeArg::Web => Self::Web,
-            ApplicationTypeArg::Native => Self::Native,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct ServerKeyArgs {
-    #[command(subcommand)]
-    command: ServerKeyCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum ServerKeyCommand {
-    /// List secret-free Project server-key metadata.
-    List { project_id: String },
-    /// Create a Project server key and reveal its credential exactly once.
-    Create {
-        project_id: String,
-        #[arg(long)]
-        label: String,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    /// Confirm that a revealed credential is durably stored outside `OwlAuth`.
-    Acknowledge {
-        project_id: String,
-        key_id: String,
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        expected_revision: i64,
-        #[arg(long)]
-        idempotency_key: String,
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Immediately and irreversibly revoke one Project server key.
-    Revoke {
-        project_id: String,
-        key_id: String,
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        expected_revision: i64,
-        #[arg(long)]
-        idempotency_key: String,
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct ApplicationArgs {
-    #[command(subcommand)]
-    command: ApplicationCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum ApplicationCommand {
-    List {
-        project_id: String,
-    },
-    Get {
-        project_id: String,
-        application_id: String,
-    },
-    Create {
-        project_id: String,
-        #[arg(long)]
-        display_name: String,
-        #[arg(long, value_enum)]
-        application_type: ApplicationTypeArg,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    Disable {
-        project_id: String,
-        application_id: String,
-        #[arg(long)]
-        expected_security_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Inspect immutable Application user-event history.
-    UserEvent(ApplicationUserEventArgs),
-}
-
-#[derive(Debug, Args)]
-struct ApplicationUserEventArgs {
-    #[command(subcommand)]
-    command: ApplicationUserEventCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum ApplicationUserEventCommand {
-    List {
-        project_id: String,
-        application_id: String,
-        #[arg(long)]
-        cursor: Option<String>,
-        #[arg(long)]
-        limit: Option<usize>,
-    },
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum ProviderKindArg {
-    Oidc,
-    Google,
-    Github,
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum ProviderEgressModeArg {
-    AllowAll,
-    ExactOrigins,
-}
-
-impl From<ProviderEgressModeArg> for ProviderEgressMode {
-    fn from(value: ProviderEgressModeArg) -> Self {
-        match value {
-            ProviderEgressModeArg::AllowAll => Self::AllowAll,
-            ProviderEgressModeArg::ExactOrigins => Self::ExactOrigins,
-        }
-    }
-}
-
-impl From<ProviderKindArg> for ProviderKind {
-    fn from(value: ProviderKindArg) -> Self {
-        match value {
-            ProviderKindArg::Oidc => Self::Oidc,
-            ProviderKindArg::Google => Self::Google,
-            ProviderKindArg::Github => Self::Github,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct ProviderArgs {
-    #[command(subcommand)]
-    command: ProviderCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum ProviderCommand {
-    EgressGet {
-        project_id: String,
-    },
-    EgressSet {
-        project_id: String,
-        #[arg(long, value_enum)]
-        mode: ProviderEgressModeArg,
-        #[arg(long, value_delimiter = ',')]
-        exact_origin: Vec<String>,
-        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
-        expected_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    Preflight {
-        project_id: String,
-        #[arg(long)]
-        provider_key: String,
-        #[arg(long)]
-        issuer: String,
-    },
-    List {
-        project_id: String,
-    },
-    Create {
-        project_id: String,
-        #[arg(long, value_enum)]
-        kind: ProviderKindArg,
-        #[arg(long)]
-        provider_key: String,
-        #[arg(long)]
-        display_name: String,
-        #[arg(long)]
-        issuer: Option<String>,
-        #[arg(long)]
-        client_id: String,
-        /// Environment variable containing the write-only provider client secret.
-        #[arg(long)]
-        client_secret_env: String,
-        #[arg(long)]
-        managed_profile_enabled: bool,
-        #[arg(long)]
-        expected_project_revision: i64,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    Disable {
-        project_id: String,
-        provider_id: String,
-        #[arg(long)]
-        expected_provider_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    Assign {
-        project_id: String,
-        provider_id: String,
-        application_id: String,
-        #[arg(long)]
-        expected_application_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    Unassign {
-        project_id: String,
-        provider_id: String,
-        application_id: String,
-        #[arg(long)]
-        expected_application_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct SigningKeyArgs {
-    #[command(subcommand)]
-    command: SigningKeyCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum SigningKeyCommand {
-    List {
-        project_id: String,
-    },
-    Rotate {
-        project_id: String,
-        #[arg(long)]
-        expected_project_revision: i64,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    Revoke(KeyTransitionArgs),
-}
-
-#[derive(Debug, Args)]
-struct KeyTransitionArgs {
-    project_id: String,
-    key_id: String,
-    #[arg(long)]
-    expected_ring_revision: i64,
-    #[arg(long)]
-    yes: bool,
-}
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum WebhookEventArg {
-    Created,
-    Updated,
-    Disabled,
-}
-
-impl From<WebhookEventArg> for owlauth_types::control::ApplicationUserEventType {
-    fn from(value: WebhookEventArg) -> Self {
-        match value {
-            WebhookEventArg::Created => Self::Created,
-            WebhookEventArg::Updated => Self::Updated,
-            WebhookEventArg::Disabled => Self::Disabled,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct WebhookArgs {
-    #[command(subcommand)]
-    command: WebhookCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum WebhookCommand {
-    /// Manage immutable-destination webhook endpoints.
-    Endpoint(WebhookEndpointArgs),
-    /// Inspect bounded webhook delivery state; event bodies are intentionally absent.
-    Delivery(WebhookDeliveryArgs),
-}
-
-#[derive(Debug, Args)]
-struct WebhookEndpointArgs {
-    #[command(subcommand)]
-    command: WebhookEndpointCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum WebhookEndpointCommand {
-    List {
-        project_id: String,
-        application_id: String,
-    },
-    Get {
-        project_id: String,
-        application_id: String,
-        endpoint_id: String,
-    },
-    Create {
-        project_id: String,
-        application_id: String,
-        #[arg(long)]
-        url: String,
-        #[arg(long = "event", value_enum, required = true)]
-        events: Vec<WebhookEventArg>,
-        /// Environment variable containing the write-only signing secret.
-        #[arg(long)]
-        secret_env: String,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    /// Replace the complete event subscription at an exact endpoint revision.
-    Update {
-        project_id: String,
-        application_id: String,
-        endpoint_id: String,
-        #[arg(long = "event", value_enum, required = true)]
-        events: Vec<WebhookEventArg>,
-        #[arg(long)]
-        expected_revision: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Provision a write-only candidate secret generation.
-    PrepareSecretRotation {
-        project_id: String,
-        application_id: String,
-        endpoint_id: String,
-        /// Environment variable containing the write-only signing secret.
-        #[arg(long)]
-        secret_env: String,
-        #[arg(long)]
-        expected_revision: i64,
-        #[arg(long)]
-        idempotency_key: String,
-    },
-    /// Activate a prepared secret generation with bounded verification overlap.
-    ActivateSecretRotation {
-        project_id: String,
-        application_id: String,
-        endpoint_id: String,
-        generation: i32,
-        #[arg(long)]
-        expected_revision: i64,
-        #[arg(long)]
-        overlap_seconds: i64,
-        #[arg(long)]
-        yes: bool,
-    },
-    Test(WebhookEndpointTransitionArgs),
-    Activate(WebhookEndpointTransitionArgs),
-    Disable(WebhookEndpointTransitionArgs),
-}
-
-#[derive(Debug, Args)]
-struct WebhookEndpointTransitionArgs {
-    project_id: String,
-    application_id: String,
-    endpoint_id: String,
-    #[arg(long)]
-    expected_revision: i64,
-    #[arg(long)]
-    yes: bool,
-}
-
-#[derive(Debug, Args)]
-struct WebhookDeliveryArgs {
-    #[command(subcommand)]
-    command: WebhookDeliveryCommand,
-}
-
-#[derive(Debug, Subcommand)]
-enum WebhookDeliveryCommand {
-    List {
-        project_id: String,
-        application_id: String,
-        #[arg(long)]
-        endpoint_id: Option<String>,
-        #[arg(long)]
-        cursor: Option<String>,
-        #[arg(long)]
-        limit: Option<usize>,
-    },
-    Replay {
-        project_id: String,
-        application_id: String,
-        delivery_id: String,
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-fn run_project_transition(
-    profile: Option<&str>,
-    project_id: &str,
-    expected_security_revision: i64,
-    confirmed: bool,
-    action: &str,
-    effect: &str,
-) -> Result<(), RemoteError> {
-    resource(project_id)?;
-    let target = format!("projects/{project_id}/{action}");
-    let stored = require_confirmation(
-        confirmed,
-        profile,
-        &format!("project.{action}"),
-        &target,
-        &serde_json::json!({
-            "effect": effect,
-            "expected_security_revision": expected_security_revision,
-        }),
-    )?;
-    let value: Project = authenticated_server_snapshot(stored)?.send(
-        Method::POST,
-        &target,
-        &ExpectedSecurityRevision {
-            expected_security_revision,
-        },
-        None,
-    )?;
-    print_json(&value)
-}
-
-fn run_project_delete(
-    profile: Option<&str>,
-    project_id: &str,
-    expected_security_revision: i64,
-    confirmed: bool,
-) -> Result<(), RemoteError> {
-    resource(project_id)?;
-    let target = format!("projects/{project_id}");
-    let stored = require_confirmation(
-        confirmed,
-        profile,
-        "project.delete",
-        &target,
-        &serde_json::json!({
-            "effect": "permanently delete the Project after provider cleanup",
-            "expected_security_revision": expected_security_revision,
-            "recoverable": false,
-        }),
-    )?;
-    let value: Project = authenticated_server_snapshot(stored)?.send(
-        Method::DELETE,
-        &target,
-        &ExpectedSecurityRevision {
-            expected_security_revision,
-        },
-        None,
-    )?;
-    print_json(&value)
-}
-
-pub(crate) fn run_project(profile: Option<&str>, args: ProjectArgs) -> Result<(), RemoteError> {
-    match args.command {
-        ProjectCommand::List { belongs_to } => {
-            let client = authenticated_server(profile)?;
-            let value: ProjectList = match belongs_to {
-                Some(value) => client.get_with_query("projects", &[("belongs_to", value)])?,
-                None => client.get("projects")?,
-            };
-            print_json(&value)
-        }
-        ProjectCommand::Get { project_id } => {
-            resource(&project_id)?;
-            let value: Project =
-                authenticated_server(profile)?.get(&format!("projects/{project_id}"))?;
-            print_json(&value)
-        }
-        ProjectCommand::Create {
-            display_name,
-            belongs_to,
-            idempotency_key,
-        } => {
-            idem(&idempotency_key)?;
-            let value: Project = authenticated_server(profile)?.send(
-                Method::POST,
-                "projects",
-                &CreateProjectRequest {
-                    display_name,
-                    belongs_to,
-                },
-                Some(&idempotency_key),
-            )?;
-            print_json(&value)
-        }
-        ProjectCommand::Disable {
-            project_id,
-            expected_security_revision,
-            yes,
-        } => run_project_transition(
-            profile,
-            &project_id,
-            expected_security_revision,
-            yes,
-            "disable",
-            "disable the Project until it is explicitly enabled",
-        ),
-        ProjectCommand::Enable {
-            project_id,
-            expected_security_revision,
-            yes,
-        } => run_project_transition(
-            profile,
-            &project_id,
-            expected_security_revision,
-            yes,
-            "enable",
-            "enable the Project",
-        ),
-        ProjectCommand::Delete {
-            project_id,
-            expected_security_revision,
-            yes,
-        } => run_project_delete(profile, &project_id, expected_security_revision, yes),
-        ProjectCommand::Policy(args) => run_project_policy(profile, args),
-        ProjectCommand::User(args) => run_project_user(profile, args),
-    }
-}
-
-pub(crate) fn run_server_key(
-    profile: Option<&str>,
-    args: ServerKeyArgs,
-) -> Result<(), RemoteError> {
-    match args.command {
-        ServerKeyCommand::List { project_id } => {
-            resource(&project_id)?;
-            let value: ProjectServerKeyList = authenticated_server(profile)?
-                .get(&format!("projects/{project_id}/server-keys"))?;
-            print_json(&value)
-        }
-        ServerKeyCommand::Create {
-            project_id,
-            label,
-            idempotency_key,
-        } => {
-            resource(&project_id)?;
-            idem(&idempotency_key)?;
-            let mut value: CreateProjectServerKeyResponse = authenticated_server(profile)?.send(
-                Method::POST,
-                &format!("projects/{project_id}/server-keys"),
-                &CreateProjectServerKeyRequest { label },
-                Some(&idempotency_key),
-            )?;
-            // Stream directly to stdout so no additional heap String retains the one-time secret.
-            // Zeroize the deserialized response on both successful and failed output.
-            let result = print_one_time_server_key(&value);
-            value.credential.zeroize();
-            result
-        }
-        ServerKeyCommand::Acknowledge {
-            project_id,
-            key_id,
-            expected_revision,
-            idempotency_key,
-            yes,
-        } => {
-            resources(&[&project_id, &key_id])?;
-            idem(&idempotency_key)?;
-            let target = format!("projects/{project_id}/server-keys/{key_id}/acknowledge");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "project-server-key.acknowledge-delivery",
-                &target,
-                &serde_json::json!({
-                    "effect": "assert that the one-time credential is durably stored outside OwlAuth and unblock replacement creation",
-                    "expected_revision": expected_revision,
-                    "confirm_stored": true,
-                }),
-            )?;
-            let value: ProjectServerKey = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &AcknowledgeProjectServerKeyDeliveryRequest {
-                    expected_revision,
-                    confirm_stored: true,
-                },
-                Some(&idempotency_key),
-            )?;
-            print_json(&value)
-        }
-        ServerKeyCommand::Revoke {
-            project_id,
-            key_id,
-            expected_revision,
-            idempotency_key,
-            yes,
-        } => {
-            resources(&[&project_id, &key_id])?;
-            idem(&idempotency_key)?;
-            let target = format!("projects/{project_id}/server-keys/{key_id}/revoke");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "project-server-key.revoke",
-                &target,
-                &serde_json::json!({
-                    "effect": "immediately and irreversibly revoke the Project server key",
-                    "expected_revision": expected_revision,
-                    "confirm": true,
-                }),
-            )?;
-            let value: ProjectServerKey = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &RevokeProjectServerKeyRequest {
-                    expected_revision,
-                    confirm: true,
-                },
-                Some(&idempotency_key),
-            )?;
-            print_json(&value)
-        }
-    }
-}
-
-fn print_one_time_server_key(value: &CreateProjectServerKeyResponse) -> Result<(), RemoteError> {
-    let stdout = std::io::stdout();
-    let mut output = stdout.lock();
-    serde_json::to_writer_pretty(&mut output, value).map_err(|_| RemoteError::ProfileStorage)?;
-    output
-        .write_all(b"\n")
-        .and_then(|()| output.flush())
-        .map_err(|_| RemoteError::ProfileStorage)
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "typed user lifecycle dispatch keeps confirmation and exact session targets visible"
-)]
-fn run_project_user(profile: Option<&str>, args: ProjectUserArgs) -> Result<(), RemoteError> {
-    match args.command {
-        ProjectUserCommand::List {
-            project_id,
-            status,
-            search,
-            identity,
-            provider_key,
-            sort,
-            cursor,
-            limit,
-        } => {
-            resource(&project_id)?;
-            let mut query = Vec::new();
-            if let Some(status) = status {
-                query.push(("status", status.query_value().to_owned()));
+pub fn run(matches: &ArgMatches, profile: Option<&str>) -> Result<(), RemoteError> {
+    let (op, args) = resolve(matches).expect("registered Control command");
+    let client = ControlClient::connect(profile, |name, api_base| {
+        if op.confirm {
+            eprintln!(
+                "owlauth: profile {name}, {} {}, expected revision {}",
+                op.method,
+                api_base
+                    .join(&op.path_for(args).join("/"))
+                    .expect("Project UUID route"),
+                args.get_one::<i64>("expected_revision")
+                    .expect("lifecycle revision")
+            );
+            if !args.get_flag("yes") {
+                return Err(RemoteError::ConfirmationRequired);
             }
-            if let Some(search) = search {
-                query.push(("search", search));
+        }
+        Ok(())
+    })?;
+    op.run(args, &client, &mut io::stdout().lock())
+}
+
+fn resolve(mut matches: &ArgMatches) -> Option<(&'static Operation, &ArgMatches)> {
+    let mut command = Vec::new();
+    while let Some((name, child)) = matches.subcommand() {
+        command.push(name);
+        matches = child;
+    }
+    let command = command.join(" ");
+    let operation = OPERATIONS.iter().find(|op| op.command == command)?;
+    Some((operation, matches))
+}
+
+impl Operation {
+    fn arguments(&self, mut cmd: Command) -> Command {
+        cmd = cmd.about(format!("{} {}", self.method, self.path));
+        for name in self.path_fields() {
+            let arg = Arg::new(name)
+                .value_name(name.to_ascii_uppercase())
+                .required(true);
+            cmd = cmd.arg(if name == "key_id" {
+                arg.value_parser(parse_key_id)
+            } else {
+                arg.value_parser(value_parser!(uuid::Uuid))
+            });
+        }
+        match self.listing {
+            Listing::None => {}
+            Listing::Page | Listing::OwnedPage => {
+                cmd = cmd
+                    .arg(
+                        Arg::new("cursor")
+                            .long("cursor")
+                            .help("Continue from the previous page's next_cursor"),
+                    )
+                    .arg(
+                        Arg::new("limit")
+                            .long("limit")
+                            .value_parser(value_parser!(u16).range(1..=100))
+                            .help("Maximum results per page (1–100)"),
+                    );
+                if matches!(self.listing, Listing::OwnedPage) {
+                    cmd = cmd.arg(
+                        Arg::new("belongs_to")
+                            .long("belongs-to")
+                            .help("Filter by exact Project belongs_to"),
+                    );
+                }
             }
-            if let Some(identity) = identity {
-                query.push(("identity_kind", identity.query_value().to_owned()));
+        }
+        if self.mutates() {
+            cmd = cmd.arg(
+                Arg::new("idempotency-key")
+                    .long("idempotency-key")
+                    .value_parser(parse_idempotency_key)
+                    .help("Deduplicate eligible operations on the server"),
+            );
+        }
+        if self.confirm {
+            cmd = cmd.arg(
+                Arg::new("yes")
+                    .long("yes")
+                    .action(ArgAction::SetTrue)
+                    .help("Confirm this Project lifecycle change"),
+            );
+        }
+        if let Some(input) = &self.input {
+            cmd = (input.arguments)(cmd);
+        }
+        cmd
+    }
+
+    fn path_fields(&self) -> impl Iterator<Item = &'static str> {
+        self.path
+            .split('/')
+            .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
+    }
+
+    fn mutates(&self) -> bool {
+        self.method != Method::GET && !matches!(self.command, "provider preflight" | "user lookup")
+    }
+
+    fn path_for(&self, args: &ArgMatches) -> Vec<String> {
+        self.path
+            .strip_prefix("/v1/")
+            .expect("v1 route")
+            .split('/')
+            .map(|part| {
+                if let Some(name) = part
+                    .strip_prefix('{')
+                    .and_then(|part| part.strip_suffix('}'))
+                {
+                    if name == "key_id" {
+                        text(args, name).expect("key ID").to_owned()
+                    } else {
+                        args.get_one::<uuid::Uuid>(name)
+                            .expect("resource UUID")
+                            .to_string()
+                    }
+                } else {
+                    part.to_owned()
+                }
+            })
+            .collect()
+    }
+
+    fn run(
+        &self,
+        args: &ArgMatches,
+        client: &ControlClient,
+        output: &mut dyn Write,
+    ) -> Result<(), RemoteError> {
+        let path = self.path_for(args);
+        let mut query = Vec::new();
+        if !matches!(self.listing, Listing::None) {
+            if let Some(cursor) = text(args, "cursor") {
+                query.push(("cursor", cursor.to_owned()));
             }
-            if let Some(provider_key) = provider_key {
-                query.push(("provider_key", provider_key));
-            }
-            if let Some(sort) = sort {
-                query.push(("sort", sort.query_value().to_owned()));
-            }
-            if let Some(cursor) = cursor {
-                query.push(("cursor", cursor));
-            }
-            if let Some(limit) = limit {
+            if let Some(limit) = args.get_one::<u16>("limit") {
                 query.push(("limit", limit.to_string()));
             }
-            let value: ProjectUserList = authenticated_server(profile)?
-                .get_with_query(&format!("projects/{project_id}/users"), &query)?;
-            print_json(&ProjectUserListOutput::from(value))
-        }
-        ProjectUserCommand::LookupEmail { project_id, email } => {
-            resource(&project_id)?;
-            let value: ProjectUserLookup = authenticated_server(profile)?.send(
-                Method::POST,
-                &format!("projects/{project_id}/users/lookup"),
-                &ProjectUserEmailLookupRequest { email },
-                None,
-            )?;
-            print_json(&value.user.map(ProjectUserOutput::from))
-        }
-        ProjectUserCommand::Get {
-            project_id,
-            user_id,
-        } => {
-            resources(&[&project_id, &user_id])?;
-            let value: ProjectUser = authenticated_server(profile)?
-                .get(&format!("projects/{project_id}/users/{user_id}"))?;
-            print_json(&ProjectUserOutput::from(value))
-        }
-        ProjectUserCommand::Identities {
-            project_id,
-            user_id,
-        } => {
-            resources(&[&project_id, &user_id])?;
-            let value: ProjectUserIdentityList = authenticated_server(profile)?
-                .get(&format!("projects/{project_id}/users/{user_id}/identities"))?;
-            print_json(&value)
-        }
-        ProjectUserCommand::Disable {
-            project_id,
-            user_id,
-            expected_security_revision,
-            yes,
-        } => {
-            resources(&[&project_id, &user_id])?;
-            let target = format!("projects/{project_id}/users/{user_id}/disable");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "project-user.disable",
-                &target,
-                &serde_json::json!({
-                    "effect": "disable the Project user and revoke its authority",
-                    "expected_security_revision": expected_security_revision,
-                }),
-            )?;
-            let value: ProjectUser = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &ExpectedSecurityRevision {
-                    expected_security_revision,
-                },
-                None,
-            )?;
-            print_json(&ProjectUserOutput::from(value))
-        }
-        ProjectUserCommand::Enable {
-            project_id,
-            user_id,
-            expected_security_revision,
-            yes,
-        } => {
-            resources(&[&project_id, &user_id])?;
-            let target = format!("projects/{project_id}/users/{user_id}/enable");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "project-user.enable",
-                &target,
-                &serde_json::json!({
-                    "effect": "enable fresh authentication without reviving prior credentials",
-                    "expected_security_revision": expected_security_revision,
-                }),
-            )?;
-            let value: ProjectUser = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &ExpectedSecurityRevision {
-                    expected_security_revision,
-                },
-                None,
-            )?;
-            print_json(&ProjectUserOutput::from(value))
-        }
-        ProjectUserCommand::Sessions {
-            project_id,
-            user_id,
-        } => {
-            resources(&[&project_id, &user_id])?;
-            let value: ProjectUserSessions = authenticated_server(profile)?
-                .get(&format!("projects/{project_id}/users/{user_id}/sessions"))?;
-            print_json(&value)
-        }
-        ProjectUserCommand::RevokeApplicationSession {
-            project_id,
-            user_id,
-            session_id,
-            expected_session_revision,
-            yes,
-        } => revoke_project_user_session(
-            profile,
-            "application",
-            &project_id,
-            &user_id,
-            &session_id,
-            expected_session_revision,
-            yes,
-        ),
-        ProjectUserCommand::RevokeBrowserSession {
-            project_id,
-            user_id,
-            session_id,
-            expected_session_revision,
-            yes,
-        } => revoke_project_user_session(
-            profile,
-            "browser",
-            &project_id,
-            &user_id,
-            &session_id,
-            expected_session_revision,
-            yes,
-        ),
-    }
-}
-
-fn revoke_project_user_session(
-    profile: Option<&str>,
-    session_kind: &str,
-    project_id: &str,
-    user_id: &str,
-    session_id: &str,
-    expected_session_revision: i64,
-    yes: bool,
-) -> Result<(), RemoteError> {
-    resources(&[project_id, user_id, session_id])?;
-    let collection = match session_kind {
-        "application" => "application-sessions",
-        "browser" => "browser-sessions",
-        _ => return Err(RemoteError::InvalidApiResponse),
-    };
-    let target = format!("projects/{project_id}/users/{user_id}/{collection}/{session_id}/revoke");
-    let stored = require_confirmation(
-        yes,
-        profile,
-        &format!("project-user.{session_kind}-session.revoke"),
-        &target,
-        &serde_json::json!({
-            "effect": "revoke the exact session",
-            "expected_session_revision": expected_session_revision,
-        }),
-    )?;
-    let client = authenticated_server_snapshot(stored)?;
-    let request = ExpectedSessionRevision {
-        expected_session_revision,
-    };
-    match session_kind {
-        "application" => {
-            let value: ApplicationSession = client.send(Method::POST, &target, &request, None)?;
-            print_json(&value)
-        }
-        "browser" => {
-            let value: BrowserSession = client.send(Method::POST, &target, &request, None)?;
-            print_json(&value)
-        }
-        _ => Err(RemoteError::InvalidApiResponse),
-    }
-}
-
-fn run_project_policy(profile: Option<&str>, args: ProjectPolicyArgs) -> Result<(), RemoteError> {
-    match args.command {
-        ProjectPolicyCommand::Get { project_id } => {
-            resource(&project_id)?;
-            let value: ProjectPolicy =
-                authenticated_server(profile)?.get(&format!("projects/{project_id}/policy"))?;
-            print_json(&value)
-        }
-        ProjectPolicyCommand::Set {
-            project_id,
-            access_token_lifetime_seconds,
-            browser_session_reuse,
-            expected_claims_revision,
-            expected_session_revision,
-            yes,
-        } => {
-            resource(&project_id)?;
-            let target = format!("projects/{project_id}/policy");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "project.policy.replace",
-                &target,
-                &serde_json::json!({
-                    "effect": "replace the complete token and browser-session policy",
-                    "access_token_lifetime_seconds": access_token_lifetime_seconds,
-                    "browser_session_reuse": browser_session_reuse,
-                    "expected_claims_revision": expected_claims_revision,
-                    "expected_session_revision": expected_session_revision,
-                }),
-            )?;
-            let value: ProjectPolicy = authenticated_server_snapshot(stored)?.send(
-                Method::PUT,
-                &target,
-                &UpdateProjectPolicyRequest {
-                    access_token_lifetime_seconds,
-                    browser_session_reuse,
-                    expected_claims_revision,
-                    expected_session_revision,
-                },
-                None,
-            )?;
-            print_json(&value)
-        }
-    }
-}
-
-pub(crate) fn run_application(
-    profile: Option<&str>,
-    args: ApplicationArgs,
-) -> Result<(), RemoteError> {
-    match args.command {
-        ApplicationCommand::List { project_id } => {
-            resource(&project_id)?;
-            let value: ApplicationList = authenticated_server(profile)?
-                .get(&format!("projects/{project_id}/applications"))?;
-            print_json(&value)
-        }
-        ApplicationCommand::Get {
-            project_id,
-            application_id,
-        } => {
-            resources(&[&project_id, &application_id])?;
-            let value: Application = authenticated_server(profile)?.get(&format!(
-                "projects/{project_id}/applications/{application_id}"
-            ))?;
-            print_json(&value)
-        }
-        ApplicationCommand::Create {
-            project_id,
-            display_name,
-            application_type,
-            idempotency_key,
-        } => {
-            resource(&project_id)?;
-            idem(&idempotency_key)?;
-            let value: Application = authenticated_server(profile)?.send(
-                Method::POST,
-                &format!("projects/{project_id}/applications"),
-                &CreateApplicationRequest {
-                    display_name,
-                    application_type: application_type.into(),
-                },
-                Some(&idempotency_key),
-            )?;
-            print_json(&value)
-        }
-        ApplicationCommand::Disable {
-            project_id,
-            application_id,
-            expected_security_revision,
-            yes,
-        } => {
-            resources(&[&project_id, &application_id])?;
-            let target = format!("projects/{project_id}/applications/{application_id}/disable");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "application.disable",
-                &target,
-                &serde_json::json!({
-                    "effect": "monotonically disable the Application",
-                    "expected_security_revision": expected_security_revision,
-                }),
-            )?;
-            let value: Application = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &ExpectedSecurityRevision {
-                    expected_security_revision,
-                },
-                None,
-            )?;
-            print_json(&value)
-        }
-        ApplicationCommand::UserEvent(args) => run_application_user_event(profile, args),
-    }
-}
-
-fn run_application_user_event(
-    profile: Option<&str>,
-    args: ApplicationUserEventArgs,
-) -> Result<(), RemoteError> {
-    match args.command {
-        ApplicationUserEventCommand::List {
-            project_id,
-            application_id,
-            cursor,
-            limit,
-        } => {
-            resources(&[&project_id, &application_id])?;
-            let query = history_query(cursor, limit)?;
-            let value: ApplicationUserEventList = authenticated_server(profile)?.get_with_query(
-                &format!("projects/{project_id}/applications/{application_id}/user-events"),
-                &query,
-            )?;
-            print_json(&ApplicationUserEventListOutput::from(value))
-        }
-    }
-}
-
-fn provider_egress_confirmation_effect(
-    project_id: &str,
-    request: &UpdateProviderEgressPolicyRequest,
-) -> serde_json::Value {
-    serde_json::json!({
-        "effect": "replace the Project provider egress allowlist",
-        "project_id": project_id,
-        "mode": &request.mode,
-        "exact_origins": &request.exact_origins,
-        "expected_revision": request.expected_revision,
-    })
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "typed provider dispatch keeps each reviewed command and trust transition visible"
-)]
-pub(crate) fn run_provider(profile: Option<&str>, args: ProviderArgs) -> Result<(), RemoteError> {
-    match args.command {
-        ProviderCommand::EgressGet { project_id } => {
-            resource(&project_id)?;
-            let value: ProviderEgressPolicy = authenticated_server(profile)?
-                .get(&format!("projects/{project_id}/provider-egress-policy"))?;
-            print_json(&value)
-        }
-        ProviderCommand::EgressSet {
-            project_id,
-            mode,
-            exact_origin,
-            expected_revision,
-            yes,
-        } => {
-            resource(&project_id)?;
-            let target = format!("projects/{project_id}/provider-egress-policy");
-            let request = UpdateProviderEgressPolicyRequest {
-                mode: mode.into(),
-                exact_origins: exact_origin,
-                expected_revision,
-            };
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "provider.egress-set",
-                &target,
-                &provider_egress_confirmation_effect(&project_id, &request),
-            )?;
-            let value: ProviderEgressPolicy = authenticated_server_snapshot(stored)?.send(
-                Method::PUT,
-                &target,
-                &request,
-                None,
-            )?;
-            print_json(&value)
-        }
-        ProviderCommand::Preflight {
-            project_id,
-            provider_key,
-            issuer,
-        } => {
-            resource(&project_id)?;
-            let value: OidcPreflightResult = authenticated_server(profile)?.send(
-                Method::POST,
-                &format!("projects/{project_id}/providers/oidc/preflight"),
-                &OidcPreflightRequest {
-                    provider_key,
-                    issuer,
-                },
-                None,
-            )?;
-            print_json(&value)
-        }
-        ProviderCommand::List { project_id } => {
-            resource(&project_id)?;
-            let value: ProviderList =
-                authenticated_server(profile)?.get(&format!("projects/{project_id}/providers"))?;
-            print_json(&value)
-        }
-        ProviderCommand::Create {
-            project_id,
-            kind,
-            provider_key,
-            display_name,
-            issuer,
-            client_id,
-            client_secret_env,
-            managed_profile_enabled,
-            expected_project_revision,
-            idempotency_key,
-        } => {
-            resource(&project_id)?;
-            idem(&idempotency_key)?;
-            let kind: ProviderKind = kind.into();
-            if matches!(kind, ProviderKind::Oidc) != issuer.is_some() {
-                return Err(RemoteError::InvalidProviderVariant);
+            if matches!(self.listing, Listing::OwnedPage)
+                && let Some(owner) = text(args, "belongs_to")
+            {
+                query.push(("belongs_to", owner.to_owned()));
             }
-            let client = authenticated_server(profile)?;
-            let mut request = CreateProviderRequest {
-                kind,
-                provider_key,
-                display_name,
-                issuer,
-                client_id,
-                client_secret: client.read_write_only_secret(&client_secret_env)?,
-                managed_profile_enabled,
-                expected_project_revision,
-            };
-            let result: Result<Provider, RemoteError> = client.send(
-                Method::POST,
-                &format!("projects/{project_id}/providers"),
-                &request,
-                Some(&idempotency_key),
-            );
-            request.client_secret.zeroize();
-            print_json(&result?)
         }
-        ProviderCommand::Disable {
-            project_id,
-            provider_id,
-            expected_provider_revision,
-            yes,
-        } => {
-            resources(&[&project_id, &provider_id])?;
-            let target = format!("projects/{project_id}/providers/{provider_id}/disable");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "provider.disable",
-                &target,
-                &serde_json::json!({
-                    "effect": "monotonically disable the provider",
-                    "expected_provider_revision": expected_provider_revision,
-                }),
-            )?;
-            let value: Provider = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &ProviderRevisionRequest {
-                    expected_provider_revision,
-                },
-                None,
-            )?;
-            print_json(&value)
-        }
-        ProviderCommand::Assign {
-            project_id,
-            provider_id,
-            application_id,
-            expected_application_revision,
-            yes,
-        } => {
-            resources(&[&project_id, &provider_id, &application_id])?;
-            let target = format!(
-                "projects/{project_id}/providers/{provider_id}/assignments/{application_id}"
-            );
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "provider.assign",
-                &target,
-                &serde_json::json!({
-                    "effect": "enable this provider for the exact Application",
-                    "expected_application_revision": expected_application_revision,
-                }),
-            )?;
-            let client = authenticated_server_snapshot(stored)?;
-            provider_assignment(
-                &client,
-                Method::PUT,
-                &project_id,
-                &provider_id,
-                &application_id,
-                expected_application_revision,
-            )
-        }
-        ProviderCommand::Unassign {
-            project_id,
-            provider_id,
-            application_id,
-            expected_application_revision,
-            yes,
-        } => {
-            resources(&[&project_id, &provider_id, &application_id])?;
-            let target = format!(
-                "projects/{project_id}/providers/{provider_id}/assignments/{application_id}/unassign"
-            );
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "provider.unassign",
-                &target,
-                &serde_json::json!({
-                    "effect": "disable this provider for the exact Application",
-                    "expected_application_revision": expected_application_revision,
-                }),
-            )?;
-            let client = authenticated_server_snapshot(stored)?;
-            provider_assignment(
-                &client,
-                Method::POST,
-                &project_id,
-                &provider_id,
-                &application_id,
-                expected_application_revision,
-            )
-        }
+        let key = if self.mutates() {
+            text(args, "idempotency-key")
+        } else {
+            None
+        };
+        let body = self
+            .input
+            .as_ref()
+            .map(|input| (input.encode)(args, client))
+            .transpose()?;
+        let response = client.request(self.method.clone(), &path, &query, body, key)?;
+        (self.print)(response, self.status, output)
     }
 }
 
-fn provider_assignment(
-    client: &AuthenticatedServerClient,
-    method: Method,
-    project_id: &str,
-    provider_id: &str,
-    application_id: &str,
-    expected_application_revision: i64,
-) -> Result<(), RemoteError> {
-    resources(&[project_id, provider_id, application_id])?;
-    let suffix = if method == Method::POST {
-        "/unassign"
-    } else {
-        ""
+fn parse_key_id(value: &str) -> Result<String, &'static str> {
+    if value.is_empty()
+        || matches!(value, "." | "..")
+        || value.contains(['/', '\\', '%'])
+        || value.chars().any(char::is_control)
+    {
+        return Err("expected a key identifier");
+    }
+    Ok(value.to_owned())
+}
+
+fn parse_idempotency_key(value: &str) -> Result<String, &'static str> {
+    if value.is_empty()
+        || value.len() > 128
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b',')
+    {
+        return Err("expected 1–128 printable ASCII characters excluding spaces and commas");
+    }
+    Ok(value.to_owned())
+}
+
+#[derive(Clone, Copy)]
+enum Field {
+    Text,
+    OptionalText,
+    Strings,
+    Revision,
+    SomeRevision,
+    NoRevision,
+    Seconds,
+    OptionalSeconds,
+    Port,
+    Bool,
+    ProviderKind,
+    EgressMode,
+    SmtpTlsMode,
+    MutationKind,
+    Secret,
+    OptionalSecret,
+}
+
+fn argument(cmd: Command, name: &'static str, kind: Field) -> Command {
+    let flag = name.replace('_', "-");
+    let arg = Arg::new(name).long(flag.clone());
+    if matches!(kind, Field::Secret | Field::OptionalSecret) {
+        let stdin = format!("{name}_stdin");
+        let env = format!("{name}_env");
+        let mut env_arg = Arg::new(env)
+            .long(format!("{flag}-env"))
+            .value_name("VARIABLE")
+            .conflicts_with(stdin.clone())
+            .help("Read the secret from an environment variable");
+        if matches!(kind, Field::Secret) {
+            env_arg = env_arg.required_unless_present(stdin.clone());
+        }
+        return cmd.arg(env_arg).arg(
+            Arg::new(stdin)
+                .long(format!("{flag}-stdin"))
+                .action(ArgAction::SetTrue)
+                .help("Read the secret from stdin"),
+        );
+    }
+    let arg = match kind {
+        Field::Text => arg.required(true),
+        Field::OptionalText => arg,
+        Field::Strings => arg
+            .action(ArgAction::Append)
+            .help("Repeat for multiple values; omit for an empty list"),
+        Field::Revision | Field::SomeRevision => arg
+            .value_parser(value_parser!(i64).range(1..))
+            .required(true),
+        Field::NoRevision => return cmd,
+        Field::Seconds | Field::OptionalSeconds => arg
+            .value_parser(value_parser!(u32))
+            .required(matches!(kind, Field::Seconds)),
+        Field::Port => arg
+            .value_parser(value_parser!(u16).range(1..))
+            .required(true),
+        Field::Bool => arg.value_parser(value_parser!(bool)).required(true),
+        Field::ProviderKind => arg
+            .value_parser(PossibleValuesParser::new(["oidc", "github"]))
+            .required(true),
+        Field::EgressMode => arg
+            .value_parser(PossibleValuesParser::new(["allow_all", "allowlist"]))
+            .required(true),
+        Field::SmtpTlsMode => arg
+            .value_parser(PossibleValuesParser::new(["implicit_tls", "starttls"]))
+            .required(true),
+        Field::MutationKind => arg
+            .value_parser(PossibleValuesParser::new(["link", "unlink", "merge"]))
+            .required(true),
+        Field::Secret | Field::OptionalSecret => unreachable!(),
     };
-    let value: Provider = client.send(
-        method,
-        &format!(
-            "projects/{project_id}/providers/{provider_id}/assignments/{application_id}{suffix}"
-        ),
-        &ProviderAssignmentRequest {
-            expected_application_revision,
-        },
-        None,
-    )?;
-    print_json(&value)
+    cmd.arg(arg)
 }
 
-pub(crate) fn run_signing_key(
-    profile: Option<&str>,
-    args: SigningKeyArgs,
-) -> Result<(), RemoteError> {
-    match args.command {
-        SigningKeyCommand::List { project_id } => {
-            resource(&project_id)?;
-            let value: SigningKeyList = authenticated_server(profile)?
-                .get(&format!("projects/{project_id}/signing-keys"))?;
-            print_json(&value)
-        }
-        SigningKeyCommand::Rotate {
-            project_id,
-            expected_project_revision,
-            idempotency_key,
-        } => {
-            resource(&project_id)?;
-            idem(&idempotency_key)?;
-            let value: SigningKey = authenticated_server(profile)?.send(
-                Method::POST,
-                &format!("projects/{project_id}/signing-keys/rotate"),
-                &RotateSigningKeyRequest {
-                    expected_project_revision,
-                },
-                Some(&idempotency_key),
-            )?;
-            print_json(&value)
-        }
-        SigningKeyCommand::Revoke(args) => revoke_signing_key(profile, &args),
-    }
+fn text<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {
+    args.get_one::<String>(name).map(String::as_str)
 }
 
-fn revoke_signing_key(profile: Option<&str>, args: &KeyTransitionArgs) -> Result<(), RemoteError> {
-    resources(&[&args.project_id, &args.key_id])?;
-    let target = format!(
-        "projects/{}/signing-keys/{}/revoke",
-        args.project_id, args.key_id
-    );
-    let stored = require_confirmation(
-        args.yes,
-        profile,
-        "signing-key.revoke",
-        &target,
-        &serde_json::json!({
-            "effect": "immediately revoke the signing key",
-            "expected_ring_revision": args.expected_ring_revision,
-        }),
-    )?;
-    let value: SigningKey = authenticated_server_snapshot(stored)?.send(
-        Method::POST,
-        &target,
-        &KeyTransitionRequest {
-            expected_ring_revision: args.expected_ring_revision,
-        },
-        None,
-    )?;
-    print_json(&value)
+fn field<T: Clone + Send + Sync + 'static>(args: &ArgMatches, name: &str) -> Option<T> {
+    args.get_one::<T>(name).cloned()
 }
 
-pub(crate) fn run_webhook(profile: Option<&str>, args: WebhookArgs) -> Result<(), RemoteError> {
-    match args.command {
-        WebhookCommand::Endpoint(args) => run_webhook_endpoint(profile, args),
-        WebhookCommand::Delivery(args) => run_webhook_delivery(profile, args),
-    }
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "typed endpoint lifecycle dispatch keeps write-only secret and confirmation boundaries visible"
-)]
-fn run_webhook_endpoint(
-    profile: Option<&str>,
-    args: WebhookEndpointArgs,
-) -> Result<(), RemoteError> {
-    match args.command {
-        WebhookEndpointCommand::List {
-            project_id,
-            application_id,
-        } => {
-            let base = webhook_base(&project_id, &application_id)?;
-            let value: WebhookEndpointList = authenticated_server(profile)?.get(&base)?;
-            print_json(&value)
-        }
-        WebhookEndpointCommand::Get {
-            project_id,
-            application_id,
-            endpoint_id,
-        } => {
-            let base = webhook_base(&project_id, &application_id)?;
-            resource(&endpoint_id)?;
-            let value: WebhookEndpoint =
-                authenticated_server(profile)?.get(&format!("{base}/{endpoint_id}"))?;
-            print_json(&value)
-        }
-        WebhookEndpointCommand::Create {
-            project_id,
-            application_id,
-            url,
-            events,
-            secret_env,
-            idempotency_key,
-        } => {
-            let base = webhook_base(&project_id, &application_id)?;
-            idem(&idempotency_key)?;
-            let client = authenticated_server(profile)?;
-            let mut request = CreateWebhookEndpointRequest {
-                url,
-                subscribed_event_types: events.into_iter().map(Into::into).collect(),
-                secret: client.read_write_only_secret(&secret_env)?,
-            };
-            let result: Result<WebhookEndpoint, RemoteError> =
-                client.send(Method::POST, &base, &request, Some(&idempotency_key));
-            request.secret.zeroize();
-            print_json(&result?)
-        }
-        WebhookEndpointCommand::Update {
-            project_id,
-            application_id,
-            endpoint_id,
-            events,
-            expected_revision,
-            yes,
-        } => {
-            let base = webhook_base(&project_id, &application_id)?;
-            resource(&endpoint_id)?;
-            let target = format!("{base}/{endpoint_id}");
-            let subscribed_event_types = events
-                .into_iter()
-                .map(Into::into)
-                .collect::<Vec<owlauth_types::control::ApplicationUserEventType>>();
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "webhook-endpoint.subscription.replace",
-                &target,
-                &serde_json::json!({
-                    "effect": "replace the complete webhook event subscription",
-                    "subscribed_event_types": subscribed_event_types,
-                    "expected_revision": expected_revision,
-                }),
-            )?;
-            let value: WebhookEndpoint = authenticated_server_snapshot(stored)?.send(
-                Method::PUT,
-                &target,
-                &UpdateWebhookEndpointRequest {
-                    subscribed_event_types,
-                    expected_revision,
-                },
-                None,
-            )?;
-            print_json(&value)
-        }
-        WebhookEndpointCommand::PrepareSecretRotation {
-            project_id,
-            application_id,
-            endpoint_id,
-            secret_env,
-            expected_revision,
-            idempotency_key,
-        } => {
-            let base = webhook_base(&project_id, &application_id)?;
-            resource(&endpoint_id)?;
-            idem(&idempotency_key)?;
-            let client = authenticated_server(profile)?;
-            let mut request = PrepareWebhookSecretRotationRequest {
-                secret: client.read_write_only_secret(&secret_env)?,
-                expected_revision,
-            };
-            let result: Result<PreparedWebhookSecretRotation, RemoteError> = client.send(
-                Method::POST,
-                &format!("{base}/{endpoint_id}/secret-rotations"),
-                &request,
-                Some(&idempotency_key),
-            );
-            request.secret.zeroize();
-            print_json(&result?)
-        }
-        WebhookEndpointCommand::ActivateSecretRotation {
-            project_id,
-            application_id,
-            endpoint_id,
-            generation,
-            expected_revision,
-            overlap_seconds,
-            yes,
-        } => {
-            let base = webhook_base(&project_id, &application_id)?;
-            resource(&endpoint_id)?;
-            let target = format!("{base}/{endpoint_id}/secret-rotations/{generation}/activate");
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "webhook-endpoint.secret-rotation.activate",
-                &target,
-                &serde_json::json!({
-                    "effect": "activate the prepared signing-secret generation",
-                    "generation": generation,
-                    "overlap_seconds": overlap_seconds,
-                    "expected_revision": expected_revision,
-                }),
-            )?;
-            let value: WebhookEndpoint = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &ActivateWebhookSecretRotationRequest {
-                    expected_revision,
-                    overlap_seconds,
-                },
-                None,
-            )?;
-            print_json(&value)
-        }
-        WebhookEndpointCommand::Test(args) => {
-            let stored = confirm_webhook_transition(profile, "test", &args)?;
-            webhook_endpoint_transition(stored, "test", &args)
-        }
-        WebhookEndpointCommand::Activate(args) => {
-            let stored = confirm_webhook_transition(profile, "activate", &args)?;
-            webhook_endpoint_transition(stored, "activate", &args)
-        }
-        WebhookEndpointCommand::Disable(args) => {
-            let stored = confirm_webhook_transition(profile, "disable", &args)?;
-            webhook_endpoint_transition(stored, "disable", &args)
-        }
-    }
-}
-
-fn confirm_webhook_transition(
-    profile: Option<&str>,
-    transition: &str,
-    args: &WebhookEndpointTransitionArgs,
-) -> Result<StoredProfile, RemoteError> {
-    let base = webhook_base(&args.project_id, &args.application_id)?;
-    resource(&args.endpoint_id)?;
-    let target = format!("{base}/{}/{transition}", args.endpoint_id);
-    require_confirmation(
-        args.yes,
-        profile,
-        &format!("webhook-endpoint.{transition}"),
-        &target,
-        &serde_json::json!({
-            "effect": "dispatch or change the webhook endpoint",
-            "expected_revision": args.expected_revision,
-        }),
+fn secret(
+    args: &ArgMatches,
+    client: &ControlClient,
+    name: &str,
+) -> Result<Option<zeroize::Zeroizing<String>>, RemoteError> {
+    client.read_secret(
+        text(args, &format!("{name}_env")),
+        args.get_flag(&format!("{name}_stdin")),
     )
 }
 
-fn webhook_endpoint_transition(
-    stored: StoredProfile,
-    transition: &str,
-    args: &WebhookEndpointTransitionArgs,
+fn print_response<T: DeserializeOwned + Serialize>(
+    response: Response,
+    status: u16,
+    output: &mut dyn Write,
 ) -> Result<(), RemoteError> {
-    let base = webhook_base(&args.project_id, &args.application_id)?;
-    resource(&args.endpoint_id)?;
-    let value: WebhookEndpoint = authenticated_server_snapshot(stored)?.send(
-        Method::POST,
-        &format!("{base}/{}/{transition}", args.endpoint_id),
-        &ExpectedWebhookEndpointRevision {
-            expected_revision: args.expected_revision,
-        },
-        None,
-    )?;
-    print_json(&value)
+    remote::write_json(output, &remote::decode::<T>(response, status)?)
 }
 
-fn run_webhook_delivery(
-    profile: Option<&str>,
-    args: WebhookDeliveryArgs,
-) -> Result<(), RemoteError> {
-    match args.command {
-        WebhookDeliveryCommand::List {
-            project_id,
-            application_id,
-            endpoint_id,
-            cursor,
-            limit,
-        } => {
-            resources(&[&project_id, &application_id])?;
-            let path =
-                format!("projects/{project_id}/applications/{application_id}/webhook-deliveries");
-            let mut query = Vec::new();
-            if let Some(endpoint_id) = endpoint_id {
-                resource(&endpoint_id)?;
-                query.push(("endpoint_id", endpoint_id));
-            }
-            query.extend(history_query(cursor, limit)?);
-            let value: WebhookDeliveryList =
-                authenticated_server(profile)?.get_with_query(&path, &query)?;
-            print_json(&value)
-        }
-        WebhookDeliveryCommand::Replay {
-            project_id,
-            application_id,
-            delivery_id,
-            yes,
-        } => {
-            resources(&[&project_id, &application_id, &delivery_id])?;
-            let target = format!(
-                "projects/{project_id}/applications/{application_id}/webhook-deliveries/{delivery_id}/replay"
-            );
-            let stored = require_confirmation(
-                yes,
-                profile,
-                "webhook-delivery.replay",
-                &target,
-                &serde_json::json!({
-                    "effect": "create one new delivery for the same immutable event and endpoint",
-                    "confirm": true,
-                }),
-            )?;
-            let value: WebhookDelivery = authenticated_server_snapshot(stored)?.send(
-                Method::POST,
-                &target,
-                &ReplayWebhookDeliveryRequest { confirm: true },
-                None,
-            )?;
-            print_json(&value)
+// Event payloads can contain user projections. Operator CLI output is event metadata.
+#[derive(Serialize)]
+struct EventSummary {
+    id: String,
+    application_id: String,
+    event_type: String,
+    created_at: String,
+}
+
+impl From<control::WebhookEvent> for EventSummary {
+    fn from(event: control::WebhookEvent) -> Self {
+        Self {
+            id: event.id,
+            application_id: event.application_id,
+            event_type: event.event_type,
+            created_at: event.created_at,
         }
     }
 }
 
-fn history_query(
-    cursor: Option<String>,
-    limit: Option<usize>,
-) -> Result<Vec<(&'static str, String)>, RemoteError> {
-    if limit.is_some_and(|value| !(1..=100).contains(&value)) {
-        return Err(RemoteError::InvalidHistoryLimit);
-    }
-    let mut query = Vec::new();
-    if let Some(cursor) = cursor {
-        query.push(("cursor", cursor));
-    }
-    if let Some(limit) = limit {
-        query.push(("limit", limit.to_string()));
-    }
-    Ok(query)
+fn print_event(response: Response, status: u16, output: &mut dyn Write) -> Result<(), RemoteError> {
+    let event = remote::decode::<control::WebhookEvent>(response, status)?;
+    remote::write_json(output, &EventSummary::from(event))
 }
 
-fn webhook_base(project_id: &str, application_id: &str) -> Result<String, RemoteError> {
-    resources(&[project_id, application_id])?;
-    Ok(format!(
-        "projects/{project_id}/applications/{application_id}/webhook-endpoints"
-    ))
-}
-
-fn resource(value: &str) -> Result<(), RemoteError> {
-    validate_resource_id(value)
-}
-
-fn resources(values: &[&str]) -> Result<(), RemoteError> {
-    values.iter().try_for_each(|value| resource(value))
-}
-
-fn idem(value: &str) -> Result<(), RemoteError> {
-    validate_idempotency_key(value)
+fn print_event_page(
+    response: Response,
+    status: u16,
+    output: &mut dyn Write,
+) -> Result<(), RemoteError> {
+    let page = remote::decode::<control::WebhookEvents>(response, status)?;
+    let items: Vec<_> = page.items.into_iter().map(EventSummary::from).collect();
+    remote::write_json(
+        output,
+        &serde_json::json!({"items": items, "next_cursor": page.next_cursor}),
+    )
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-        thread,
-        time::Duration,
-    };
-
-    use serde::Serialize;
-    use serde_json::{Value, json};
-    use url::Url;
-
-    use super::*;
-    use crate::remote::AuthenticatedServerClient;
-
-    struct CapturedRequest {
-        head: String,
-        body: Vec<u8>,
-    }
-
-    fn capture_server() -> (String, thread::JoinHandle<CapturedRequest>) {
-        capture_server_with_response(json!({}))
-    }
-
-    fn capture_server_with_response(
-        response: Value,
-    ) -> (String, thread::JoinHandle<CapturedRequest>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let origin = format!("http://{}/", listener.local_addr().unwrap());
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0_u8; 4096];
-            let header_end = loop {
-                let read = stream.read(&mut buffer).unwrap();
-                assert!(read > 0, "request closed before headers completed");
-                request.extend_from_slice(&buffer[..read]);
-                if let Some(index) = request.windows(4).position(|value| value == b"\r\n\r\n") {
-                    break index + 4;
-                }
-            };
-            let head = String::from_utf8(request[..header_end].to_vec()).unwrap();
-            let content_length = head
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().unwrap())
-                })
-                .unwrap_or(0);
-            while request.len() < header_end + content_length {
-                let read = stream.read(&mut buffer).unwrap();
-                assert!(read > 0, "request closed before body completed");
-                request.extend_from_slice(&buffer[..read]);
-            }
-            let response = serde_json::to_vec(&response).unwrap();
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                response.len()
-            )
-            .unwrap();
-            stream.write_all(&response).unwrap();
-            CapturedRequest {
-                head,
-                body: request[header_end..header_end + content_length].to_vec(),
-            }
-        });
-        (origin, server)
-    }
-
-    fn openapi_operation(method: &Method, path: &str) -> Value {
-        let document = serde_json::to_value(owlauth_types::control::openapi()).unwrap();
-        let paths = document["paths"].as_object().unwrap();
-        let expected_segments = path.split('/').collect::<Vec<_>>();
-        let operation = paths.iter().find_map(|(template, operations)| {
-            let template = template.strip_prefix("/v1/")?;
-            let template_segments = template.split('/').collect::<Vec<_>>();
-            (template_segments.len() == expected_segments.len()
-                && template_segments
-                    .iter()
-                    .zip(&expected_segments)
-                    .all(|(template, actual)| {
-                        template == actual || template.starts_with('{') && template.ends_with('}')
-                    }))
-            .then_some(operations)
-        });
-        let method = method.as_str().to_ascii_lowercase();
-        operation
-            .and_then(|operations| operations.get(&method))
-            .cloned()
-            .unwrap_or_else(|| {
-                panic!("CLI route {method} /v1/{path} is absent from Control OpenAPI")
-            })
-    }
-
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "owned table entries keep each transport case compact and independent"
-    )]
-    fn assert_send<B: Serialize>(
-        method: Method,
-        path: &str,
-        body: &B,
-        idempotency_key: Option<&str>,
-        expected_body: Value,
-    ) {
-        let operation = openapi_operation(&method, path);
-        let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
-        let request_type = std::any::type_name::<B>().rsplit("::").next().unwrap();
-        assert_eq!(
-            schema["$ref"],
-            format!("#/components/schemas/{request_type}"),
-            "CLI request type for {} /v1/{path} drifted from Control OpenAPI",
-            method.as_str()
-        );
-        let (origin, server) = capture_server();
-        let client = AuthenticatedServerClient::for_transport_test(
-            Url::parse(&format!("{origin}v1/")).unwrap(),
-        );
-        let _: Value = client
-            .send(method.clone(), path, body, idempotency_key)
-            .unwrap();
-        let captured = server.join().unwrap();
-        assert!(
-            captured
-                .head
-                .starts_with(&format!("{} /v1/{path} HTTP/1.1", method.as_str()))
-        );
-        let lower = captured.head.to_ascii_lowercase();
-        assert!(lower.contains("authorization: bearer owl_ctrl_v1_"));
-        match idempotency_key {
-            Some(key) => assert!(lower.contains(&format!("idempotency-key: {key}"))),
-            None => assert!(!lower.contains("idempotency-key:")),
-        }
-        assert_eq!(
-            serde_json::from_slice::<Value>(&captured.body).unwrap(),
-            expected_body
-        );
-    }
-
-    fn assert_get<T: serde::de::DeserializeOwned>(path: &str, response: Value) {
-        let operation = openapi_operation(&Method::GET, path);
-        assert!(operation.get("requestBody").is_none());
-        let (origin, server) = capture_server_with_response(response);
-        let client = AuthenticatedServerClient::for_transport_test(
-            Url::parse(&format!("{origin}v1/")).unwrap(),
-        );
-        let _: T = client.get(path).unwrap();
-        let captured = server.join().unwrap();
-        assert!(
-            captured
-                .head
-                .starts_with(&format!("GET /v1/{path} HTTP/1.1"))
-        );
-        assert!(captured.body.is_empty());
-    }
-
-    fn assert_get_query(path: &str, query: &[(&str, &str)], expected_target: &str) {
-        let operation = openapi_operation(&Method::GET, path);
-        assert!(operation.get("requestBody").is_none());
-        let (origin, server) = capture_server();
-        let client = AuthenticatedServerClient::for_transport_test(
-            Url::parse(&format!("{origin}v1/")).unwrap(),
-        );
-        let query = query
-            .iter()
-            .map(|(name, value)| (*name, (*value).to_owned()))
-            .collect::<Vec<_>>();
-        let _: Value = client.get_with_query(path, &query).unwrap();
-        let captured = server.join().unwrap();
-        assert!(
-            captured
-                .head
-                .starts_with(&format!("GET {expected_target} HTTP/1.1"))
-        );
-        assert!(captured.body.is_empty());
-    }
-
-    #[test]
-    fn project_user_output_omits_profile_fields_from_single_and_list_responses() {
-        const DISPLAY_SENTINEL: &str = "PROFILE-DISPLAY-SENTINEL-MUST-NOT-LEAK";
-        const PICTURE_SENTINEL: &str = "https://profile.invalid/PICTURE-SENTINEL-MUST-NOT-LEAK";
-        let source_user = json!({
-            "id": "11111111-1111-4111-8111-111111111111",
-            "project_id": "22222222-2222-4222-8222-222222222222",
-            "public_id": "usr_public",
-            "status": "active",
-            "user_revision": 7,
-            "security_revision": 11,
-            "display_name": DISPLAY_SENTINEL,
-            "picture_url": PICTURE_SENTINEL,
-            "created_at": "2026-08-01T10:20:30Z",
-            "updated_at": "2026-08-02T11:22:33Z"
-        });
-        let expected = json!({
-            "id": "11111111-1111-4111-8111-111111111111",
-            "project_id": "22222222-2222-4222-8222-222222222222",
-            "public_id": "usr_public",
-            "status": "active",
-            "user_revision": 7,
-            "security_revision": 11,
-            "created_at": "2026-08-01T10:20:30Z",
-            "updated_at": "2026-08-02T11:22:33Z"
-        });
-
-        let single_source: ProjectUser = serde_json::from_value(source_user.clone()).unwrap();
-        let single_output = serde_json::to_value(ProjectUserOutput::from(single_source)).unwrap();
-        assert_eq!(single_output, expected);
-
-        let list_source: ProjectUserList =
-            serde_json::from_value(json!({ "items": [source_user] })).unwrap();
-        let list_output = serde_json::to_value(ProjectUserListOutput::from(list_source)).unwrap();
-        assert_eq!(
-            list_output,
-            json!({ "items": [expected], "next_cursor": null })
-        );
-
-        let serialized = serde_json::to_string(&list_output).unwrap();
-        assert!(!serialized.contains(DISPLAY_SENTINEL));
-        assert!(!serialized.contains(PICTURE_SENTINEL));
-        assert!(!serialized.contains("display_name"));
-        assert!(!serialized.contains("picture_url"));
-    }
-
-    #[test]
-    fn application_user_event_output_omits_body_from_source_response() {
-        const BODY_SENTINEL: &str = "EVENT-BODY-SENTINEL-MUST-NOT-LEAK";
-        let source: ApplicationUserEventList = serde_json::from_value(json!({
-            "items": [{
-                "event_id": "evt_123",
-                "project_id": "11111111-1111-4111-8111-111111111111",
-                "application_id": "22222222-2222-4222-8222-222222222222",
-                "user_id": "33333333-3333-4333-8333-333333333333",
-                "event_type": "user.projection.updated",
-                "user_revision": 13,
-                "projection_revision": 17,
-                "projection_schema": "projection.v1",
-                "safe_body": { "unmistakable_secret": BODY_SENTINEL },
-                "occurred_at": "2026-08-03T12:34:56Z"
-            }],
-            "next_cursor": "cursor_456"
-        }))
-        .unwrap();
-
-        let output = serde_json::to_value(ApplicationUserEventListOutput::from(source)).unwrap();
-        assert_eq!(
-            output,
-            json!({
-                "items": [{
-                    "event_id": "evt_123",
-                    "project_id": "11111111-1111-4111-8111-111111111111",
-                    "application_id": "22222222-2222-4222-8222-222222222222",
-                    "user_id": "33333333-3333-4333-8333-333333333333",
-                    "event_type": "user.projection.updated",
-                    "user_revision": 13,
-                    "projection_revision": 17,
-                    "projection_schema": "projection.v1",
-                    "occurred_at": "2026-08-03T12:34:56Z"
-                }],
-                "next_cursor": "cursor_456"
-            })
-        );
-        let serialized = serde_json::to_string(&output).unwrap();
-        assert!(!serialized.contains(BODY_SENTINEL));
-        assert!(!serialized.contains("safe_body"));
-    }
-
-    #[test]
-    fn provider_egress_confirmation_binds_project_mode_origins_and_revision() {
-        let request = UpdateProviderEgressPolicyRequest {
-            mode: ProviderEgressMode::ExactOrigins,
-            exact_origins: vec!["https://identity.example".to_owned()],
-            expected_revision: 7,
-        };
-        assert_eq!(
-            provider_egress_confirmation_effect("project-id", &request),
-            json!({
-                "effect": "replace the Project provider egress allowlist",
-                "project_id": "project-id",
-                "mode": "exact_origins",
-                "exact_origins": ["https://identity.example"],
-                "expected_revision": 7,
-            })
-        );
-    }
-
-    #[test]
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one table-like transport test keeps every typed Control command family auditable"
-    )]
-    fn typed_transport_conformance_covers_exposed_command_families() {
-        const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
-        const APPLICATION: &str = "22222222-2222-4222-8222-222222222222";
-        const PROVIDER: &str = "33333333-3333-4333-8333-333333333333";
-        const KEY: &str = "44444444-4444-4444-8444-444444444444";
-        const ENDPOINT: &str = "55555555-5555-4555-8555-555555555555";
-        const USER: &str = "66666666-6666-4666-8666-666666666666";
-        const SESSION: &str = "77777777-7777-4777-8777-777777777777";
-        const DELIVERY: &str = "88888888-8888-4888-8888-888888888888";
-
-        assert_get::<owlauth_types::control::SystemCapabilities>(
-            "system",
-            serde_json::to_value(owlauth_types::control::get_system()).unwrap(),
-        );
-        for path in [
-            "projects".to_owned(),
-            format!("projects/{PROJECT}"),
-            format!("projects/{PROJECT}/policy"),
-            format!("projects/{PROJECT}/applications"),
-            format!("projects/{PROJECT}/applications/{APPLICATION}"),
-            format!("projects/{PROJECT}/providers"),
-            format!("projects/{PROJECT}/provider-egress-policy"),
-            format!("projects/{PROJECT}/signing-keys"),
-            format!("projects/{PROJECT}/applications/{APPLICATION}/webhook-endpoints"),
-            format!("projects/{PROJECT}/applications/{APPLICATION}/webhook-endpoints/{ENDPOINT}"),
-            format!("projects/{PROJECT}/applications/{APPLICATION}/user-events"),
-            format!("projects/{PROJECT}/applications/{APPLICATION}/webhook-deliveries"),
-            format!("projects/{PROJECT}/users"),
-            format!("projects/{PROJECT}/users/{USER}"),
-            format!("projects/{PROJECT}/users/{USER}/identities"),
-            format!("projects/{PROJECT}/users/{USER}/sessions"),
-        ] {
-            assert_get::<Value>(&path, json!({}));
-        }
-        assert_get::<ProjectList>("projects", json!({"items":[]}));
-        assert_get::<ApplicationList>(
-            &format!("projects/{PROJECT}/applications"),
-            json!({"items":[]}),
-        );
-        assert_get::<ProviderList>(
-            &format!("projects/{PROJECT}/providers"),
-            json!({"items":[]}),
-        );
-        assert_get::<ProviderEgressPolicy>(
-            &format!("projects/{PROJECT}/provider-egress-policy"),
-            json!({
-                "project_id": PROJECT,
-                "mode": "allow_all",
-                "exact_origins": [],
-                "revision": 1
-            }),
-        );
-        assert_get::<SigningKeyList>(
-            &format!("projects/{PROJECT}/signing-keys"),
-            json!({"items":[]}),
-        );
-        assert_get::<WebhookEndpointList>(
-            &format!("projects/{PROJECT}/applications/{APPLICATION}/webhook-endpoints"),
-            json!({"items":[]}),
-        );
-        assert_get::<ApplicationUserEventList>(
-            &format!("projects/{PROJECT}/applications/{APPLICATION}/user-events"),
-            json!({"items":[],"next_cursor":null}),
-        );
-        assert_get::<WebhookDeliveryList>(
-            &format!("projects/{PROJECT}/applications/{APPLICATION}/webhook-deliveries"),
-            json!({"items":[],"next_cursor":null}),
-        );
-        assert_get::<ProjectUserList>(&format!("projects/{PROJECT}/users"), json!({"items":[]}));
-        assert_get::<ProjectUserIdentityList>(
-            &format!("projects/{PROJECT}/users/{USER}/identities"),
-            json!({"items":[]}),
-        );
-        assert_get::<ProjectUserSessions>(
-            &format!("projects/{PROJECT}/users/{USER}/sessions"),
-            json!({"application_sessions":[],"browser_sessions":[]}),
-        );
-        assert_get::<ProjectServerKeyList>(
-            &format!("projects/{PROJECT}/server-keys"),
-            json!({"items":[],"active_unacknowledged_key":null}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/server-keys"),
-            &CreateProjectServerKeyRequest {
-                label: "customer-backend".to_owned(),
-            },
-            Some("server_key_create_1"),
-            json!({"label":"customer-backend"}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/server-keys/{KEY}/acknowledge"),
-            &AcknowledgeProjectServerKeyDeliveryRequest {
-                expected_revision: 1,
-                confirm_stored: true,
-            },
-            Some("server_key_acknowledge_1"),
-            json!({"expected_revision":1,"confirm_stored":true}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/server-keys/{KEY}/revoke"),
-            &RevokeProjectServerKeyRequest {
-                expected_revision: 2,
-                confirm: true,
-            },
-            Some("server_key_revoke_1"),
-            json!({"expected_revision":2,"confirm":true}),
-        );
-
-        let project = CreateProjectRequest {
-            display_name: "Production".to_owned(),
-            belongs_to: Some("tenant-a".to_owned()),
-        };
-        assert_send(
-            Method::POST,
-            "projects",
-            &project,
-            Some("project_create_1"),
-            json!({"display_name":"Production","belongs_to":"tenant-a"}),
-        );
-        let project_policy = UpdateProjectPolicyRequest {
-            access_token_lifetime_seconds: 900,
-            browser_session_reuse: false,
-            expected_claims_revision: 2,
-            expected_session_revision: 3,
-        };
-        assert_send(
-            Method::PUT,
-            &format!("projects/{PROJECT}/policy"),
-            &project_policy,
-            None,
-            json!({
-                "access_token_lifetime_seconds":900,
-                "browser_session_reuse":false,
-                "expected_claims_revision":2,
-                "expected_session_revision":3
-            }),
-        );
-
-        let application = CreateApplicationRequest {
-            display_name: "Console".to_owned(),
-            application_type: ApplicationType::Web,
-        };
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/applications"),
-            &application,
-            Some("application_create_1"),
-            json!({"display_name":"Console","application_type":"web"}),
-        );
-        let security_revision = ExpectedSecurityRevision {
-            expected_security_revision: 4,
-        };
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/applications/{APPLICATION}/disable"),
-            &security_revision,
-            None,
-            json!({"expected_security_revision":4}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/disable"),
-            &security_revision,
-            None,
-            json!({"expected_security_revision":4}),
-        );
-        for action in ["disable", "enable"] {
-            assert_send(
-                Method::POST,
-                &format!("projects/{PROJECT}/users/{USER}/{action}"),
-                &security_revision,
-                None,
-                json!({"expected_security_revision":4}),
-            );
-        }
-
-        assert_send(
-            Method::PUT,
-            &format!("projects/{PROJECT}/provider-egress-policy"),
-            &UpdateProviderEgressPolicyRequest {
-                mode: ProviderEgressMode::ExactOrigins,
-                exact_origins: vec!["https://identity.example".to_owned()],
-                expected_revision: 1,
-            },
-            None,
-            json!({
-                "mode":"exact_origins",
-                "exact_origins":["https://identity.example"],
-                "expected_revision":1
-            }),
-        );
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/providers/oidc/preflight"),
-            &OidcPreflightRequest {
-                provider_key: "workforce".to_owned(),
-                issuer: "https://identity.example".to_owned(),
-            },
-            None,
-            json!({
-                "provider_key":"workforce",
-                "issuer":"https://identity.example"
-            }),
-        );
-
-        let provider = CreateProviderRequest {
-            kind: ProviderKind::Google,
-            provider_key: "google".to_owned(),
-            display_name: "Google".to_owned(),
-            issuer: None,
-            client_id: "client".to_owned(),
-            client_secret: "write-only-test-secret".to_owned(),
-            managed_profile_enabled: true,
-            expected_project_revision: 5,
-        };
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/providers"),
-            &provider,
-            Some("provider_create_1"),
-            json!({
-                "kind":"google",
-                "provider_key":"google",
-                "display_name":"Google",
-                "issuer":null,
-                "client_id":"client",
-                "client_secret":"write-only-test-secret",
-                "managed_profile_enabled":true,
-                "expected_project_revision":5
-            }),
-        );
-        let custom_oidc = CreateProviderRequest {
-            kind: ProviderKind::Oidc,
-            provider_key: "workforce".to_owned(),
-            display_name: "Workforce".to_owned(),
-            issuer: Some("https://identity.example".to_owned()),
-            client_id: "client".to_owned(),
-            client_secret: "write-only-test-secret".to_owned(),
-            managed_profile_enabled: false,
-            expected_project_revision: 6,
-        };
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/providers"),
-            &custom_oidc,
-            Some("provider_create_2"),
-            json!({
-                "kind":"oidc",
-                "provider_key":"workforce",
-                "display_name":"Workforce",
-                "issuer":"https://identity.example",
-                "client_id":"client",
-                "client_secret":"write-only-test-secret",
-                "managed_profile_enabled":false,
-                "expected_project_revision":6
-            }),
-        );
-        let assignment = ProviderAssignmentRequest {
-            expected_application_revision: 6,
-        };
-        let assignment_path =
-            format!("projects/{PROJECT}/providers/{PROVIDER}/assignments/{APPLICATION}");
-        assert_send(
-            Method::PUT,
-            &assignment_path,
-            &assignment,
-            None,
-            json!({"expected_application_revision":6}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("{assignment_path}/unassign"),
-            &assignment,
-            None,
-            json!({"expected_application_revision":6}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/providers/{PROVIDER}/disable"),
-            &ProviderRevisionRequest {
-                expected_provider_revision: 7,
-            },
-            None,
-            json!({"expected_provider_revision":7}),
-        );
-
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/signing-keys/rotate"),
-            &RotateSigningKeyRequest {
-                expected_project_revision: 8,
-            },
-            Some("signing_key_rotate_1"),
-            json!({"expected_project_revision":8}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("projects/{PROJECT}/signing-keys/{KEY}/revoke"),
-            &KeyTransitionRequest {
-                expected_ring_revision: 9,
-            },
-            None,
-            json!({"expected_ring_revision":9}),
-        );
-
-        let webhook = CreateWebhookEndpointRequest {
-            url: "https://hooks.example/events".to_owned(),
-            subscribed_event_types: vec![owlauth_types::control::ApplicationUserEventType::Created],
-            secret: "write-only-test-secret".to_owned(),
-        };
-        let webhook_base =
-            format!("projects/{PROJECT}/applications/{APPLICATION}/webhook-endpoints");
-        assert_send(
-            Method::POST,
-            &webhook_base,
-            &webhook,
-            Some("webhook_create_1"),
-            json!({
-                "url":"https://hooks.example/events",
-                "subscribed_event_types":["user.projection.created"],
-                "secret":"write-only-test-secret"
-            }),
-        );
-        let webhook_revision = ExpectedWebhookEndpointRevision {
-            expected_revision: 11,
-        };
-        for action in ["test", "activate", "disable"] {
-            assert_send(
-                Method::POST,
-                &format!("{webhook_base}/{ENDPOINT}/{action}"),
-                &webhook_revision,
-                None,
-                json!({"expected_revision":11}),
-            );
-        }
-        assert_send(
-            Method::PUT,
-            &format!("{webhook_base}/{ENDPOINT}"),
-            &UpdateWebhookEndpointRequest {
-                subscribed_event_types: vec![
-                    owlauth_types::control::ApplicationUserEventType::Created,
-                    owlauth_types::control::ApplicationUserEventType::Updated,
-                ],
-                expected_revision: 12,
-            },
-            None,
-            json!({
-                "subscribed_event_types":[
-                    "user.projection.created",
-                    "user.projection.updated"
-                ],
-                "expected_revision":12
-            }),
-        );
-        assert_send(
-            Method::POST,
-            &format!("{webhook_base}/{ENDPOINT}/secret-rotations"),
-            &PrepareWebhookSecretRotationRequest {
-                secret: "new-write-only-test-secret".to_owned(),
-                expected_revision: 13,
-            },
-            Some("webhook_rotate_1"),
-            json!({"secret":"new-write-only-test-secret","expected_revision":13}),
-        );
-        assert_send(
-            Method::POST,
-            &format!("{webhook_base}/{ENDPOINT}/secret-rotations/2/activate"),
-            &ActivateWebhookSecretRotationRequest {
-                expected_revision: 14,
-                overlap_seconds: 600,
-            },
-            None,
-            json!({"expected_revision":14,"overlap_seconds":600}),
-        );
-
-        let user_collection = format!("projects/{PROJECT}/users");
-        assert_get_query(
-            &user_collection,
-            &[
-                ("status", "disabled"),
-                ("search", "Ada Lovelace"),
-                ("identity_kind", "provider"),
-                ("provider_key", "workforce"),
-                ("sort", "created_oldest"),
-                ("cursor", USER),
-                ("limit", "25"),
-            ],
-            &format!(
-                "/v1/{user_collection}?status=disabled&search=Ada+Lovelace&identity_kind=provider&provider_key=workforce&sort=created_oldest&cursor={USER}&limit=25"
-            ),
-        );
-        assert_send(
-            Method::POST,
-            &format!("{user_collection}/lookup"),
-            &ProjectUserEmailLookupRequest {
-                email: "Ada@Example.Test".to_owned(),
-            },
-            None,
-            json!({"email":"Ada@Example.Test"}),
-        );
-
-        let user_base = format!("{user_collection}/{USER}");
-        assert_send(
-            Method::POST,
-            &format!("{user_base}/disable"),
-            &ExpectedSecurityRevision {
-                expected_security_revision: 15,
-            },
-            None,
-            json!({"expected_security_revision":15}),
-        );
-        for collection in ["application-sessions", "browser-sessions"] {
-            assert_send(
-                Method::POST,
-                &format!("{user_base}/{collection}/{SESSION}/revoke"),
-                &ExpectedSessionRevision {
-                    expected_session_revision: 16,
-                },
-                None,
-                json!({"expected_session_revision":16}),
-            );
-        }
-
-        let event_path = format!("projects/{PROJECT}/applications/{APPLICATION}/user-events");
-        assert_get_query(
-            &event_path,
-            &[("cursor", "event+cursor=="), ("limit", "25")],
-            &format!("/v1/{event_path}?cursor=event%2Bcursor%3D%3D&limit=25"),
-        );
-        let delivery_path =
-            format!("projects/{PROJECT}/applications/{APPLICATION}/webhook-deliveries");
-        assert_get_query(
-            &delivery_path,
-            &[
-                ("endpoint_id", ENDPOINT),
-                ("cursor", "delivery/cursor"),
-                ("limit", "50"),
-            ],
-            &format!(
-                "/v1/{delivery_path}?endpoint_id={ENDPOINT}&cursor=delivery%2Fcursor&limit=50"
-            ),
-        );
-        assert_send(
-            Method::POST,
-            &format!("{delivery_path}/{DELIVERY}/replay"),
-            &ReplayWebhookDeliveryRequest { confirm: true },
-            None,
-            json!({"confirm":true}),
-        );
-    }
-}
+mod tests;
