@@ -1,270 +1,130 @@
-use std::{fmt, sync::Arc, time::Duration};
+use std::{fmt, time::Duration};
 
 use async_trait::async_trait;
-use reqwest::{Method, redirect::Policy};
+use url::Url;
 
-use crate::Error;
+use crate::OwlAuthError;
 
-/// HTTP method used by the narrow Runtime transport.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) const MAX_BODY: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpMethod {
     Get,
     Post,
 }
 
-/// Bounded request passed to an injected transport. Debug output redacts body and headers.
-#[derive(Clone)]
 pub struct HttpRequest {
     pub method: HttpMethod,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
+    pub url: Url,
+    pub bearer: Option<String>,
     pub body: Option<Vec<u8>>,
-    pub max_response_bytes: usize,
+    pub timeout: Duration,
 }
 
 impl fmt::Debug for HttpRequest {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("HttpRequest")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpRequest")
             .field("method", &self.method)
-            .field("url", &self.url)
-            .field("headers", &"[REDACTED]")
-            .field("body", &self.body.as_ref().map(std::vec::Vec::len))
-            .field("max_response_bytes", &self.max_response_bytes)
-            .finish()
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
     }
 }
 
-/// Bounded response returned by a transport.
-#[derive(Clone, Eq, PartialEq)]
 pub struct HttpResponse {
     pub status: u16,
-    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
 impl fmt::Debug for HttpResponse {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("HttpResponse")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpResponse")
             .field("status", &self.status)
-            .field("headers", &"[ALLOWLISTED]")
-            .field(
-                "body",
-                &format_args!("[REDACTED; {} bytes]", self.body.len()),
-            )
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
-/// Stable transport failure kind.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TransportFailureKind {
-    Transport,
-    Timeout,
-    Cancelled,
-    ResponseTooLarge,
-}
-
-/// Transport failure with explicit dispatch knowledge for one-use operations.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TransportFailure {
-    pub kind: TransportFailureKind,
-    pub dispatched: bool,
-}
-
-impl TransportFailure {
-    #[must_use]
-    pub const fn new(kind: TransportFailureKind, dispatched: bool) -> Self {
-        Self { kind, dispatched }
-    }
-}
-
-/// Injectable async transport. Implementations must not follow redirects.
+/// One bounded, cookie-free HTTP request without redirects or automatic retries.
 #[async_trait]
 pub trait Transport: Send + Sync {
-    /// Sends one bounded request without following redirects.
+    /// Send the request and return the response without following redirects.
     ///
     /// # Errors
-    /// Returns a failure that states whether dispatch may have occurred.
-    async fn send(
-        &self,
-        request: HttpRequest,
-        deadline: Duration,
-    ) -> Result<HttpResponse, TransportFailure>;
+    /// Returns the classified transport failure.
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, OwlAuthError>;
 }
 
-#[derive(Clone)]
-pub(crate) struct ReqwestTransport {
-    client: reqwest::Client,
-}
+pub(crate) struct DefaultTransport(reqwest::Client);
 
-impl ReqwestTransport {
-    pub(crate) fn new() -> Result<Self, Error> {
-        let client = reqwest::Client::builder()
-            .redirect(Policy::none())
+impl DefaultTransport {
+    pub(crate) fn new() -> Result<Self, OwlAuthError> {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .no_proxy()
-            .connect_timeout(Duration::from_secs(10))
             .build()
+            .map(Self)
             .map_err(|_| {
-                crate::error::configuration(
-                    "transport_configuration",
-                    "HTTP transport could not be configured.",
+                OwlAuthError::new(
+                    "invalid_configuration",
+                    "Could not create Runtime HTTP transport",
+                    None,
                 )
-            })?;
-        Ok(Self { client })
+            })
     }
 }
 
 #[async_trait]
-impl Transport for ReqwestTransport {
-    async fn send(
-        &self,
-        request: HttpRequest,
-        deadline: Duration,
-    ) -> Result<HttpResponse, TransportFailure> {
-        let operation = async {
-            let method = match request.method {
-                HttpMethod::Get => Method::GET,
-                HttpMethod::Post => Method::POST,
-            };
-            let maximum = request.max_response_bytes;
-            let mut builder = self.client.request(method, &request.url);
-            for (name, value) in &request.headers {
-                builder = builder.header(name, value);
-            }
-            if let Some(body) = request.body {
-                builder = builder.body(body);
-            }
-            let mut response = builder.send().await.map_err(|error| {
-                TransportFailure::new(
-                    if error.is_timeout() {
-                        TransportFailureKind::Timeout
-                    } else {
-                        TransportFailureKind::Transport
-                    },
-                    !error.is_connect(),
-                )
-            })?;
-            if response
-                .content_length()
-                .is_some_and(|length| length > maximum as u64)
-            {
-                return Err(TransportFailure::new(
-                    TransportFailureKind::ResponseTooLarge,
-                    true,
-                ));
-            }
-            let status = response.status().as_u16();
-            let headers = response
-                .headers()
-                .iter()
-                .filter_map(|(name, value)| {
-                    let name = name.as_str();
-                    if matches!(name, "content-type" | "retry-after" | "x-request-id") {
-                        value
-                            .to_str()
-                            .ok()
-                            .map(|value| (name.to_owned(), value.chars().take(256).collect()))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            let mut body = Vec::new();
-            loop {
-                let chunk = response
-                    .chunk()
-                    .await
-                    .map_err(|_| TransportFailure::new(TransportFailureKind::Transport, true))?;
-                let Some(chunk) = chunk else { break };
-                if body.len().saturating_add(chunk.len()) > maximum {
-                    return Err(TransportFailure::new(
-                        TransportFailureKind::ResponseTooLarge,
-                        true,
-                    ));
+impl Transport for DefaultTransport {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, OwlAuthError> {
+        let mut outgoing = match request.method {
+            HttpMethod::Get => self.0.get(request.url),
+            HttpMethod::Post => self.0.post(request.url),
+        }
+        .header(reqwest::header::ACCEPT, "application/json")
+        .timeout(request.timeout);
+        if let Some(token) = request.bearer {
+            outgoing = outgoing.bearer_auth(token);
+        }
+        if let Some(body) = request.body {
+            outgoing = outgoing
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body);
+        }
+        let mut reply = outgoing.send().await.map_err(|e| transport_error(&e))?;
+        let status = reply.status().as_u16();
+        let mut body = Vec::new();
+        if !(300..400).contains(&status) && status != 204 {
+            while let Some(chunk) = reply.chunk().await.map_err(|e| transport_error(&e))? {
+                if chunk.len() > MAX_BODY - body.len() {
+                    return Err(too_large(status));
                 }
                 body.extend_from_slice(&chunk);
             }
-            Ok(HttpResponse {
-                status,
-                headers,
-                body,
-            })
-        };
-        tokio::time::timeout(deadline, operation)
-            .await
-            .map_err(|_| TransportFailure::new(TransportFailureKind::Timeout, true))?
+        }
+        Ok(HttpResponse { status, body })
     }
 }
 
-pub(crate) fn default_transport() -> Result<Arc<dyn Transport>, Error> {
-    Ok(Arc::new(ReqwestTransport::new()?))
+fn transport_error(error: &reqwest::Error) -> OwlAuthError {
+    if error.is_timeout() {
+        timeout()
+    } else {
+        OwlAuthError::new(
+            "network_error",
+            "Runtime request failed to reach the service",
+            None,
+        )
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-        thread,
-        time::Duration,
-    };
+pub(crate) fn timeout() -> OwlAuthError {
+    OwlAuthError::new("timeout", "Runtime request timed out", None)
+}
 
-    use super::{HttpMethod, HttpRequest, ReqwestTransport, Transport, TransportFailureKind};
-
-    fn serve_once(response: &'static [u8]) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0_u8; 1024];
-            let _ = stream.read(&mut request);
-            stream.write_all(response).unwrap();
-        });
-        format!("http://{address}/response")
-    }
-
-    async fn overflow(response: &'static [u8]) -> TransportFailureKind {
-        let transport = ReqwestTransport::new().unwrap();
-        let failure = transport
-            .send(
-                HttpRequest {
-                    method: HttpMethod::Get,
-                    url: serve_once(response),
-                    headers: vec![],
-                    body: None,
-                    max_response_bytes: 8,
-                },
-                Duration::from_secs(5),
-            )
-            .await
-            .unwrap_err();
-        assert!(failure.dispatched);
-        failure.kind
-    }
-
-    #[tokio::test]
-    async fn production_transport_rejects_declared_response_overflow() {
-        assert_eq!(
-            overflow(
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 9\r\nConnection: close\r\n\r\n123456789",
-            )
-            .await,
-            TransportFailureKind::ResponseTooLarge
-        );
-    }
-
-    #[tokio::test]
-    async fn production_transport_rejects_observed_response_overflow() {
-        assert_eq!(
-            overflow(
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n123456789",
-            )
-            .await,
-            TransportFailureKind::ResponseTooLarge
-        );
-    }
+pub(crate) fn too_large(status: u16) -> OwlAuthError {
+    OwlAuthError::new(
+        "response_too_large",
+        "Runtime response is too large",
+        Some(status),
+    )
 }

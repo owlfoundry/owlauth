@@ -1,180 +1,69 @@
-use std::{error::Error as StdError, fmt};
+use std::fmt;
 
-/// Stable, cross-language error category.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorCategory {
-    Configuration,
-    Protocol,
-    Login,
-    Handoff,
-    Authentication,
-    Session,
-    Refresh,
-    RateLimited,
-    Transport,
-    Timeout,
-    Cancelled,
-    Indeterminate,
+use serde::Deserialize;
+
+/// A Runtime HTTP failure or an SDK protocol/transport failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwlAuthError {
+    pub code: String,
+    pub status: Option<u16>,
+    pub message: String,
+    pub request_id: Option<String>,
+    pub retryable: bool,
 }
 
-/// Whether an Application may retry an operation.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RetryPolicy {
-    Never,
-    SafeAfterDelay,
-    ApplicationDecision,
-}
-
-/// Required handling for caller-owned pending or credential state.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LocalAction {
-    None,
-    DiscardPendingLogin,
-    QuarantinePendingLogin,
-    ClearCredentials,
-    QuarantineCredentials,
-    Reauthenticate,
-}
-
-/// A safe semantic Project Auth error.
-#[derive(Clone, Eq, PartialEq)]
-pub struct Error {
-    category: ErrorCategory,
-    code: String,
-    message: String,
-    request_id: Option<String>,
-    retry: RetryPolicy,
-    action: LocalAction,
-    operation: &'static str,
-    status: Option<u16>,
-    retry_after_seconds: Option<u64>,
-}
-
-impl Error {
-    pub(crate) fn new(
-        category: ErrorCategory,
-        code: impl Into<String>,
-        message: impl Into<String>,
-        retry: RetryPolicy,
-        action: LocalAction,
-        operation: &'static str,
-    ) -> Self {
+impl OwlAuthError {
+    #[must_use]
+    pub fn new(code: &str, message: &str, status: Option<u16>) -> Self {
         Self {
-            category,
             code: code.into(),
+            status,
             message: message.into(),
             request_id: None,
-            retry,
-            action,
-            operation,
-            status: None,
-            retry_after_seconds: None,
+            retryable: matches!(code, "timeout" | "network_error")
+                || matches!(status, Some(408 | 429 | 500..=599)),
         }
     }
 
-    pub(crate) fn with_runtime(mut self, status: u16, request_id: Option<String>) -> Self {
-        self.status = Some(status);
-        self.request_id = request_id.filter(|value| value.len() <= 128);
-        self
-    }
-
-    pub(crate) const fn with_retry_after(mut self, retry_after_seconds: u64) -> Self {
-        self.retry_after_seconds = Some(retry_after_seconds);
-        self
-    }
-
-    #[must_use]
-    pub const fn category(&self) -> ErrorCategory {
-        self.category
-    }
-
-    #[must_use]
-    pub fn code(&self) -> &str {
-        &self.code
-    }
-
-    #[must_use]
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-
-    #[must_use]
-    pub fn request_id(&self) -> Option<&str> {
-        self.request_id.as_deref()
-    }
-
-    #[must_use]
-    pub const fn retry_policy(&self) -> RetryPolicy {
-        self.retry
-    }
-
-    #[must_use]
-    pub const fn local_action(&self) -> LocalAction {
-        self.action
-    }
-
-    #[must_use]
-    pub const fn operation(&self) -> &'static str {
-        self.operation
-    }
-
-    #[must_use]
-    pub const fn status(&self) -> Option<u16> {
-        self.status
-    }
-
-    #[must_use]
-    pub const fn retry_after_seconds(&self) -> Option<u64> {
-        self.retry_after_seconds
+    pub(crate) fn http(status: u16, body: &[u8], secrets: &[&str]) -> Self {
+        let Ok(reply) = serde_json::from_slice::<ErrorEnvelope>(body) else {
+            return Self::new("http_error", "Runtime request failed", Some(status));
+        };
+        if reply.code.is_empty() || reply.message.is_empty() || reply.request_id.is_empty() {
+            return Self::new("http_error", "Runtime request failed", Some(status));
+        }
+        let code = sanitize(&reply.code, secrets);
+        let mut error = Self::new(&code, &sanitize(&reply.message, secrets), Some(status));
+        error.request_id = Some(sanitize(&reply.request_id, secrets));
+        error
     }
 }
 
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}: {}", self.code, self.message)
+impl fmt::Display for OwlAuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
     }
 }
 
-impl fmt::Debug for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Error")
-            .field("category", &self.category)
-            .field("code", &self.code)
-            .field("message", &self.message)
-            .field("request_id", &self.request_id)
-            .field("retry", &self.retry)
-            .field("action", &self.action)
-            .field("operation", &self.operation)
-            .field("status", &self.status)
-            .field("retry_after_seconds", &self.retry_after_seconds)
-            .finish()
+impl std::error::Error for OwlAuthError {}
+
+#[derive(Deserialize)]
+struct ErrorEnvelope {
+    code: String,
+    message: String,
+    request_id: String,
+}
+
+fn sanitize(value: &str, secrets: &[&str]) -> String {
+    if secrets
+        .iter()
+        .any(|secret| !secret.is_empty() && value.contains(secret))
+    {
+        return "[redacted]".into();
     }
-}
-
-impl StdError for Error {}
-
-pub(crate) fn configuration(code: &str, message: &str) -> Error {
-    Error::new(
-        ErrorCategory::Configuration,
-        code,
-        message,
-        RetryPolicy::Never,
-        LocalAction::None,
-        "configuration",
-    )
-}
-
-pub(crate) fn protocol(operation: &'static str, code: &str) -> Error {
-    Error::new(
-        ErrorCategory::Protocol,
-        code,
-        "Runtime returned an invalid or incompatible response.",
-        RetryPolicy::Never,
-        LocalAction::None,
-        operation,
-    )
+    value
+        .chars()
+        .take(256)
+        .map(|c| if c.is_ascii_control() { ' ' } else { c })
+        .collect()
 }
