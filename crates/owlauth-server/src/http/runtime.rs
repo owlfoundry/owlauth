@@ -150,13 +150,16 @@ struct Meta {
 impl<S: Send + Sync> FromRequestParts<S> for Meta {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+    fn from_request_parts(
+        parts: &mut Parts,
+        _: &S,
+    ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
         let context = parts.extensions.get::<super::RequestContext>();
-        Ok(Self {
+        std::future::ready(Ok(Self {
             method: parts.method.clone(),
             headers: parts.headers.clone(),
             request_id: context.map_or_else(String::new, |context| context.id.clone()),
-        })
+        }))
     }
 }
 
