@@ -1,0 +1,403 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { MockInstance } from "vitest";
+
+import { App } from "./App";
+import type { InteractionBootstrap, MagicBootstrap, MutationBootstrap } from "./bootstrap";
+import { hostedNavigation } from "./client";
+
+const id = "849a1f6b-77a5-41c3-9ab3-2dd26364f655";
+const challenge = "17b2233c-1907-4ed6-95d0-cf710b67ec60";
+const challenge2 = "b69872ba-5691-42c8-8bf0-2ed9069b68b2";
+const secondSlot = "5b3d9e12-294f-4275-a5ff-b0f77e193ebf";
+const token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
+const project = { project_public_id: "prj_test", project_name: "Example Project", csrf: "csrf" };
+const apiRoot = "/runtime/v1/projects/prj_test/auth";
+const interactionRoot = `${apiRoot}/interactions/${id}`;
+const appUrl = "https://application.test/callback?state=123";
+const activeUntil = () => new Date(Date.now() + 600_000).toISOString();
+
+function interaction(overrides: Partial<InteractionBootstrap> = {}): InteractionBootstrap {
+  return {
+    ...project,
+    application_id: "app_test",
+    application_name: "Example App",
+    interaction_id: id,
+    providers: [
+      { key: "work", display_name: "Work Account", kind: "oidc" },
+      { key: "github", display_name: "GitHub", kind: "github" },
+    ],
+    email_proof_modes: ["otp", "magic_link"],
+    session_reuse_available: true,
+    status: "started",
+    expires_at: activeUntil(),
+    ...overrides,
+  };
+}
+
+const fetchMock = vi.fn<(request: Request) => Promise<Response>>();
+let replace: MockInstance<typeof hostedNavigation.replace>;
+
+beforeEach(() => {
+  const base = document.createElement("meta");
+  base.name = "owlauth-runtime-base";
+  base.content = "/runtime/";
+  document.head.append(base);
+  vi.stubGlobal("fetch", fetchMock);
+  replace = vi.spyOn(hostedNavigation, "replace").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  document.head.querySelector('meta[name="owlauth-runtime-base"]')?.remove();
+  fetchMock.mockReset();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function json(data: unknown, status = 200) {
+  fetchMock.mockResolvedValueOnce(Response.json(data, { status }));
+}
+
+function click(name: string | RegExp, region: Pick<typeof screen, "getByRole"> = screen) {
+  fireEvent.click(region.getByRole("button", { name }));
+}
+
+function text(
+  label: string,
+  value: string,
+  region: Pick<typeof screen, "getByLabelText"> = screen,
+) {
+  fireEvent.change(region.getByLabelText(label), { target: { value } });
+}
+
+function showLogin(overrides?: Partial<InteractionBootstrap>) {
+  render(<App bootstrap={{ flow: "interaction", data: interaction(overrides) }} />);
+}
+
+async function request(index: number, pathname: string, body: object) {
+  const sent = fetchMock.mock.calls[index]?.[0];
+  expect(sent).toBeInstanceOf(Request);
+  if (sent === undefined) throw new Error("Expected a fetch request");
+  const url = new URL(sent.url);
+  expect(url.origin).toBe(window.location.origin);
+  expect(url.pathname).toBe(pathname);
+  expect(url.search).toBe("");
+  expect(sent.method).toBe("POST");
+  expect(sent.mode).toBe("cors");
+  expect(sent.credentials).toBe("same-origin");
+  expect(sent.redirect).toBe("error");
+  expect(await sent.json()).toEqual(body);
+}
+
+test("lists email first and keeps server provider order; POSTs the selected provider and replaces navigation", async () => {
+  const destination = "https://identity.test/authorize?state=abc";
+  json({ url: destination });
+  showLogin();
+  expect(screen.getAllByRole("button").map((element) => element.textContent)).toEqual([
+    "Continue with email",
+    "Continue with Work Account",
+    "Continue with GitHub",
+    "Continue with your existing session",
+  ]);
+  click("Continue with Work Account");
+  await waitFor(() => {
+    expect(replace).toHaveBeenCalledExactlyOnceWith(new URL(destination));
+  });
+  await request(0, `${interactionRoot}/provider`, { csrf: project.csrf, provider_key: "work" });
+});
+
+test("reuses the existing session only on click and supports a native final callback", async () => {
+  const destination = "com.example.native:/callback?state=abc";
+  json({ url: destination });
+  showLogin();
+  expect(fetchMock).not.toHaveBeenCalled();
+  click("Continue with your existing session");
+  await waitFor(() => {
+    expect(replace).toHaveBeenCalledExactlyOnceWith(new URL(destination));
+  });
+  await request(0, `${interactionRoot}/session/reuse`, { csrf: project.csrf });
+});
+
+test.each([{ status: "consumed" } as const, { expires_at: "2000-01-01T00:00:00Z" }])(
+  "focuses the login terminal without providing mutation buttons (%j)",
+  (change) => {
+    showLogin(change);
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).toHaveFocus();
+    expect(heading.parentElement).toHaveAttribute("aria-live", "polite");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
+
+test("email entry can go back, validates inline, and preserves the address after a non-JSON error", async () => {
+  fetchMock.mockResolvedValueOnce(new Response("PRIVATE UPSTREAM ERROR", { status: 502 }));
+  showLogin();
+  click("Continue with email");
+  click("Back");
+  click("Continue with email");
+  expect(screen.getByRole("radio", { name: "Verification code" })).toBeChecked();
+  text("Email address", "invalid");
+  click("Send verification code");
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid email address");
+  expect(fetchMock).not.toHaveBeenCalled();
+  text("Email address", "owl@example.test");
+  click("Send verification code");
+  expect(await screen.findByRole("alert")).toHaveTextContent("We couldn’t send the email");
+  expect(screen.getByLabelText("Email address")).toHaveValue("owl@example.test");
+  expect(screen.queryByText(/PRIVATE UPSTREAM ERROR/)).not.toBeInTheDocument();
+});
+
+test("OTP refuses malformed input, preserves the step after a wrong code, resends after 30 seconds, and verifies the newest challenge", async () => {
+  json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
+  json(
+    { code: "unauthorized", message: "Invalid or missing credentials", request_id: "example" },
+    401,
+  );
+  json({ challenge_id: challenge2, expires_at: activeUntil() }, 202);
+  json({ url: appUrl });
+  showLogin();
+  click("Continue with email");
+  text("Email address", "owl@example.test");
+  vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+  click("Send verification code");
+  await screen.findByRole("heading", { name: "Enter your verification code" });
+  await request(0, `${interactionRoot}/email/challenges`, {
+    csrf: project.csrf,
+    email: "owl@example.test",
+    method: "otp",
+  });
+  expect(screen.getByLabelText("Verification code")).toHaveAttribute(
+    "autocomplete",
+    "one-time-code",
+  );
+  expect(screen.getByRole("button", { name: "Send a new code in 30s" })).toBeDisabled();
+  click("Verify code");
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter the six-digit verification code.");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  text("Verification code", "123456");
+  click("Verify code");
+  expect(await screen.findByRole("alert")).toHaveTextContent("That code is invalid or expired");
+  await request(1, `${interactionRoot}/email/otp/verify`, {
+    csrf: project.csrf,
+    challenge_id: challenge,
+    code: "123456",
+  });
+  expect(screen.getByLabelText("Verification code")).toHaveValue("123456");
+  act(() => {
+    vi.advanceTimersByTime(29_000);
+  });
+  expect(screen.getByRole("button", { name: "Send a new code in 1s" })).toBeDisabled();
+  act(() => {
+    vi.advanceTimersByTime(1_000);
+  });
+  click("Send a new code");
+  await waitFor(() => {
+    expect(screen.getByLabelText("Verification code")).toHaveValue("");
+  });
+  await request(2, `${interactionRoot}/email/challenges`, {
+    csrf: project.csrf,
+    email: "owl@example.test",
+    method: "otp",
+  });
+  text("Verification code", "654321");
+  click("Verify code");
+  await waitFor(() => {
+    expect(replace).toHaveBeenCalledExactlyOnceWith(new URL(appUrl));
+  });
+  await request(3, `${interactionRoot}/email/otp/verify`, {
+    csrf: project.csrf,
+    challenge_id: challenge2,
+    code: "654321",
+  });
+});
+
+test("shows magic-link delivery, cooldown, and a usable code recovery explanation without issuing a forbidden method switch", async () => {
+  json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
+  showLogin();
+  click("Continue with email");
+  fireEvent.click(screen.getByRole("radio", { name: "Sign-in link" }));
+  text("Email address", "owl@example.test");
+  click("Send sign-in link");
+  await screen.findByRole("heading", { name: "Check your email" });
+  expect(screen.getByRole("button", { name: /^Send a new link in/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Use a different email" })).toBeEnabled();
+  click("Use a verification code instead");
+  expect(screen.getByRole("status")).toHaveTextContent("start a new sign-in");
+  await request(0, `${interactionRoot}/email/challenges`, {
+    csrf: project.csrf,
+    email: "owl@example.test",
+    method: "magic_link",
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+const magic: MagicBootstrap = {
+  ...project,
+  mutation: false,
+  challenge_id: challenge,
+  action: `/v1/projects/prj_test/auth/interactions/${id}/email/magic/confirm`,
+  after: null,
+  transferToken: token,
+};
+
+test("magic handoff waits for explicit confirmation even with StrictMode, then submits the token to the mounted Runtime plane", async () => {
+  json({ url: appUrl });
+  render(
+    <StrictMode>
+      <App bootstrap={{ flow: "email-magic", data: magic }} />
+    </StrictMode>,
+  );
+  expect(screen.getByRole("heading", { name: "Confirm email sign-in" })).toHaveFocus();
+  expect(fetchMock).not.toHaveBeenCalled();
+  click("Continue sign-in");
+  await waitFor(() => {
+    expect(replace).toHaveBeenCalledExactlyOnceWith(new URL(appUrl));
+  });
+  await request(0, `${interactionRoot}/email/magic/confirm`, {
+    csrf: project.csrf,
+    challenge_id: challenge,
+    transfer_token: token,
+  });
+});
+
+test("a page opened without a transfer token cannot submit a magic proof", () => {
+  render(<App bootstrap={{ flow: "email-magic", data: { ...magic, transferToken: null } }} />);
+  expect(screen.getByRole("heading", { name: "This email link is incomplete" })).toHaveFocus();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+const mutationMagic: MagicBootstrap = {
+  ...magic,
+  mutation: true,
+  action: `/v1/projects/prj_test/auth/identity-mutations/${id}/slots/${secondSlot}/email/magic/confirm`,
+  after: `/auth/identity-mutations/${id}`,
+};
+
+test("mutation magic validates the action and returns to the same intent, mounted under the Runtime base", async () => {
+  json({ slot: { id: secondSlot, purpose: "new_identity", verified: true } });
+  render(<App bootstrap={{ flow: "identity-mutation-magic", data: mutationMagic }} />);
+  expect(fetchMock).not.toHaveBeenCalled();
+  click("Confirm email address");
+  await waitFor(() => {
+    expect(replace).toHaveBeenCalledExactlyOnceWith(
+      new URL(`/runtime/auth/identity-mutations/${id}`, window.location.origin),
+    );
+  });
+  await request(0, `${apiRoot}/identity-mutations/${id}/slots/${secondSlot}/email/magic/confirm`, {
+    csrf: project.csrf,
+    challenge_id: challenge,
+    transfer_token: token,
+  });
+});
+
+test.each([
+  { action: "https://another.test" + mutationMagic.action },
+  { action: mutationMagic.action + "?wrong=1" },
+  { action: mutationMagic.action.replace("prj_test", "prj_other") },
+  { action: mutationMagic.action.replace("slots", "slots/../slots") },
+  { after: `/auth/identity-mutations/${secondSlot}` },
+  { after: "/control/" },
+])(
+  "never releases the magic proof when the action or return path is invalid (%j)",
+  async (overrides) => {
+    render(
+      <App
+        bootstrap={{ flow: "identity-mutation-magic", data: { ...mutationMagic, ...overrides } }}
+      />,
+    );
+    click("Confirm email address");
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn’t confirm");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  },
+);
+
+const logout = { ...project, preparation_id: id, expires_at: activeUntil() };
+
+test("logout confirms using the prep UUID despite a skewed browser clock", async () => {
+  window.history.replaceState(null, "", `/runtime/auth/browser-logout/${id}.secret-handle`);
+  json({ url: appUrl });
+  try {
+    render(
+      <App
+        bootstrap={{
+          flow: "browser-logout",
+          data: { ...logout, expires_at: "2000-01-01T00:00:00Z" },
+        }}
+      />,
+    );
+    click("Sign out");
+    await waitFor(() => {
+      expect(replace).toHaveBeenCalledExactlyOnceWith(new URL(appUrl));
+    });
+    await request(0, `${apiRoot}/browser-logout/${id}/confirm`, { csrf: project.csrf });
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+test("cancelling logout does not send a command or change location", () => {
+  render(<App bootstrap={{ flow: "browser-logout", data: logout }} />);
+  click("Cancel");
+  expect(screen.getByRole("heading", { name: "Sign-out cancelled" })).toHaveFocus();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+test("proves both mutation slots independently, then confirms proof readiness without claiming ownership changed", async () => {
+  const mutation: MutationBootstrap = {
+    ...project,
+    intent_id: id,
+    kind: "merge",
+    status: "pending",
+    expires_at: activeUntil(),
+    providers: [],
+    email_proof_modes: ["otp"],
+    slots: [
+      { id: challenge2, purpose: "existing_identity", verified: false },
+      { id: secondSlot, purpose: "new_identity", verified: false },
+    ],
+  };
+  for (const slot of mutation.slots) {
+    json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
+    json({ slot: { ...slot, verified: true } });
+  }
+  json({ intent_id: id, status: "pending", surviving_user_id: null });
+  render(<App bootstrap={{ flow: "identity-mutation", data: mutation }} />);
+  expect(screen.getByRole("heading", { level: 1, name: "Merge accounts" })).toHaveFocus();
+  const confirm = screen.getByRole("button", { name: "Confirm proof ready" });
+  for (const [index, slot] of mutation.slots.entries()) {
+    expect(confirm).toBeDisabled();
+    const label = slot.purpose === "existing_identity" ? "Existing identity" : "New identity";
+    const area = within(screen.getByRole("region", { name: label }));
+    expect(area.getByText("Pending")).toBeInTheDocument();
+    click("Verify by email", area);
+    text("Email address", "owl@example.test", area);
+    click("Send verification code", area);
+    await area.findByRole("heading", { name: "Enter your verification code" });
+    text("Verification code", "123456", area);
+    click("Verify code", area);
+    expect(await area.findByText("Verified")).toBeInTheDocument();
+    const slotRoot = `${apiRoot}/identity-mutations/${id}/slots/${slot.id}/email`;
+    await request(index * 2, `${slotRoot}/challenges`, {
+      csrf: project.csrf,
+      email: "owl@example.test",
+      method: "otp",
+    });
+    await request(index * 2 + 1, `${slotRoot}/otp/verify`, {
+      csrf: project.csrf,
+      challenge_id: challenge,
+      code: "123456",
+    });
+  }
+  expect(confirm).toBeEnabled();
+  click("Confirm proof ready");
+  expect(await screen.findByRole("heading", { name: "Verification complete" })).toHaveFocus();
+  expect(screen.getByText(/Identity ownership hasn’t changed yet/)).toBeInTheDocument();
+  await request(4, `${apiRoot}/identity-mutations/${id}/confirm`, { csrf: project.csrf });
+  expect(replace).not.toHaveBeenCalled();
+});
