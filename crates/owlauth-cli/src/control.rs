@@ -33,6 +33,7 @@ enum Listing {
     None,
     Page,
     OwnedPage,
+    UserPage,
 }
 
 macro_rules! input {
@@ -182,6 +183,7 @@ operations! {
         200 None false: EmailAssignmentUpdate { enabled: Bool, expected_revision: Revision } => EmailAssignment;
     "application get" GET "/v1/projects/{project_id}/applications/{application_id}" 200 None false: - => Application;
     "application list" GET "/v1/projects/{project_id}/applications" 200 Page false: - => Applications;
+    "application providers" GET "/v1/projects/{project_id}/applications/{application_id}/providers" 200 None false: - => ProviderAssignments;
     "application unassign-provider" DELETE "/v1/projects/{project_id}/applications/{application_id}/providers/{provider_id}" 204 None false: - => ();
     "application update" PATCH "/v1/projects/{project_id}/applications/{application_id}"
         200 None false: UpdateApplication { name: Text, expected_revision: Revision } => Application;
@@ -203,6 +205,7 @@ operations! {
             identity_id: OptionalText,
         } => CreatedIdentityMutationIntent;
     "identity-mutation get" GET "/v1/projects/{project_id}/identity-mutation-intents/{intent_id}" 200 None false: - => IdentityMutationIntent;
+    "identity-mutation list" GET "/v1/projects/{project_id}/identity-mutation-intents" 200 UserPage false: - => IdentityMutationIntents;
 
     "project create" POST "/v1/projects" 201 None false: CreateProject { name: Text, belongs_to: OptionalText } => Project;
     "project delete" DELETE "/v1/projects/{project_id}" 202 None true: RevisionRequest { expected_revision: Revision } => Project;
@@ -409,7 +412,7 @@ impl Operation {
         }
         match self.listing {
             Listing::None => {}
-            Listing::Page | Listing::OwnedPage => {
+            Listing::Page | Listing::OwnedPage | Listing::UserPage => {
                 cmd = cmd
                     .arg(
                         Arg::new("cursor")
@@ -427,6 +430,14 @@ impl Operation {
                         Arg::new("belongs_to")
                             .long("belongs-to")
                             .help("Filter by exact Project belongs_to"),
+                    );
+                }
+                if matches!(self.listing, Listing::UserPage) {
+                    cmd = cmd.arg(
+                        Arg::new("user_id")
+                            .long("user-id")
+                            .value_parser(value_parser!(uuid::Uuid))
+                            .help("Filter by User UUID"),
                     );
                 }
             }
@@ -506,6 +517,11 @@ impl Operation {
                 && let Some(owner) = text(args, "belongs_to")
             {
                 query.push(("belongs_to", owner.to_owned()));
+            }
+            if matches!(self.listing, Listing::UserPage)
+                && let Some(user_id) = args.get_one::<uuid::Uuid>("user_id")
+            {
+                query.push(("user_id", user_id.to_string()));
             }
         }
         let key = if self.mutates() {

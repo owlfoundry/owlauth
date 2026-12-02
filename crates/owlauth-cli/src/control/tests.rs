@@ -91,6 +91,7 @@ fn every_command_round_trips_its_control_contract_over_http() {
                         "cursor" => "next+&= page",
                         "limit" => "17",
                         "belongs_to" => "team & friends",
+                        "user_id" => "00000000-0000-4000-8000-000000000099",
                         _ => panic!("unknown query: {name}"),
                     };
                     flag(&mut argv, name, value);
