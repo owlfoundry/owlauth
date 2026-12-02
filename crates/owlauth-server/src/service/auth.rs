@@ -1394,6 +1394,20 @@ impl Runtime {
                         .ok()
                         .map(|version| (cookie, version))
                 });
+                let valid_transfer = match transfer {
+                    Some(token) => {
+                        let email = db::email(
+                            &mut tx,
+                            project_id,
+                            challenge,
+                            Target::Login(id),
+                            "magic_link",
+                        )
+                        .await?;
+                        self.transfer_csrf(project_id, id, &email, token).ok()
+                    }
+                    None => None,
+                };
                 let (csrf, issued) = if let Some((cookie, v)) = binding {
                     (
                         self.csrf(
@@ -1404,16 +1418,8 @@ impl Runtime {
                         )?,
                         None,
                     )
-                } else if let Some(transfer) = transfer {
-                    let email = db::email(
-                        &mut tx,
-                        project_id,
-                        challenge,
-                        Target::Login(id),
-                        "magic_link",
-                    )
-                    .await?;
-                    (self.transfer_csrf(project_id, id, &email, transfer)?, None)
+                } else if let Some(csrf) = valid_transfer {
+                    (csrf, None)
                 } else {
                     let transfer = secret()?;
                     let context: &[&[u8]] =

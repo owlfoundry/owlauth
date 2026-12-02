@@ -1455,6 +1455,26 @@ mod tests {
         Url::parse(link).unwrap()
     }
 
+    async fn parse_magic_page(response: Response) -> Value {
+        let html = to_bytes(response.into_body(), 65_536).await.unwrap();
+        let raw = std::str::from_utf8(&html)
+            .unwrap()
+            .split_once("const page = ")
+            .unwrap()
+            .1;
+        serde_json::from_str(raw.split_once(";\n").unwrap().0).unwrap()
+    }
+
+    fn first_cookie_pair(response: &Response) -> String {
+        cookies(response)
+            .next()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
     #[tokio::test]
     async fn login_magic_link_transfers_without_interaction_cookie_and_cannot_replay() {
         let Some((_container, pool)) = pg().await else {
@@ -1484,6 +1504,11 @@ mod tests {
         let link = mailed_magic_link(&pool, &keys, project).await;
         let action = format!("{prefix}/email/magic/confirm");
 
+        // A link scanner pre-fetching the URL without executing JS must not lock out the recipient.
+        let scanner_get = request(&router, Method::GET, link.path(), None, None).await;
+        assert_eq!(scanner_get.status(), StatusCode::OK);
+        let scanner_cookie = first_cookie_pair(&scanner_get);
+
         let get = request(&router, Method::GET, link.path(), None, None).await;
         assert_eq!(get.status(), StatusCode::OK);
         assert!(
@@ -1495,25 +1520,15 @@ mod tests {
         let transfer_cookies: Vec<_> = cookies(&get).collect();
         assert_eq!(transfer_cookies.len(), 2);
         for path in [link.path(), action.as_str()] {
-            assert!(transfer_cookies.iter().any(
-                |cookie| cookie.starts_with("owl_email_transfer=")
+            assert!(transfer_cookies.iter().any(|cookie| {
+                cookie.starts_with("owl_email_transfer=")
                     && cookie.contains(&format!("Path={path};"))
                     && cookie.contains("HttpOnly")
                     && cookie.contains("SameSite=Lax")
-            ));
+            }));
         }
-        let transfer = transfer_cookies[0].split(';').next().unwrap().to_owned();
-        let html = to_bytes(get.into_body(), 65_536).await.unwrap();
-        let html = std::str::from_utf8(&html).unwrap();
-        let page: Value = serde_json::from_str(
-            html.split_once("const page = ")
-                .unwrap()
-                .1
-                .split_once(";\n")
-                .unwrap()
-                .0,
-        )
-        .unwrap();
+        let transfer = first_cookie_pair(&get);
+        let page = parse_magic_page(get).await;
         assert_eq!(page["action"], action);
         let old = format!("owl_interaction={}; {transfer}", "Z".repeat(43));
         let reload = request(&router, Method::GET, link.path(), Some(&old), None).await;
@@ -1521,8 +1536,17 @@ mod tests {
         assert_eq!(cookies(&reload).count(), 0);
 
         let proof = json!({"challenge_id":challenge,"csrf":page["csrf"],"transfer_token":link.fragment().unwrap()});
-        let no_cookie = request(&router, Method::POST, &action, None, Some(proof.clone())).await;
-        assert_eq!(no_cookie.status(), StatusCode::UNAUTHORIZED);
+        for bad_cookie in [None, Some(scanner_cookie.as_str())] {
+            let rejected = request(
+                &router,
+                Method::POST,
+                &action,
+                bad_cookie,
+                Some(proof.clone()),
+            )
+            .await;
+            assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+        }
         let done = request(
             &router,
             Method::POST,

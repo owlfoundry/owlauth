@@ -548,7 +548,7 @@ pub(crate) async fn bind_email_transfer(
         "UPDATE email_challenges SET transfer_digest=$4,transfer_digest_version=$5,
         transfer_expires_at=LEAST(now()+interval '5 minutes',expires_at)
         WHERE project_id=$1 AND interaction_id=$2 AND id=$3 AND method='magic_link'
-          AND consumed_at IS NULL AND expires_at>now() AND attempts<5 AND transfer_digest IS NULL",
+          AND consumed_at IS NULL AND expires_at>now() AND attempts<5",
     )
     .bind(project)
     .bind(interaction)
