@@ -148,26 +148,29 @@ impl ServerHandler for Mcp {
         )
     }
 
-    async fn list_tools(
+    fn list_tools(
         &self,
         request: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
-    ) -> Result<ListToolsResult, ErrorData> {
+    ) -> impl std::future::Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
         let operations = &self.operations;
-        let start = request
+        let start = match request
             .and_then(|r| r.cursor)
             .map(|v| v.parse::<usize>().map_err(|_| bad_parameters()))
-            .transpose()?
-            .unwrap_or(0);
+            .transpose()
+        {
+            Ok(cursor) => cursor.unwrap_or(0),
+            Err(error) => return std::future::ready(Err(error)),
+        };
         if start > operations.len() {
-            return Err(bad_parameters());
+            return std::future::ready(Err(bad_parameters()));
         }
         let end = (start + PAGE_SIZE).min(operations.len());
-        Ok(ListToolsResult {
+        std::future::ready(Ok(ListToolsResult {
             tools: operations[start..end].iter().map(tool).collect(),
             next_cursor: (end < operations.len()).then(|| end.to_string()),
             ..ListToolsResult::default()
-        })
+        }))
     }
 
     async fn call_tool(

@@ -1,76 +1,15 @@
-export type ErrorCategory =
-  | "Configuration"
-  | "Protocol"
-  | "Login"
-  | "Handoff"
-  | "Authentication"
-  | "Session"
-  | "Refresh"
-  | "RateLimited"
-  | "Transport"
-  | "Timeout"
-  | "Cancelled"
-  | "Indeterminate";
-
-export type RetryDisposition = "never" | "safe_after_delay" | "application_decision";
-
-export type CallerAction =
-  | "none"
-  | "discard_pending"
-  | "quarantine_pending"
-  | "invalidate_credentials"
-  | "quarantine_credentials"
-  | "reauthenticate";
-
-export interface ClientErrorOptions {
-  readonly category: ErrorCategory;
-  readonly code: string;
-  readonly message: string;
-  readonly operation: string;
-  readonly retry: RetryDisposition;
-  readonly action: CallerAction;
-  readonly requestId?: string;
-  readonly status?: number;
-  readonly retryAfterSeconds?: number;
-  readonly cause?: Error;
-}
-
-/** Stable, secret-free OwlAuth protocol failure. */
 export class OwlAuthError extends Error {
-  readonly category: ErrorCategory;
-  readonly code: string;
-  readonly operation: string;
-  readonly retry: RetryDisposition;
-  readonly action: CallerAction;
-  readonly requestId: string | undefined;
-  readonly status: number | undefined;
-  readonly retryAfterSeconds: number | undefined;
+  readonly retryable: boolean;
 
-  constructor(options: ClientErrorOptions) {
-    super(options.message, options.cause === undefined ? undefined : { cause: options.cause });
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number | null = null,
+    readonly requestId: string | null = null,
+  ) {
+    super(message);
     this.name = "OwlAuthError";
-    this.category = options.category;
-    this.code = options.code;
-    this.operation = options.operation;
-    this.retry = options.retry;
-    this.action = options.action;
-    this.requestId = options.requestId;
-    this.status = options.status;
-    this.retryAfterSeconds = options.retryAfterSeconds;
+    this.retryable = code === "timeout" || code === "network_error" ||
+      status === 408 || status === 429 || (status !== null && status >= 500 && status <= 599);
   }
-
-  override toString(): string {
-    return `${this.name}[${this.category}/${this.code}] ${this.message}`;
-  }
-}
-
-export function configurationError(code: string, message: string): OwlAuthError {
-  return new OwlAuthError({
-    category: "Configuration",
-    code,
-    message,
-    operation: "configure_client",
-    retry: "never",
-    action: "none",
-  });
 }

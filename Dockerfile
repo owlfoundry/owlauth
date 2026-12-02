@@ -2,8 +2,10 @@ FROM rust:bookworm AS rust-builder
 
 WORKDIR /workspace
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/owlauth-cli crates/owlauth-cli
 COPY crates/owlauth-key-provider crates/owlauth-key-provider
 COPY crates/owlauth-types crates/owlauth-types
+COPY sdks/rust sdks/rust
 COPY crates/owlauth-server/Cargo.toml crates/owlauth-server/build.rs crates/owlauth-server/README.md crates/owlauth-server/LICENSE crates/owlauth-server/
 COPY crates/owlauth-server/migrations crates/owlauth-server/migrations
 COPY crates/owlauth-server/src crates/owlauth-server/src

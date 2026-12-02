@@ -61,27 +61,25 @@ jobs:
         run: python3 scripts/release/prepare_release.py
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: Build and inspect package
+      - name: Test Rust SDK
+        run: cargo test --locked --package owlauth-client
+      - name: Build and verify crate
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          cargo package --manifest-path sdks/rust/Cargo.toml \
-            --locked --allow-dirty --no-verify
-          archive="target/package/owlauth-client-${VERSION}.crate"
-          test -f "$archive"
-          python3 scripts/sdk_artifact.py inspect \
-            --component rust --archive "$archive"
+          scripts/test-rust-sdk-package.sh
           mkdir dist
-          cp "$archive" dist/
+          cp "target/package/owlauth-client-${VERSION}.crate" dist/
+      - name: Create checksums
+        working-directory: dist
+        run: sha256sum ./*.crate > SHA256SUMS
       - name: Upload package
         uses: actions/upload-artifact@v7
         with:
           name: rust-release-package
-          path: dist/*.crate
+          path: |
+            dist/*.crate
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
@@ -104,7 +102,7 @@ jobs:
         run: scripts/release/verify-release.sh rust >/dev/null
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal
-      - name: Download inspected package
+      - name: Download verified package
         uses: actions/download-artifact@v8
         with:
           name: rust-release-package
@@ -115,6 +113,7 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           test -n "$CARGO_REGISTRY_TOKEN"
+          (cd dist && sha256sum --check SHA256SUMS)
           scripts/release/publish-crate.sh \
             sdks/rust/Cargo.toml "$VERSION" \
             "dist/owlauth-client-${VERSION}.crate"
@@ -143,7 +142,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          gh release create "rust-v${VERSION}" \
-            "dist/owlauth-client-${VERSION}.crate" \
+          gh release create "rust-v${VERSION}" dist/* \
+            --verify-tag \
             --notes-file release-metadata/release-notes.md \
             --title "Rust SDK v${VERSION}"

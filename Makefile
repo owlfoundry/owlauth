@@ -1,30 +1,61 @@
 DEV_COMPOSE := docker compose --file dev/compose.yml
 
 .PHONY: install
-install: ## Fetch locked Rust dependencies
+install: ## Install locked Rust, hosted-web, SDK, and docs dependencies
 	@cargo fetch --locked
+	@pnpm --filter @owlauth/client --filter @owlauth/docs --filter @owlauth/server-web install --frozen-lockfile
+	@uv sync --locked
 
 .PHONY: format
-format: ## Format Rust sources
+format: ## Format Rust and Python SDK sources
 	@cargo fmt --all
+	@uv run --locked ruff format sdks/python
 
 .PHONY: check
-check: ## Run formatting, Clippy, and OpenAPI export checks
+check: ## Check Rust, OpenAPI, hosted web, SDKs, release versions, and Markdown links
 	@cargo fmt --all -- --check
-	@cargo clippy --workspace --all-targets --locked -- -D warnings
+	@cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 	@$(MAKE) openapi
+	@pnpm --filter @owlauth/server-web run contracts:check
+	@$(MAKE) web-check
+	@pnpm --filter @owlauth/client check
+	@uv run --locked ruff check sdks/python
+	@uv run --locked ruff format --check sdks/python
+	@python3 scripts/release/prepare_release.py --check
+	@python3 scripts/check-markdown-links.py
 
 .PHONY: test
-test: ## Run workspace unit tests (and PostgreSQL tests when Docker is available)
+test: ## Run workspace, SDK, and script tests
 	@cargo test --workspace --locked
+	@pnpm --filter @owlauth/client test
+	@uv run --locked pytest
+	@$(MAKE) test-scripts
 
 .PHONY: test-pg
 test-pg: ## Run workspace tests with Docker-backed PostgreSQL 17 required
 	@OWLAUTH_REQUIRE_DOCKER=1 cargo test --workspace --locked
 
+.PHONY: test-scripts
+test-scripts: ## Run tooling, installer, release, and packaging smoke tests
+	@set -e; for test in scripts/test-dev-env.py scripts/release/test-*.py; do python3 "$$test"; done
+	@set -e; for test in scripts/test-installers.sh scripts/release/test-*.sh; do bash "$$test"; done
+	@$(MAKE) package-check
+
+.PHONY: package-check
+package-check: ## Build and smoke-test the five Rust crates and the TypeScript and Python distributions
+	@scripts/test-server-package.sh
+	@scripts/test-cli-package.sh
+	@scripts/test-rust-sdk-package.sh
+	@scripts/test-typescript-package.sh
+	@scripts/test-python-package.sh
+
 .PHONY: build
-build: ## Build release owlauth-server binary
-	@cargo build --release --locked --package owlauth-server
+build: ## Build release binaries, SDK distributions, and docs
+	@cargo build --release --locked --package owlauth-server --package owlauth-cli
+	@cargo package --locked --allow-dirty --manifest-path sdks/rust/Cargo.toml
+	@scripts/test-typescript-package.sh target/dist
+	@uv build --no-sources --no-create-gitignore --package owlauth-client --out-dir target/dist
+	@$(MAKE) docs-build
 
 .PHONY: openapi
 openapi: ## Export Runtime, Server, and Control OpenAPI 3.1 documents
@@ -49,6 +80,14 @@ web-build: ## Rebuild deterministic Runtime and Control hosted-web assets
 docker-build: ## Build and smoke-test the local server container image
 	@docker build --tag owlauth:dev .
 	@scripts/docker/smoke-server-image.sh owlauth:dev
+
+.PHONY: docs
+docs: ## Serve the documentation locally
+	@pnpm --filter @owlauth/docs dev
+
+.PHONY: docs-build
+docs-build: ## Build the public documentation
+	@pnpm --filter @owlauth/docs build
 
 .PHONY: dev
 dev: dev-check ## Start local PostgreSQL and run owlauth-server (Auth + Control)

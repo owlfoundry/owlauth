@@ -1,15 +1,10 @@
-# OwlAuth v1 server foundation
+# OwlAuth v1 server
 
-This rewrite branch uses a single clean PostgreSQL baseline. The Wave 1 binary
-serves liveness and readiness for Auth and Control, plus Control discovery and
-operator-authenticated system capabilities. The three OpenAPI documents define
-business operations for the next wave; their handlers are not installed yet.
+`owlauth-server` serves Project Runtime and Server API on Auth, and operator HTTP and optional MCP on Control. Auth and Control can run together or in separate processes. The Hosted Auth UI and Control Console are being rebuilt against the v1 OpenAPI contracts.
 
-## Start the foundation
+## Configuration
 
-Run `cargo run -p owlauth-server` with these settings. Use an empty PostgreSQL
-17 database for the first `auto` startup; use `verify` and restricted serving
-roles for subsequent deployments. The v0 schema is not an upgrade source.
+Use an empty PostgreSQL 17 database for the first `auto` startup, then `verify` with restricted serving roles. The v0 schema is not an upgrade source. Load the environment before running `cargo run --locked --package owlauth-server`. Use the root [example](../../.env.example) only for disposable local work.
 
 | Environment variable (prefix `OWLAUTH_`) | Default or purpose |
 | --- | --- |
@@ -27,57 +22,28 @@ roles for subsequent deployments. The v0 schema is not an upgrade source.
 | `CONTROL_API_KEY` | Required in Control mode; `owl_ctrl_v1_` followed by a distinct 32-byte unpadded base64url secret |
 | `REQUEST_TIMEOUT_MS`, `EGRESS_TIMEOUT_MS` | `15000`, `5000` |
 | `EGRESS_CA_FILE` | Optional PEM CA bundle added to public TLS roots for outbound connections |
-| `ALLOW_HTTP_LOOPBACK_PROVIDERS` | `false`; allows plain HTTP only for the `localhost` DNS name resolving exclusively to loopback |
-| `CONTROL_MCP_ENABLED` | `false`; reserved for Wave 2 wiring; Wave 1 does not advertise an MCP endpoint |
+| `ALLOW_HTTP_LOOPBACK_PROVIDERS` | `false`; permits loopback HTTP in the upstream transport for development; Control still requires HTTPS issuer URLs |
+| `CONTROL_MCP_ENABLED` | `false`; when enabled, Control discovery advertises remote Streamable HTTP MCP |
 
-All enabled PostgreSQL URLs must name the same TCP host, port, and database.
-Use per-plane roles and a separate schema-owner migration role for deployment;
-the fallback is convenient for disposable development databases. Serving roles
-need read access to `public._sqlx_migrations` for startup verification.
+All enabled PostgreSQL URLs must name the same host, port, and database. Set each serving role separately and use a schema-owner migration role in `auto` mode. Startup verification requires read access to `public._sqlx_migrations`. The database lock timeout must be lower than serving and migration statement timeouts. Both listeners expose `/health` and `/ready`; Auth readiness checks Runtime and Server API pools.
 
-Generate each root or operator secret independently using a cryptographic
-random generator. Distribute new and retained root versions to all relevant
-processes before switching writes to that version. For example, deploy `1:old,2:new`
-first and then `2:new,1:old`. Retain old versions while
-any persisted envelope or digest still references them. The versioned crypto
-primitives support overlapping reads; automated retirement is outside this
-milestone.
+Generate independent roots and operator credentials using a cryptographic random generator. Distribute all retained read versions before switching the active write version. Retain old versions while persisted envelopes or digests still reference them. See [operations](../../spec/06-operations-configuration-and-security.md) for recovery and key custody boundaries.
 
-The optional `hosted-web` Cargo feature validates prepared `web/dist` assets
-at build time. It is off by default. Existing v0 web clients, CLI, SDK, and
-repository-wide release tooling need their own migration to the v1 contracts.
+## Maintenance and contracts
 
-## Wave 2 ownership and durable invariants
-
-- Runtime owns `db/{auth,sessions,identities}.rs`, `providers/{oidc,github}.rs`,
-  `service/{auth,sessions,identity_mutation}.rs` and `http/runtime.rs`. Use a
-  single transaction with project-scoped queries; lock both merge users in
-  ascending UUID order and enforce the cap of 64 distinct app bindings before
-  committing. Handoff/refresh digests select the persisted key version.
-- Control/Server API own `db/{control,server_api,audit}.rs`,
-  `service/{control,server_api}.rs` and `http/{control,server,mcp}.rs`. Control
-  handles stage deletion; record only credential-free idempotency results.
-  `signing_key_operations` is for external `StableOperation` reconciliation,
-  not locally generated signing keys or configuration secret replacement.
-- Delivery owns `db/outbox.rs`, `providers/{smtp,webhook_http}.rs`,
-  `service/{mail,webhooks}.rs`, `workers/mod.rs` and `maintenance.rs`. SMTP
-  selection admits the same project's configuration or the deployment default
-  only, and an in-flight challenge must match the selected SMTP security
-  revision. A magic transfer is part of its challenge. Webhook endpoints hold
-  one current secret and at most one expiring previous secret; do not rotate
-  again during an active overlap.
-- `crypto::providers` owns SPI registrations. Persist provider ID, provider
-  format, stable owner identity and generation alongside custody handles;
-  envelope root version and provider format version are independent.
-- `providers::egress` validates and pins destination addresses. HTTP adapters
-  must send via the returned request builder; SMTP must use the checked socket
-  addresses and retain the hostname for TLS verification.
-
-## Validate
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-OWLAUTH_REQUIRE_DOCKER=1 cargo test -p owlauth-server
+```sh
+owlauth-server maintenance prune --batch-size 1000
 ```
+
+The retention command uses the first set URL from `OWLAUTH_CONTROL_DATABASE_URL`, `OWLAUTH_RUNTIME_DATABASE_URL`, and `OWLAUTH_DATABASE_URL`. It verifies the schema and emits a JSON count report. Batch sizes are 1–10,000, with a default of 1,000 per class. Schedule this separately from serving and grant the job access to the retention tables.
+
+Run `make openapi` at the repository root for the three independent contracts. The binary also supports `owlauth-server --openapi runtime`, `--openapi server`, and `--openapi control`.
+
+## Implementation map
+
+- Runtime: `http/runtime.rs`, `service/{auth,sessions,identity_mutation}.rs`, `db/{auth,sessions,identities}.rs`, and provider adapters.
+- Control and Server API: `http/{control,server,mcp}.rs`, `service/{control,server_api}.rs`, and `db/{control,server_api,audit}.rs`.
+- Delivery and retention: `db/outbox.rs`, `service/{mail,webhooks}.rs`, `workers/mod.rs`, and `maintenance.rs`.
+- Custody: `crypto::providers` registers the SPI; `signing_key_operations` is for stable external signing operations. Preserve context, provider ID and format, and separate local envelope key versions.
+
+See [storage and migration rules](../../spec/04-storage-and-migrations.md). Run `make check`, `make test`, and `make test-pg` from the repository root for changes to durable behavior.

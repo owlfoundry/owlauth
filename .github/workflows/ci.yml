@@ -31,7 +31,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Run workspace and PostgreSQL 17 integration tests
         run: cargo test --workspace --locked
       - name: Export and verify OpenAPI contracts
@@ -41,9 +41,57 @@ jobs:
           cargo run --quiet --locked --package owlauth-types --bin export-openapi -- server target/openapi/server.json
           cargo run --quiet --locked --package owlauth-types --bin export-openapi -- control target/openapi/control.json
       - name: Check package manifests
+        shell: bash
         run: |
-          cargo package --manifest-path crates/owlauth-key-provider/Cargo.toml --locked --allow-dirty --list >/dev/null
-          cargo package --manifest-path crates/owlauth-types/Cargo.toml --locked --allow-dirty --list >/dev/null
+          for crate in crates/owlauth-{key-provider,types,server,cli} sdks/rust; do
+            cmp LICENSE "$crate/LICENSE"
+            cargo package --manifest-path "$crate/Cargo.toml" --locked --allow-dirty --list | grep -x LICENSE
+          done
+
+  sdks-and-tooling:
+    name: SDKs and release tooling
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install locked Node.js workspace dependencies
+        run: |
+          npm install --global pnpm@11.20.0
+          pnpm --filter @owlauth/client --filter @owlauth/server-web install --frozen-lockfile
+      - name: Check and test TypeScript SDK
+        run: pnpm --filter @owlauth/client check && pnpm --filter @owlauth/client test
+      - name: Check and test hosted web surfaces
+        run: pnpm --filter @owlauth/server-web run check
+      - name: Smoke-test npm distribution
+        run: scripts/test-typescript-package.sh
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install uv
+        run: python -m pip install --disable-pip-version-check uv==0.11.32
+      - name: Check and test Python SDK
+        run: |
+          uv run --locked pytest
+          uv run --locked ruff check sdks/python
+          uv run --locked ruff format --check sdks/python
+      - name: Smoke-test Python distributions
+        run: scripts/test-python-package.sh
+      - name: Test tooling and release scripts
+        run: |
+          python3 scripts/release/prepare_release.py --check
+          python3 scripts/test-dev-env.py
+          bash scripts/test-installers.sh
+          for test in scripts/release/test-*.py; do python3 "$test"; done
+          for test in scripts/release/test-*.sh; do bash "$test"; done
+          python3 scripts/check-markdown-links.py
 
   server-image:
     name: Server container smoke test

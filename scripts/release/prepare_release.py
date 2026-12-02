@@ -330,10 +330,15 @@ def release_from_environment() -> tuple[str, str] | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--check", action="store_true", help="verify development versions without editing files"
+    )
     parser.add_argument("component", nargs="?", choices=TAG_PREFIXES)
     parser.add_argument("version", nargs="?")
     args = parser.parse_args()
 
+    if args.check and (args.component is not None or args.version is not None):
+        parser.error("--check cannot be combined with a release component or version")
     if (args.component is None) != (args.version is None):
         parser.error("component and version must be provided together")
 
@@ -342,13 +347,13 @@ def main() -> int:
         if args.component is not None and args.version is not None
         else release_from_environment()
     )
-    if release is None:
+    if args.check or release is None:
         try:
             validate_development_state()
         except (PrepareError, OSError, UnicodeError, json.JSONDecodeError) as error:
             print(f"development version validation failed: {error}", file=sys.stderr)
             return 1
-        print("no release tag detected; development manifests verified unchanged")
+        print("development manifests verified unchanged")
         return 0
 
     component, version = release

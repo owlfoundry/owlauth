@@ -233,6 +233,22 @@ def test_entrypoint_is_idempotent_and_rejects_stale_state(root: Path) -> None:
     assert result.returncode == 1
 
 
+def test_check_mode_ignores_tag_and_rejects_non_development_state(root: Path) -> None:
+    command = [sys.executable, str(SCRIPT_DIRECTORY / "prepare_release.py"), "--check"]
+    env = {**os.environ, "GITHUB_REF_TYPE": "tag", "GITHUB_REF_NAME": "rust-v6.7.8"}
+    before = snapshot(root)
+    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert snapshot(root) == before
+
+    prepare_release("rust", "6.7.8", root)
+    prepared = snapshot(root)
+    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, check=False)
+    assert result.returncode == 1
+    assert "development version validation failed" in result.stderr
+    assert snapshot(root) == prepared
+
+
 def test_environment_detection() -> None:
     with patch.dict(
         os.environ,
@@ -264,6 +280,7 @@ def main() -> None:
         test_invalid_versions,
         test_missing_and_duplicate_fields,
         test_entrypoint_is_idempotent_and_rejects_stale_state,
+        test_check_mode_ignores_tag_and_rejects_non_development_state,
     ):
         with_copy(test)
     test_environment_detection()

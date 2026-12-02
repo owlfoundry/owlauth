@@ -78,6 +78,12 @@ jobs:
         run: python3 scripts/release/prepare_release.py
       - name: Build server
         run: cargo build --release --locked --package owlauth-server
+      - name: Smoke-test server binary
+        run: |
+          binary="target/release/owlauth-server"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then binary="${binary}.exe"; fi
+          "$binary" --openapi runtime > runtime.json
+          python3 -c 'import json; assert json.load(open("runtime.json"))["openapi"] == "3.1.0"'
       - name: Package server
         env:
           VERSION: ${{ needs.verify.outputs.version }}
@@ -145,6 +151,10 @@ jobs:
             owlauth-runtime-openapi.json \
             owlauth-server-openapi.json \
             owlauth-control-openapi.json > SHA256SUMS
+      - name: Test server and verify crate packages
+        run: |
+          cargo test --locked --package owlauth-server --lib
+          scripts/test-server-package.sh
       - name: Re-verify release eligibility
         run: scripts/release/verify-release.sh server >/dev/null
       - name: Require crates.io token
@@ -194,6 +204,7 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           gh release create "server-v${VERSION}" artifacts/* \
+            --verify-tag \
             --notes-file release-metadata/release-notes.md \
             --title "OwlAuth Server v${VERSION}"
       - name: Promote server image to latest

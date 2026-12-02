@@ -1,0 +1,275 @@
+{
+  "pkce": {
+    "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+  },
+  "callbacks": {
+    "redirect_uri": "https://app.example/callback?next=home",
+    "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "cases": [
+      {
+        "name": "hosted-success",
+        "input": "https://app.example/callback?next=home&handoff_code=id.ticket-secret&state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "handoff_code": "id.ticket-secret"
+      },
+      {
+        "name": "query-only",
+        "input": "?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=id%2Eticket-secret",
+        "handoff_code": "id.ticket-secret"
+      },
+      {
+        "name": "unrelated-parameters",
+        "input": "https://app.example/callback?next=home&code=unrelated&error=unrelated&state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=id.ticket-secret",
+        "handoff_code": "id.ticket-secret"
+      },
+      {
+        "name": "wrong-origin",
+        "input": "https://other.example/callback?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=id.ticket-secret",
+        "error": "invalid_callback"
+      },
+      {
+        "name": "wrong-path",
+        "input": "https://app.example/wrong?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=id.ticket-secret",
+        "error": "invalid_callback"
+      },
+      {
+        "name": "relative-url",
+        "input": "//app.example/callback?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=id.ticket-secret",
+        "error": "invalid_callback"
+      },
+      {
+        "name": "wrong-state",
+        "input": "?state=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&handoff_code=id.ticket-secret",
+        "error": "state_mismatch"
+      },
+      {
+        "name": "duplicate-state",
+        "input": "?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=id.ticket-secret",
+        "error": "invalid_callback"
+      },
+      {
+        "name": "duplicate-handoff",
+        "input": "?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=one&handoff_code=two",
+        "error": "invalid_callback"
+      },
+      {
+        "name": "fragment",
+        "input": "https://app.example/callback?next=home&state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&handoff_code=id.ticket-secret#fragment",
+        "error": "invalid_callback"
+      },
+      {
+        "name": "upstream-code",
+        "input": "?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&code=provider-code",
+        "error": "invalid_callback"
+      },
+      {
+        "name": "application-error",
+        "input": "?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&error=denied&error_description=untrusted",
+        "error": "callback_error"
+      },
+      {
+        "name": "unverified-error",
+        "input": "?state=wrong&error=denied",
+        "error": "state_mismatch"
+      },
+      {
+        "name": "server-canonicalized-path",
+        "redirect_uri": "https://app.example/from/%2e%2e/caf\u00e9",
+        "input": "https://app.example/caf%C3%A9?handoff_code=id.ticket-secret&state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "handoff_code": "id.ticket-secret"
+      }
+    ]
+  },
+  "endpoints": {
+    "config": {
+      "method": "GET",
+      "path": "/v1/projects/prj_test/auth/config?application_id=app_test",
+      "status": 200,
+      "response": {
+        "project_id": "prj_test",
+        "application_id": "app_test",
+        "application_name": "Example",
+        "providers": [
+          {
+            "key": "github",
+            "display_name": "GitHub",
+            "kind": "github"
+          },
+          {
+            "key": "corp",
+            "display_name": "Company OIDC",
+            "kind": "oidc"
+          }
+        ],
+        "email_proof_modes": [
+          "otp",
+          "magic_link"
+        ]
+      }
+    },
+    "jwks": {
+      "method": "GET",
+      "path": "/projects/prj_test/.well-known/jwks.json",
+      "status": 200,
+      "response": {
+        "keys": [
+          {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "alg": "EdDSA",
+            "use": "sig",
+            "kid": "fixture-key",
+            "x": "11qYAYdk9JZ08BKoQUTqhOcvBXWL6-GzbnEcotf9KQ8"
+          }
+        ]
+      }
+    },
+    "start_login": {
+      "method": "POST",
+      "path": "/v1/projects/prj_test/auth/login/start",
+      "status": 201,
+      "request": {
+        "application_id": "app_test",
+        "publishable_key": "pk_test",
+        "redirect_uri": "https://app.example/callback?next=home",
+        "pkce_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "response": {
+        "hosted_url": "https://auth.example/auth/interactions/id.proof",
+        "expires_at": "2026-10-15T12:00:00Z"
+      }
+    },
+    "exchange_handoff": {
+      "method": "POST",
+      "path": "/v1/projects/prj_test/auth/handoff/exchange",
+      "status": 200,
+      "request": {
+        "application_id": "app_test",
+        "handoff_code": "id.ticket-secret",
+        "pkce_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+      },
+      "response": {
+        "access_token": "access-test-secret",
+        "refresh_token": "refresh-test-secret",
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "session_expires_at": "2026-10-15T12:00:00Z"
+      }
+    },
+    "refresh": {
+      "method": "POST",
+      "path": "/v1/projects/prj_test/auth/sessions/refresh",
+      "status": 200,
+      "request": {
+        "application_id": "app_test",
+        "refresh_token": "refresh-test-secret"
+      },
+      "response": {
+        "access_token": "access-test-secret",
+        "refresh_token": "rotated-test-secret",
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "session_expires_at": "2026-10-15T12:00:00Z"
+      }
+    },
+    "current_user": {
+      "method": "GET",
+      "path": "/v1/projects/prj_test/auth/users/me",
+      "status": 200,
+      "bearer": "access-test-secret",
+      "response": {
+        "project_id": "prj_test",
+        "application_id": "app_test",
+        "user_id": "user_test",
+        "projection": {
+          "user_id": "user_test",
+          "revision": 1,
+          "display_name": "Example User",
+          "picture_url": null,
+          "locale": null,
+          "verified_email": "person@example.com"
+        },
+        "authenticated_at": "2026-10-15T12:00:00Z",
+        "session_expires_at": "2026-10-15T12:00:00Z"
+      }
+    },
+    "logout": {
+      "method": "POST",
+      "path": "/v1/projects/prj_test/auth/sessions/logout",
+      "status": 204,
+      "bearer": "access-test-secret"
+    },
+    "prepare_browser_logout": {
+      "method": "POST",
+      "path": "/v1/projects/prj_test/auth/browser-logout/prepare",
+      "status": 201,
+      "request": {
+        "redirect_uri": "https://app.example/callback?next=home"
+      },
+      "bearer": "access-test-secret",
+      "response": {
+        "hosted_url": "https://auth.example/auth/browser-logout/id.proof",
+        "expires_at": "2026-10-15T12:00:00Z"
+      }
+    }
+  },
+  "errors": [
+    {
+      "status": 401,
+      "body": {
+        "code": "unauthorized",
+        "message": "Authentication required",
+        "request_id": "req_401"
+      },
+      "expected": {
+        "code": "unauthorized",
+        "status": 401,
+        "message": "Authentication required",
+        "request_id": "req_401",
+        "retryable": false
+      }
+    },
+    {
+      "status": 429,
+      "body": {
+        "code": "rate_limited",
+        "message": "Try again later",
+        "request_id": "req_429"
+      },
+      "expected": {
+        "code": "rate_limited",
+        "status": 429,
+        "message": "Try again later",
+        "request_id": "req_429",
+        "retryable": true
+      }
+    },
+    {
+      "status": 503,
+      "body": {
+        "code": "unavailable",
+        "message": "Service temporarily unavailable",
+        "request_id": "req_503"
+      },
+      "expected": {
+        "code": "unavailable",
+        "status": 503,
+        "message": "Service temporarily unavailable",
+        "request_id": "req_503",
+        "retryable": true
+      }
+    },
+    {
+      "status": 502,
+      "body": "not json",
+      "expected": {
+        "code": "http_error",
+        "status": 502,
+        "message": "Runtime request failed",
+        "request_id": null,
+        "retryable": true
+      }
+    }
+  ]
+}

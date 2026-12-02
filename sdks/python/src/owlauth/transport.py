@@ -1,123 +1,96 @@
-"""Narrow synchronous HTTP transport for the Runtime protocol."""
+"""Injectable, cookie-free HTTP transport using the standard library."""
 
-from __future__ import annotations
-
+import http.client
 import socket
-from collections.abc import Mapping
-from dataclasses import dataclass
-from enum import StrEnum
-from http.client import HTTPException
+import threading
+import time
+from concurrent.futures import Future
+from dataclasses import dataclass, field
 from typing import Protocol
-from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urlsplit
 
-_MAX_RESPONSE_BYTES = 65_536
-_MAX_HEADER_COUNT = 64
-_MAX_HEADER_BYTES = 16_384
+from .errors import OwlAuthError
 
-
-class FailureKind(StrEnum):
-    TRANSPORT = "transport"
-    TIMEOUT = "timeout"
-    CANCELLED = "cancelled"
-    RESPONSE_INVALID = "response_invalid"
-
-
-class TransportFailure(Exception):
-    """Safe failure signal for injectable transports."""
-
-    def __init__(self, kind: FailureKind, *, dispatched: bool) -> None:
-        super().__init__(kind.value)
-        self.kind = kind
-        self.dispatched = dispatched
-
-    def __repr__(self) -> str:
-        return f"TransportFailure(kind={self.kind.value!r}, dispatched={self.dispatched!r})"
+MAX_BODY = 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
-class TransportResponse:
+class Response:
     status: int
-    headers: Mapping[str, str]
-    body: bytes
+    body: bytes = field(repr=False)
 
 
 class Transport(Protocol):
-    """Injectable transport. Implementations must not follow redirects."""
+    """Perform one request without following redirects; return a bounded body."""
 
-    def request(
+    def __call__(
         self,
         method: str,
         url: str,
-        *,
-        headers: Mapping[str, str],
+        headers: dict[str, str],
         body: bytes | None,
         timeout: float,
-    ) -> TransportResponse: ...
+    ) -> Response: ...
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, file_pointer, code, message, headers, new_url):  # noqa: ANN001, ANN201, ARG002
-        return None
+def stdlib_transport(
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: bytes | None,
+    timeout: float,
+) -> Response:
+    parsed = urlsplit(url)
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    connection_type = (
+        http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    )
+    connection = connection_type(parsed.netloc, timeout=timeout)
+    deadline = time.monotonic() + timeout
+    result: Future[Response] = Future()
+    active_socket: socket.socket | None = None
 
+    def send() -> Response:
+        nonlocal active_socket
+        connection.connect()
+        active_socket = connection.sock
+        # A timed-out DNS/connect may finish later. Never send a request after that deadline.
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        connection.request(method, path, body, headers)
+        with connection.getresponse() as reply:
+            status = reply.status
+            if 300 <= status < 400 or status == 204:
+                return Response(status, b"")
+            data = bytearray()
+            while chunk := reply.read1(min(65536, MAX_BODY + 1 - len(data))):
+                data.extend(chunk)
+                if len(data) > MAX_BODY:
+                    raise OwlAuthError(
+                        "response_too_large", "Runtime response is too large", status
+                    )
+            if reply.length:
+                raise http.client.IncompleteRead(b"", reply.length)
+            return Response(status, bytes(data))
 
-class StdlibTransport:
-    """Bounded urllib transport with TLS verification and redirects disabled."""
-
-    def request(
-        self,
-        method: str,
-        url: str,
-        *,
-        headers: Mapping[str, str],
-        body: bytes | None,
-        timeout: float,
-    ) -> TransportResponse:
-        request_headers = {"User-Agent": "owlauth-python/0.0.1", **headers}
-        request = Request(url, data=body, headers=request_headers, method=method)
-        opener = build_opener(_NoRedirect())
+    def run() -> None:
         try:
+            result.set_result(send())
+        except Exception as error:
+            result.set_exception(error)
+        finally:
+            connection.close()
+
+    # DNS lookups and idle timeouts do not provide a wall-clock request deadline.
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        return result.result(timeout=max(0.0, deadline - time.monotonic()))
+    except TimeoutError:
+        if active_socket is not None:
             try:
-                response = opener.open(request, timeout=timeout)
-            except HTTPError as error:
-                response = error
-            with response:
-                response_headers = _bounded_headers(response.headers.items())
-                response_body = response.read(_MAX_RESPONSE_BYTES + 1)
-                if len(response_body) > _MAX_RESPONSE_BYTES:
-                    raise TransportFailure(FailureKind.RESPONSE_INVALID, dispatched=True)
-                return TransportResponse(
-                    status=int(response.status), headers=response_headers, body=response_body
-                )
-        except TransportFailure:
-            raise
-        except TimeoutError as error:
-            raise TransportFailure(FailureKind.TIMEOUT, dispatched=True) from error
-        except HTTPException as error:
-            raise TransportFailure(FailureKind.RESPONSE_INVALID, dispatched=True) from error
-        except URLError as error:
-            kind = (
-                FailureKind.TIMEOUT
-                if isinstance(error.reason, (TimeoutError, socket.timeout))
-                else FailureKind.TRANSPORT
-            )
-            raise TransportFailure(kind, dispatched=True) from error
-        except OSError as error:
-            raise TransportFailure(FailureKind.TRANSPORT, dispatched=True) from error
-
-
-def _bounded_headers(items: list[tuple[str, str]]) -> dict[str, str]:
-    if len(items) > _MAX_HEADER_COUNT:
-        raise TransportFailure(FailureKind.RESPONSE_INVALID, dispatched=True)
-    total = 0
-    result: dict[str, str] = {}
-    for name, value in items:
-        total += len(name) + len(value)
-        if total > _MAX_HEADER_BYTES:
-            raise TransportFailure(FailureKind.RESPONSE_INVALID, dispatched=True)
-        lowered = name.lower()
-        if lowered in result:
-            result[lowered] = f"{result[lowered]},{value}"
-        else:
-            result[lowered] = value
-    return result
+                active_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        raise
