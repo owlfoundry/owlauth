@@ -1,6 +1,6 @@
 # Security policy
 
-OwlAuth is Beta. The v1 backend separates Runtime, Project-key Server API, and operator Control. The Control CLI, optional remote Control MCP, and first-party Runtime SDKs use their respective boundaries. The Hosted Auth UI and Control Console are being rebuilt. Operators own TLS, egress, database grants, monitoring, and tested PostgreSQL and key recovery.
+OwlAuth is Beta. The v1 backend separates Runtime, Project-key Server API, and operator Control, and embeds the isolated Hosted Auth UI (`/auth/`) and Control Console (`/console/`). The Control CLI, optional remote Control MCP, and first-party Runtime SDKs use their respective boundaries. Operators own TLS, egress, database grants, monitoring, and tested PostgreSQL and key recovery.
 
 ## Reporting a vulnerability
 

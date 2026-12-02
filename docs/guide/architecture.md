@@ -29,6 +29,6 @@ OwlAuth acts as an OAuth/OIDC client to upstream providers. Downstream Applicati
 
 ## Integration boundaries
 
-The [Runtime SDKs](sdks.md) implement the Application protocol. Backends use the separate Server API OpenAPI contract. Operators use Control directly, via the CLI, or through [remote MCP](agent-integrations.md). `make openapi` exports one contract for each surface into `target/openapi/`.
+The [Runtime SDKs](sdks.md) implement the Application protocol. Backends use the separate Server API OpenAPI contract. Operators use Control through the embedded Control Console (`/console/`), direct HTTP, the CLI, or [remote MCP](agent-integrations.md). `make openapi` exports one contract for each surface into `target/openapi/`.
 
-The Hosted Auth UI and Control Console are being rebuilt against these contracts. Runtime browser endpoints may return protocol bootstrap data; their presence does not imply a finished browser experience.
+`owlauth-server` embeds two isolated browser applications compiled against their respective OpenAPI contracts: the Hosted Auth UI on Auth (`/auth/`) for login, email proof, browser logout, and identity mutation ceremonies, and the Control Console on Control (`/console/`) for operator administration. Neither browser surface imports the Server API contract or persists privileged credentials in browser storage.

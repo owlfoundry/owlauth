@@ -6,7 +6,7 @@ Read the [v1 specification](spec/README.md) and focused tests before changing a 
 
 The single v1 PostgreSQL baseline assumes a new database. Once applied in a deployed environment, a migration is immutable. Append ordered migrations and validate both empty installation and upgrades from the deployed v1 history. Keep business transitions in repository transactions with project scope, revision fences, and explicit locks. See [Storage and migrations](spec/04-storage-and-migrations.md).
 
-Write public guides in English and describe implemented behavior only. The Hosted Auth UI and Control Console are being rebuilt against the v1 contracts. Keep current Runtime examples aligned with the [SDK specification](sdks/spec/README.md). Report security issues privately using [SECURITY.md](SECURITY.md).
+Write public guides in English and describe implemented behavior only. The Hosted Auth UI (`/auth/`) and Control Console (`/console/`) are built in `crates/owlauth-server/web` and embedded into `owlauth-server`. Keep current Runtime examples aligned with the [SDK specification](sdks/spec/README.md). Report security issues privately using [SECURITY.md](SECURITY.md).
 
 ## Development targets
 
@@ -14,13 +14,16 @@ Write public guides in English and describe implemented behavior only. The Hoste
 | --- | --- |
 | `make install` | Fetch locked dependencies. |
 | `make format` | Format Rust and Python (`cargo fmt --all`, `uv run ruff format sdks/python`). |
-| `make check` | Check Rust formatting and Clippy (`-D warnings`), export OpenAPI, type-check the TypeScript SDK, check Python with Ruff (lint and format), and verify release dev sentinels and Markdown links. |
+| `make check` | Check Rust formatting and Clippy (`-D warnings`), export OpenAPI, verify hosted-web contracts, boundaries, lint, format, types, and tests, type-check the TypeScript SDK, check Python with Ruff (lint and format), and verify release dev sentinels and Markdown links. |
 | `make test` | Run Rust workspace, TypeScript and Python SDK, and script/release-tooling tests. |
 | `make test-pg` | Run `OWLAUTH_REQUIRE_DOCKER=1 cargo test --workspace --all-features --locked`. |
 | `make test-scripts` | Test installers, dev environment, and release tooling. |
 | `make package-check` | Smoke-test Rust crate and SDK distributions. |
 | `make build` | Build release `owlauth-server` and `owlauth` (package `owlauth-cli`). |
 | `make openapi` | Export `target/openapi/{runtime,server,control}.json`. |
+| `make web-contracts` | Regenerate hosted-web OpenAPI TypeScript contracts. |
+| `make web-check` | Run hosted-web boundary, lint, format, type, and unit checks. |
+| `make web-build` | Rebuild deterministic Runtime and Control hosted-web assets. |
 | `make docker-build` | Build and smoke-test the server container image. |
 | `make docs` / `make docs-build` | Serve or build the VitePress docs. |
 | `make dev` / `make dev-check` | Start the backend and local database, or preflight tools and `.env` without starting services. |

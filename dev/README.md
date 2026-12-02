@@ -10,7 +10,7 @@ cp .env.example .env
 make dev
 ```
 
-`make dev-check` verifies `.env`, tools, Docker, and Compose without starting services. `make dev` clears inherited `OWLAUTH_*` settings, loads the root `.env`, starts PostgreSQL, and runs the Auth and Control backend in the foreground. Check `http://127.0.0.1:8080/ready` and `http://127.0.0.1:8081/ready`; the browser frontends are being rebuilt.
+`make dev-check` verifies `.env`, tools, Docker, and Compose without starting services. `make dev` clears inherited `OWLAUTH_*` settings, loads the root `.env`, starts PostgreSQL, and runs the Auth and Control backend in the foreground. Check `http://127.0.0.1:8080/ready` and `http://127.0.0.1:8081/ready`, or open `http://localhost:8081/console/` for the Control Console and `http://localhost:8080/auth/` for the Hosted Auth UI.
 
 Run `make dev-up` or `make dev-down` to start or stop PostgreSQL independently. Use `make dev-status`, `make dev-logs`, or `make dev-postgres` to inspect it. `make dev-reset` deletes the PostgreSQL data volume and starts an empty service.
 

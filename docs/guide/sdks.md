@@ -2,7 +2,7 @@
 
 The official TypeScript, Python, and Rust clients implement Project Runtime. Each client is bound to one Auth URL, Project public ID, Application public ID, and publishable key. Use separate HTTP clients for the backend-only Server API and Control.
 
-The Hosted Auth UI is being rebuilt against v1. These examples show the SDK contract for initiating a browser flow and receiving its callback; they are not a turnkey UI.
+Starting a login returns a `hosted_url` served by the embedded Hosted Auth UI (`/auth/`) on the Auth listener, where the user completes sign-in before returning to your registered callback URI.
 
 ## TypeScript
 

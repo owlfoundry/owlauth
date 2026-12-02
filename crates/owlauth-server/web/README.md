@@ -2,8 +2,8 @@
 
 This private workspace package owns the two browser surfaces embedded by `owlauth-server`:
 
-- the Runtime Hosted Authentication UI;
-- the Control Management Console.
+- the Runtime Hosted Authentication UI (`/auth/`);
+- the Control Management Console (`/console/`).
 
 The accepted stack and validation boundary are defined by
 [`TS-002`](../../../spec/technology/ts-002-hosted-web-and-asset-pipeline.md). Browser authority,
@@ -20,7 +20,7 @@ import either plane.
 | ---------------------------------- | ------------------------------------------------------------------- |
 | `src/runtime/`                     | Runtime Hosted Authentication UI only                               |
 | `src/control/`                     | Control Management Console only                                     |
-| `src/shared/`                      | Authority-free components and safe helpers                          |
+| `src/shared/`                      | Authority-free components, tokens, and safe helpers                 |
 | `src/generated/runtime-openapi.ts` | Committed type-only Runtime contract                                |
 | `src/generated/control-openapi.ts` | Committed type-only Control contract                                |
 | `scripts/`                         | Contract drift, source boundary, and deterministic asset validation |
@@ -28,31 +28,25 @@ import either plane.
 | `dist/control/`                    | Tracked prepared Control assets and normalized server manifest      |
 
 Vite is configured to emit no shared cross-plane chunks. The source scanner rejects plane-crossing
-imports and unsafe browser APIs. Each Tailwind entry scans only its own plane and `src/shared/`.
-Prepared manifests separate eager scripts and stylesheets from the full asset allowlist, which
-includes the local Latin variable fonts.
+imports, inline style mutations, browser storage APIs, remote URLs, and `@owlauth/client` imports.
+Each Tailwind entry scans only its own plane and `src/shared/`. Prepared manifests separate eager
+scripts and stylesheets from the full asset allowlist, which includes the bundled Latin variable
+fonts (`Inter Variable` and `JetBrains Mono Variable`).
 
 ## Commands
 
 From the repository root:
 
 ```bash
-pnpm --filter @owlauth/server-web contracts:generate
-pnpm --filter @owlauth/server-web check
-pnpm --filter @owlauth/server-web build
-pnpm --filter @owlauth/server-web test:e2e
+make web-contracts
+make web-check
+make web-build
 ```
 
-`contracts:generate` exports complete OpenAPI documents from `owlauth-types` and updates only the
-two committed generated type files. `check` runs boundary validation, ESLint, Prettier, TypeScript
-project references, Vitest, and build-script tests. `build` rejects contract drift, rebuilds both
-planes independently, then normalizes and verifies the server asset manifests. The server negotiates
-response compression when serving eligible assets. `test:e2e` starts an isolated PostgreSQL 17
-container and the real Rust Auth and Control listeners, then runs the fresh-database
-provisioning-readiness journey with Playwright and axe. The current real-browser qualification
-baseline is Chromium and Firefox. WebKit and Safari are not declared supported until an equivalent
-real Rust-server security gate exists. Install the selected Playwright browsers first with
-`pnpm --filter @owlauth/server-web exec playwright install`.
+`web-contracts` exports Runtime and Control OpenAPI documents from `owlauth-types` and updates only
+the two committed generated type files. `web-check` runs boundary validation, ESLint, Prettier,
+TypeScript project references, Vitest, and build-script tests. `web-build` rejects contract drift,
+rebuilds both planes independently, then normalizes and verifies the server asset manifests.
 
 Prepared `dist/` trees are tracked so an ordinary Cargo source build and a crates.io package build
 remain deterministic and offline. `owlauth-server/build.rs` rejects missing, stale, extra,
@@ -61,7 +55,8 @@ roots separately and never serves this directory from the filesystem.
 
 ## Browser authority
 
-Runtime and Control now use placeholder shells while their V1 workflows are rebuilt. They do not
-collect credentials or issue API requests. The Playwright workflow suite remains as a reference for
-real-server coverage; the placeholders do not implement those journeys. Static and component checks
-cover the V1 OpenAPI contracts, shared primitives, and both independent asset builds.
+Runtime serves login, email verification (OTP and explicit magic-link confirmation), browser logout,
+and identity-mutation proof flows under Auth origin using transaction-scoped cookies and CSRF
+tokens. Control serves deployment and Project administration under Control origin using an in-memory
+operator key that is wiped on lock, `401`, `pagehide`, or bfcache restore and isolated from browser
+storage.

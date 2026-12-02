@@ -5,7 +5,7 @@ description: Integrate OwlAuth v1 using the Runtime SDKs, Project-key Server API
 
 # OwlAuth v1 integration
 
-Identify the surface before choosing an endpoint or credential. OwlAuth is Beta. The v1 backend, Control CLI, and three Runtime SDKs are implemented; the Hosted Auth UI and Control Console are being rebuilt against the v1 contracts. Do not advertise a finished frontend or a production support commitment.
+Identify the surface before choosing an endpoint or credential. OwlAuth is Beta. The v1 backend, embedded Hosted Auth UI (`/auth/`), Control Console (`/console/`), Control CLI, and three Runtime SDKs are implemented. Do not advertise a production support commitment.
 
 | Request | Surface | Authority |
 | --- | --- | --- |

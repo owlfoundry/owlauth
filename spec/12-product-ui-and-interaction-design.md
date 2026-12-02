@@ -1,6 +1,6 @@
 # 12. Product UI and interaction design
 
-The Hosted Auth UI and Control Console are being rebuilt against v1. These requirements constrain the rebuild; they do not promise frontend routes, assets, screenshots, or release dates.
+This chapter defines the product UX and interaction invariants for the embedded Hosted Auth UI (`/auth/`) and Control Console (`/console/`).
 
 ## Hosted Auth UI
 

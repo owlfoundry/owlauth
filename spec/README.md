@@ -1,6 +1,6 @@
 # OwlAuth v1 specification
 
-This specification records the architecture and invariants of the clean v1 backend. The Rust public DTOs own the exact HTTP wire contract; the baseline SQL owns the physical PostgreSQL schema. The browser chapters define frontend boundaries for the Hosted Auth UI and Control Console rebuild. Read the [public guides](../docs/index.md) for integration instructions and the [SDK specification](../sdks/spec/README.md) for language-neutral client behavior.
+This specification records the architecture and invariants of OwlAuth v1. The Rust public DTOs own the exact HTTP wire contract; the baseline SQL owns the physical PostgreSQL schema. The browser chapters define the surface boundaries and UX invariants for the embedded Hosted Auth UI (`/auth/`) and Control Console (`/console/`). Read the [public guides](../docs/index.md) for integration instructions and the [SDK specification](../sdks/spec/README.md) for language-neutral client behavior.
 
 | Chapter | Responsibility |
 | --- | --- |
@@ -15,7 +15,7 @@ This specification records the architecture and invariants of the clean v1 backe
 | [09. Hosted web and Control auth](09-hosted-web-surfaces-and-control-auth.md) | Browser surface contracts |
 | [10. Technology selections](10-implementation-technology-selections.md) | Implementation choices |
 | [11. Identity and user sync](11-identity-connections-passwordless-email-and-user-sync.md) | Proof, mutation, projection, and delivery |
-| [12. UI and interaction design](12-product-ui-and-interaction-design.md) | UX requirements for the rebuild |
+| [12. UI and interaction design](12-product-ui-and-interaction-design.md) | Browser UX and interaction invariants |
 | [13. Server API and keys](13-server-api-and-project-server-keys.md) | Project backend reads and admission |
 
 [Technology decisions](technology/README.md) cover PostgreSQL, the browser boundary, and key custody.

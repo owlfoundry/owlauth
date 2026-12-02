@@ -1,6 +1,6 @@
 # Getting started
 
-Start the backend, discover Control, and create the Project and Application used by a Runtime integration. The Hosted Auth UI and Control Console are being rebuilt against the v1 contracts; this walkthrough verifies the backend without relying on either frontend.
+Start the backend, discover Control, and create the Project and Application used by a Runtime integration. You can manage Projects and Applications either through the embedded Control Console at `http://localhost:8081/console/` (unlocked with `OWLAUTH_CONTROL_API_KEY`) or via the CLI walkthrough below.
 
 ## Run locally
 

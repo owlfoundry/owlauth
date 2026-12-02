@@ -1,6 +1,6 @@
 # 09. Hosted web surfaces and Control auth
 
-The Hosted Auth UI and Control Console are being rebuilt against v1. This chapter defines their integration boundaries, not a shipped frontend, asset layout, or browser release process.
+This chapter defines the origin, credential, and transport boundaries for the embedded Hosted Auth UI (`/auth/`) and Control Console (`/console/`).
 
 | Surface | Origin and protocol | Authority |
 | --- | --- | --- |

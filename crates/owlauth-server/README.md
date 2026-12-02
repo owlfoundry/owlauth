@@ -1,6 +1,6 @@
 # OwlAuth v1 server
 
-`owlauth-server` serves Project Runtime and Server API on Auth, and operator HTTP and optional MCP on Control. Auth and Control can run together or in separate processes. The Hosted Auth UI and Control Console are being rebuilt against the v1 OpenAPI contracts.
+`owlauth-server` serves Project Runtime (including the embedded Hosted Auth UI at `/auth/`) and Server API on Auth, and operator HTTP, the embedded Control Console (`/console/`), and optional MCP on Control. Auth and Control can run together or in separate processes.
 
 ## Configuration
 

@@ -26,6 +26,6 @@ flowchart LR
 
 ## v1 scope
 
-The backend routes and workers, Control CLI, and official Runtime SDKs are implemented. The browser frontends are being rebuilt. The v1 baseline assumes a new database. Beta artifacts do not imply a stable interface or managed support commitment.
+The v1 backend routes and workers, embedded Hosted Auth UI (`/auth/`) and Control Console (`/console/`), Control CLI, and official Runtime SDKs are implemented. The v1 baseline assumes a new database. Beta artifacts do not imply a stable interface or managed support commitment.
 
 Next: [domain and crate boundaries](02-domain-and-crate-boundaries.md).
