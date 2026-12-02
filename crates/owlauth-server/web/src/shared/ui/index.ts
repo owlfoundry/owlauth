@@ -22,6 +22,8 @@ export {
   PageHeader,
   Section,
   SpecList,
+  tabBarClassName,
+  tabItemClassName,
   Tabs,
 } from "./Layout";
 export type { DataColumn, SpecRow } from "./Layout";

@@ -122,7 +122,7 @@ export function EmailProof({
       <div className="grid gap-4">
         {resendAt === 0 && (
           <Button
-            className="justify-self-start"
+            className="-ml-2.5 justify-self-start text-owl-muted hover:text-owl-ink"
             variant="quiet"
             size="sm"
             disabled={busy}

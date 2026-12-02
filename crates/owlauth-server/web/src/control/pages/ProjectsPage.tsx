@@ -55,19 +55,24 @@ export function ProjectsPage() {
         }
       />
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
-          <Search size={18} aria-hidden="true" />
+        <div className="relative w-full max-w-xs">
+          <Search
+            size={15}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-owl-subtle"
+          />
           <Input
             type="search"
             aria-label="Search loaded projects"
             value={search}
             placeholder="Search loaded projects"
+            className="pl-9"
             onChange={(event) => {
               setSearch(event.target.value);
             }}
           />
         </div>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm text-owl-muted">
           <Checkbox
             checked={inactive}
             onChange={(event) => {

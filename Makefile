@@ -33,6 +33,18 @@ openapi: ## Export Runtime, Server, and Control OpenAPI 3.1 documents
 	@cargo run --quiet --locked --package owlauth-types --bin export-openapi -- server target/openapi/server.json
 	@cargo run --quiet --locked --package owlauth-types --bin export-openapi -- control target/openapi/control.json
 
+.PHONY: web-contracts
+web-contracts: ## Regenerate hosted-web OpenAPI TypeScript contracts
+	@pnpm --filter @owlauth/server-web run contracts:generate
+
+.PHONY: web-check
+web-check: ## Run hosted-web boundary, lint, format, type, and unit checks
+	@pnpm --filter @owlauth/server-web run check
+
+.PHONY: web-build
+web-build: ## Rebuild deterministic Runtime and Control hosted-web assets
+	@pnpm --filter @owlauth/server-web run build
+
 .PHONY: docker-build
 docker-build: ## Build and smoke-test the local server container image
 	@docker build --tag owlauth:dev .

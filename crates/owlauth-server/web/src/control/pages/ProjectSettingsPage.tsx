@@ -28,13 +28,7 @@ export function ProjectSettingsPage() {
       />
       <Resource request={project}>
         {project.data && (
-          <>
-            <ProjectMetadata
-              key={`${id}:${String(project.data.revision)}`}
-              project={project.data}
-            />
-            <ProjectLifecycle project={project.data} />
-          </>
+          <ProjectMetadata key={`${id}:${String(project.data.revision)}`} project={project.data} />
         )}
       </Resource>
       <Resource request={policy}>
@@ -42,6 +36,7 @@ export function ProjectSettingsPage() {
           <PolicyForm key={`${id}:${String(policy.data.revision)}`} id={id} policy={policy.data} />
         )}
       </Resource>
+      {project.data && <ProjectLifecycle project={project.data} />}
     </>
   );
 }
@@ -202,6 +197,7 @@ function ProjectLifecycle({ project }: { readonly project: Schema<"Project"> }) 
       title="Danger zone"
       description="These actions affect all applications and identities in the project."
       bordered
+      tone="danger"
     >
       {project.status !== "deleting" && (
         <div className="flex flex-wrap gap-3">

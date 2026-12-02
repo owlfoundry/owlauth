@@ -78,7 +78,13 @@ export function SecretRevealDialog({
       <div className="grid gap-3">
         <Field label={details.label}>
           {(props) => (
-            <Textarea {...props} readOnly ref={populate} rows={3} className="font-mono" />
+            <Textarea
+              {...props}
+              readOnly
+              ref={populate}
+              rows={3}
+              className="resize-none bg-owl-surface-subtle font-mono text-xs"
+            />
           )}
         </Field>
         <div className="flex items-center gap-2">

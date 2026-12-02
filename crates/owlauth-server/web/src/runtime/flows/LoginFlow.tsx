@@ -60,11 +60,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     <HostedShell
       projectName={project_name}
       title={`Sign in to ${application_name}`}
-      subtitle={
-        step === "methods"
-          ? "Choose how you’d like to continue."
-          : "Use your email address to continue securely."
-      }
+      subtitle={step === "methods" ? "Choose how you’d like to continue." : ""}
     >
       {step === "methods" ? (
         <div className="grid gap-3">

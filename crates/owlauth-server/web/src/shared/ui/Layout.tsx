@@ -1,7 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import { useId } from "react";
-import type { ComponentProps, KeyboardEvent, ReactNode } from "react";
-import { Link } from "react-router";
+import type { KeyboardEvent, ReactNode } from "react";
 
 interface HeadingProps {
   readonly title: string;
@@ -26,7 +25,7 @@ export function PageHeader({
         <div className="flex flex-wrap items-center gap-3">
           <h1
             tabIndex={-1}
-            className="break-words text-2xl font-semibold tracking-tight sm:text-3xl"
+            className="break-words text-2xl font-semibold tracking-tight focus:outline-none sm:text-3xl"
           >
             {title}
           </h1>
@@ -46,22 +45,28 @@ export function Section({
   description,
   actions,
   bordered = false,
+  tone = "default",
   children,
 }: HeadingProps & {
   readonly bordered?: boolean;
+  readonly tone?: "default" | "danger";
   readonly children?: ReactNode;
 }) {
   const titleId = useId();
+  const danger = tone === "danger";
+  const containerClass = bordered
+    ? danger
+      ? "rounded-md border border-owl-danger-border bg-owl-surface"
+      : "rounded-md border border-owl-border bg-owl-surface"
+    : undefined;
+  const headerBorder = danger ? "border-owl-danger-border" : "border-owl-border";
   return (
-    <section
-      aria-labelledby={titleId}
-      className={bordered ? "rounded-md border border-owl-border bg-owl-surface" : undefined}
-    >
+    <section aria-labelledby={titleId} className={containerClass}>
       <header
-        className={`flex flex-wrap items-start justify-between gap-3 border-b border-owl-border pb-3 ${bordered ? "px-4 pt-4" : ""}`}
+        className={`flex flex-wrap items-start justify-between gap-3 border-b ${headerBorder} pb-3 ${bordered ? (danger ? "rounded-t-md bg-owl-danger-soft/60 px-4 pt-4" : "px-4 pt-4") : ""}`}
       >
         <div>
-          <h2 id={titleId} className="text-base font-semibold">
+          <h2 id={titleId} className={`text-base font-semibold ${danger ? "text-owl-danger" : ""}`}>
             {title}
           </h2>
           {description != null && (
@@ -83,11 +88,11 @@ export interface SpecRow {
 
 export function SpecList({ rows }: { readonly rows: readonly SpecRow[] }) {
   return (
-    <dl className="border-t border-owl-border">
+    <dl className="divide-y divide-owl-border border-b border-owl-border">
       {rows.map(({ id, term, value }) => (
         <div
           key={id}
-          className="grid gap-1 border-b border-owl-border py-2.5 sm:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)] sm:gap-4"
+          className="grid items-baseline gap-1 py-2.5 sm:grid-cols-[12.5rem_minmax(0,1fr)] sm:gap-4"
         >
           <dt className="font-mono text-xs text-owl-muted">{term}</dt>
           <dd className="min-w-0 break-words text-sm text-owl-ink">{value}</dd>
@@ -102,6 +107,7 @@ export interface DataColumn<Row> {
   readonly header: ReactNode;
   readonly cell: (row: Row) => ReactNode;
   readonly rowHeader?: boolean;
+  readonly wrap?: boolean;
 }
 
 export function DataTable<Row>({
@@ -121,7 +127,7 @@ export function DataTable<Row>({
       role="region"
       aria-labelledby={id}
       tabIndex={0}
-      className="max-h-[60dvh] overflow-auto rounded-md border border-owl-border"
+      className="max-h-[60dvh] overflow-auto rounded-md border border-owl-border bg-owl-surface"
     >
       <table className="w-full border-separate border-spacing-0 text-left text-sm">
         <caption id={id} className="sr-only">
@@ -133,23 +139,23 @@ export function DataTable<Row>({
               <th
                 key={columnId}
                 scope="col"
-                className="sticky top-0 z-10 border-b border-owl-border bg-owl-sidebar px-3 py-2 text-xs font-semibold text-owl-muted"
+                className="sticky top-0 z-10 whitespace-nowrap border-b border-owl-border bg-owl-sidebar px-3.5 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-owl-muted"
               >
                 {header}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="bg-owl-surface font-mono text-xs tabular-nums">
+        <tbody className="bg-owl-surface font-sans text-sm text-owl-ink tabular-nums">
           {rows.map((row) => (
-            <tr key={rowKey(row)} className="hover:bg-owl-surface-hover">
-              {columns.map(({ id: columnId, cell, rowHeader = false }) => {
+            <tr key={rowKey(row)} className="transition-colors hover:bg-owl-surface-hover">
+              {columns.map(({ id: columnId, cell, rowHeader = false, wrap = false }) => {
                 const Tag = rowHeader ? "th" : "td";
                 return (
                   <Tag
                     key={columnId}
                     scope={rowHeader ? "row" : undefined}
-                    className="border-b border-owl-border px-3 py-2.5 text-left font-normal"
+                    className={`border-b border-owl-border px-3.5 py-2.5 text-left font-normal ${wrap ? "" : "whitespace-nowrap"}`}
                   >
                     {cell(row)}
                   </Tag>
@@ -163,53 +169,33 @@ export function DataTable<Row>({
   );
 }
 
-interface Tab {
+interface ButtonTab {
   readonly id: string;
   readonly label: string;
-}
-interface LinkTab extends Tab {
-  readonly to: ComponentProps<typeof Link>["to"];
-}
-interface ButtonTab extends Tab {
   readonly content: ReactNode;
   readonly disabled?: boolean;
 }
 
-type TabsProps = { readonly label: string; readonly activeId: string } & (
-  | { readonly mode: "link"; readonly tabs: readonly LinkTab[] }
-  | {
-      readonly mode: "button";
-      readonly tabs: readonly ButtonTab[];
-      readonly onChange: (id: string) => void;
-    }
-);
+export const tabBarClassName = "flex overflow-x-auto border-b border-owl-border";
 
-function tabClass(active: boolean): string {
+export function tabItemClassName(active: boolean): string {
   return `inline-flex min-h-10 shrink-0 items-center border-b-2 px-3 text-sm font-semibold focus-visible:-outline-offset-2 ${active ? "border-owl-accent text-owl-accent forced-colors:border-[Highlight]" : "border-transparent text-owl-muted hover:text-owl-ink"}`;
 }
 
-export function Tabs(props: TabsProps) {
+export function Tabs({
+  label,
+  activeId,
+  tabs,
+  onChange,
+}: {
+  readonly label: string;
+  readonly activeId: string;
+  readonly tabs: readonly ButtonTab[];
+  readonly onChange: (id: string) => void;
+}) {
   const id = useId();
-  const barClass = "flex overflow-x-auto border-b border-owl-border";
-  if (props.mode === "link") {
-    return (
-      <nav aria-label={props.label} className={barClass}>
-        {props.tabs.map((tab) => (
-          <Link
-            key={tab.id}
-            to={tab.to}
-            aria-current={tab.id === props.activeId ? "page" : undefined}
-            className={tabClass(tab.id === props.activeId)}
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </nav>
-    );
-  }
-
-  const enabled = props.tabs.filter((tab) => !tab.disabled);
-  const active = enabled.find((tab) => tab.id === props.activeId) ?? enabled[0];
+  const enabled = tabs.filter((tab) => !tab.disabled);
+  const active = enabled.find((tab) => tab.id === activeId) ?? enabled[0];
 
   function moveFocus(event: KeyboardEvent<HTMLButtonElement>, tab: ButtonTab) {
     const key = event.key;
@@ -228,8 +214,8 @@ export function Tabs(props: TabsProps) {
 
   return (
     <>
-      <div role="tablist" aria-label={props.label} className={barClass}>
-        {props.tabs.map((tab) => (
+      <div role="tablist" aria-label={label} className={tabBarClassName}>
+        {tabs.map((tab) => (
           <button
             key={tab.id}
             id={`${id}-tab-${tab.id}`}
@@ -239,9 +225,9 @@ export function Tabs(props: TabsProps) {
             aria-controls={`${id}-panel-${tab.id}`}
             tabIndex={tab === active ? 0 : -1}
             disabled={tab.disabled}
-            className={`${tabClass(tab === active)} disabled:opacity-60`}
+            className={`${tabItemClassName(tab === active)} disabled:opacity-60`}
             onClick={() => {
-              props.onChange(tab.id);
+              onChange(tab.id);
             }}
             onKeyDown={(event) => {
               moveFocus(event, tab);
@@ -251,7 +237,7 @@ export function Tabs(props: TabsProps) {
           </button>
         ))}
       </div>
-      {props.tabs.map((tab) => (
+      {tabs.map((tab) => (
         <div
           key={tab.id}
           id={`${id}-panel-${tab.id}`}

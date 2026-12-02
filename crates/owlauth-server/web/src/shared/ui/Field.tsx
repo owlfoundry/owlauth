@@ -69,7 +69,10 @@ export function Select({ className, ...props }: NativeControl<"select">) {
 }
 
 export function Textarea({ className, ...props }: NativeControl<"textarea">) {
-  return <textarea rows={4} {...props} className={`${controlClass} resize-y ${className ?? ""}`} />;
+  const resizeClass = className?.includes("resize-") ? "" : "resize-y";
+  return (
+    <textarea rows={4} {...props} className={`${controlClass} ${resizeClass} ${className ?? ""}`} />
+  );
 }
 
 export function Checkbox({ className, ...props }: Omit<NativeControl<"input">, "type">) {

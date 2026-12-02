@@ -22,6 +22,7 @@ interface ModalDialogProps extends DialogProps {
 interface SideSheetProps extends DialogProps {
   readonly side: "left" | "right";
   readonly size?: "md" | "lg";
+  readonly flush?: boolean;
 }
 
 function NativeDialog({
@@ -31,10 +32,11 @@ function NativeDialog({
   dismissible = true,
   size = "md",
   side,
+  flush = false,
   onClose,
   actions,
   children,
-}: ModalDialogProps & { readonly side?: "left" | "right" }) {
+}: ModalDialogProps & { readonly side?: "left" | "right"; readonly flush?: boolean }) {
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const backdropPress = useRef(false);
@@ -82,8 +84,8 @@ function NativeDialog({
         if (dismissible && pressedBackdrop && isBackdrop(event)) onClose();
       }}
     >
-      <div className="flex min-h-full flex-col">
-        <header className="flex items-start justify-between gap-3 border-b border-owl-border px-5 py-4">
+      <div className={flush ? "flex h-full min-h-0 flex-col" : "flex min-h-full flex-col"}>
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-owl-border px-5 py-4">
           <div>
             <h2 id={`${id}-title`} className="text-lg font-semibold text-owl-ink">
               {title}
@@ -100,7 +102,11 @@ function NativeDialog({
             </Button>
           )}
         </header>
-        {children != null && <div className="grow p-5">{children}</div>}
+        {children != null && (
+          <div className={flush ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "grow p-5"}>
+            {children}
+          </div>
+        )}
         {actions != null && (
           <footer className="mt-auto flex flex-wrap justify-end gap-2 border-t border-owl-border bg-owl-surface-subtle px-5 py-4">
             {actions}

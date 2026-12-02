@@ -75,6 +75,7 @@ export function ServerKeysPage() {
                   <Button
                     size="sm"
                     variant="quiet"
+                    className="-ml-2.5 font-medium"
                     onClick={() => {
                       setInspect(key.key_id);
                     }}
@@ -83,7 +84,13 @@ export function ServerKeysPage() {
                   </Button>
                 ),
               },
-              { id: "prefix", header: "Prefix", cell: (key) => key.display_prefix },
+              {
+                id: "prefix",
+                header: "Prefix",
+                cell: (key) => (
+                  <code className="font-mono text-xs text-owl-muted">{key.display_prefix}</code>
+                ),
+              },
               {
                 id: "id",
                 header: "Key ID",

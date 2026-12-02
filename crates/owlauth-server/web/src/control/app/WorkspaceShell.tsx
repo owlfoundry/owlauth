@@ -3,29 +3,37 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
 import { OwlAuthMark } from "../../shared/brand/OwlAuthMark";
-import { Button, CopyValue, Select, SideSheet, StatusBadge, truncateId } from "../../shared/ui";
-import { useProject, useProjects } from "../api/queries";
+import { Button, CopyValue, Select, SideSheet, truncateId } from "../../shared/ui";
+import { read } from "../api/client";
+import { appParams, applicationPath } from "../api/paths";
+import { keys, useProject, useProjects, useRead } from "../api/queries";
 import { useControlSession, useUnlocked } from "./ControlSessionProvider";
 import { projectNavigation, projectUrl } from "./routes";
 
 function Navigation({
   projectId,
+  compactHeader = false,
   onNavigate,
 }: {
   readonly projectId?: string | undefined;
+  readonly compactHeader?: boolean;
   readonly onNavigate?: (() => void) | undefined;
 }) {
   const { system } = useUnlocked();
   const { lock } = useControlSession();
   return (
-    <div className="flex min-h-full flex-col gap-5 p-4">
-      <header className="flex items-center gap-2.5 border-b border-owl-border pb-4">
-        <OwlAuthMark size={30} />
-        <span className="font-semibold">OwlAuth</span>
-        <StatusBadge label="CONTROL" />
-      </header>
-      <nav aria-label="Console" className="grid gap-4">
-        <div className="grid gap-1">
+    <div className="flex h-full min-h-0 flex-col">
+      {!compactHeader && (
+        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-owl-border px-4">
+          <OwlAuthMark size={28} />
+          <span className="font-semibold tracking-tight text-owl-ink">OwlAuth</span>
+          <span className="rounded-sm border border-owl-accent-border bg-owl-accent-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-[0.08em] text-owl-accent">
+            CONTROL
+          </span>
+        </header>
+      )}
+      <nav aria-label="Console" className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
+        <div className="grid gap-0.5">
           <p className="owl-marker-label px-2 pb-1">Deployment</p>
           <NavItem to="/" end onNavigate={onNavigate}>
             Projects
@@ -43,15 +51,19 @@ function Navigation({
           <ProjectNavigation projectId={projectId} onNavigate={onNavigate} />
         )}
       </nav>
-      <footer className="mt-auto grid gap-2 border-t border-owl-border pt-4">
-        <p className="font-mono text-xs text-owl-muted">Deployment</p>
-        <CopyValue
-          value={system.deployment_id}
-          displayValue={truncateId(system.deployment_id)}
-          label="Copy deployment ID"
-        />
-        <Button size="sm" onClick={lock}>
-          <LockKeyhole size={15} aria-hidden="true" />
+      <footer className="grid shrink-0 gap-2 border-t border-owl-border bg-owl-sidebar px-4 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[11px] uppercase tracking-wider text-owl-subtle">
+            Deployment
+          </span>
+          <CopyValue
+            value={system.deployment_id}
+            displayValue={truncateId(system.deployment_id)}
+            label="Copy deployment ID"
+          />
+        </div>
+        <Button size="sm" fullWidth onClick={lock}>
+          <LockKeyhole size={14} aria-hidden="true" />
           Lock console
         </Button>
       </footer>
@@ -173,7 +185,15 @@ function ProjectNavigation({
   );
 }
 
-function Breadcrumbs({ projectId }: { readonly projectId?: string | undefined }) {
+function Breadcrumbs({
+  projectId,
+  applicationId,
+  userId,
+}: {
+  readonly projectId?: string | undefined;
+  readonly applicationId?: string | undefined;
+  readonly userId?: string | undefined;
+}) {
   const { pathname } = useLocation();
   if (projectId === undefined)
     return (
@@ -185,29 +205,68 @@ function Breadcrumbs({ projectId }: { readonly projectId?: string | undefined })
             : "Projects"}
       </span>
     );
-  return <ProjectBreadcrumbs projectId={projectId} />;
+  return <ProjectBreadcrumbs projectId={projectId} applicationId={applicationId} userId={userId} />;
 }
 
-function ProjectBreadcrumbs({ projectId }: { readonly projectId: string }) {
+function ProjectBreadcrumbs({
+  projectId,
+  applicationId,
+  userId,
+}: {
+  readonly projectId: string;
+  readonly applicationId?: string | undefined;
+  readonly userId?: string | undefined;
+}) {
   const { pathname } = useLocation();
   const project = useProject(projectId).data;
+  const app = useRead(
+    keys.resource(projectId, "applications", applicationId ?? ""),
+    (api, signal) =>
+      read(api.GET(applicationPath, { signal, params: appParams(projectId, applicationId ?? "") })),
+    applicationId !== undefined,
+  ).data;
   const section = pathname.split("/").slice(3).join("/");
   const item = projectNavigation
     .flatMap(({ items }) => [...items])
     .find(({ path }) => path === section || (path !== "" && section.startsWith(`${path}/`)));
+  const leafLabel =
+    applicationId !== undefined
+      ? (app?.name ?? truncateId(applicationId))
+      : userId !== undefined
+        ? truncateId(userId)
+        : undefined;
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
-      <Link to="/" className="text-owl-accent hover:underline">
+      <Link to="/" className="shrink-0 text-owl-accent hover:underline">
         Projects
       </Link>
-      <span aria-hidden="true">/</span>
+      <span aria-hidden="true" className="text-owl-subtle">
+        /
+      </span>
       <Link to={projectUrl(projectId)} className="truncate text-owl-accent hover:underline">
         {project?.name ?? "Project"}
       </Link>
       {item !== undefined && (
         <>
-          <span aria-hidden="true">/</span>
-          <span className="truncate font-semibold">{item.label}</span>
+          <span aria-hidden="true" className="text-owl-subtle">
+            /
+          </span>
+          {leafLabel !== undefined ? (
+            <>
+              <Link
+                to={`${projectUrl(projectId)}/${item.path}`}
+                className="shrink-0 text-owl-accent hover:underline"
+              >
+                {item.label}
+              </Link>
+              <span aria-hidden="true" className="text-owl-subtle">
+                /
+              </span>
+              <span className="truncate font-semibold">{leafLabel}</span>
+            </>
+          ) : (
+            <span className="truncate font-semibold">{item.label}</span>
+          )}
         </>
       )}
     </nav>
@@ -215,7 +274,10 @@ function ProjectBreadcrumbs({ projectId }: { readonly projectId: string }) {
 }
 
 export function WorkspaceShell() {
-  const projectId = useMatches().at(-1)?.params["projectId"];
+  const params = useMatches().at(-1)?.params;
+  const projectId = params?.["projectId"];
+  const applicationId = params?.["applicationId"];
+  const userId = params?.["userId"];
   const { pathname, key } = useLocation();
   const { lock } = useControlSession();
   const [drawerAt, setDrawerAt] = useState<string | null>(null);
@@ -234,16 +296,16 @@ export function WorkspaceShell() {
       >
         Skip to content
       </a>
-      <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-r border-owl-border bg-owl-sidebar lg:block">
+      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-owl-border bg-owl-sidebar lg:flex">
         <Navigation projectId={projectId} />
       </aside>
       {drawerAt === key && (
-        <SideSheet open title="Console navigation" side="left" onClose={close}>
-          <Navigation projectId={projectId} onNavigate={close} />
+        <SideSheet open flush title="Console navigation" side="left" onClose={close}>
+          <Navigation projectId={projectId} compactHeader onNavigate={close} />
         </SideSheet>
       )}
       <div className="min-w-0">
-        <header className="flex h-14 items-center justify-between gap-2 border-b border-owl-border bg-owl-surface px-5 lg:px-8">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-owl-border bg-owl-surface/95 px-5 backdrop-blur-xs lg:px-8">
           <Button
             iconOnly
             size="sm"
@@ -257,7 +319,7 @@ export function WorkspaceShell() {
             <Menu size={20} aria-hidden="true" />
           </Button>
           <div className="min-w-0 grow">
-            <Breadcrumbs projectId={projectId} />
+            <Breadcrumbs projectId={projectId} applicationId={applicationId} userId={userId} />
           </div>
           <Button size="sm" variant="quiet" className="lg:hidden" onClick={lock}>
             Lock

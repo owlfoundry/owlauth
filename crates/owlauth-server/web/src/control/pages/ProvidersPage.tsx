@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 
 import { ProviderIcon } from "../../shared/brand/ProviderIcon";
@@ -47,12 +48,13 @@ export function ProvidersPage() {
           {list.items.length === 0 ? (
             <NoRows label="providers" />
           ) : (
-            <div className="divide-y divide-owl-border border-y border-owl-border">
+            <div className="divide-y divide-owl-border overflow-hidden rounded-md border border-owl-border">
               {list.items.map((provider) => (
                 <ProviderRow
                   key={provider.id}
                   projectId={projectId}
                   id={provider.id}
+                  providerKey={provider.key}
                   name={provider.display_name}
                   kind={provider.kind}
                   status={provider.status}
@@ -79,12 +81,14 @@ export function ProvidersPage() {
 function ProviderRow({
   projectId,
   id,
+  providerKey,
   name,
   kind,
   status,
 }: {
   readonly projectId: string;
   readonly id: string;
+  readonly providerKey: string;
   readonly name: string;
   readonly kind: "github" | "oidc";
   readonly status: string;
@@ -107,20 +111,26 @@ function ProviderRow({
   const data = query.data;
   return (
     <details
-      className="py-3"
+      className="group bg-owl-surface px-3 py-3 transition-colors open:bg-owl-surface"
       onToggle={(event) => {
         setOpen(event.currentTarget.open);
       }}
     >
-      <summary className="cursor-pointer rounded-sm py-1">
-        <span className="ml-2 inline-flex flex-wrap items-center gap-2 align-middle">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-sm py-1 [&::-webkit-details-marker]:hidden">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-2.5">
+          <ChevronRight
+            size={16}
+            aria-hidden="true"
+            className="shrink-0 text-owl-subtle transition-transform group-open:rotate-90"
+          />
           <ProviderIcon provider={kind} />
-          {name}
-          <ResourceStatus value={status} />
+          <span className="font-medium text-owl-ink">{name}</span>
+          <span className="font-mono text-xs text-owl-subtle">{providerKey}</span>
         </span>
+        <ResourceStatus value={status} />
       </summary>
       {open && (
-        <div className="mt-3 grid gap-3 pl-3">
+        <div className="mt-3 grid gap-3 pl-7">
           <Resource request={query}>
             {data && (
               <>

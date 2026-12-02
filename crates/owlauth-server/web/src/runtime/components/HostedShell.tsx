@@ -34,7 +34,7 @@ export function HostedShell({
       <div className={`w-full min-w-0 ${wide ? "max-w-[38rem]" : "max-w-[26.5rem]"}`}>
         <section
           aria-labelledby="hosted-title"
-          className="rounded-lg border border-owl-border bg-owl-surface p-5 shadow-sm sm:p-8"
+          className="rounded-lg border border-owl-border bg-owl-surface p-6 shadow-[0_12px_32px_-12px_rgb(19_32_28/0.12)] sm:p-8"
         >
           <header className="min-w-0 wrap-anywhere" aria-live={terminal ? "polite" : undefined}>
             {projectName !== undefined && <p className="owl-marker-label mb-3">{projectName}</p>}
@@ -42,11 +42,13 @@ export function HostedShell({
               ref={heading}
               id="hosted-title"
               tabIndex={-1}
-              className="text-2xl font-semibold tracking-tight text-owl-ink"
+              className="text-2xl font-semibold tracking-tight text-owl-ink focus:outline-none"
             >
               {title}
             </h1>
-            <p className="mt-2 text-sm leading-relaxed text-owl-muted">{subtitle}</p>
+            {subtitle !== "" && (
+              <p className="mt-2 text-sm leading-relaxed text-owl-muted">{subtitle}</p>
+            )}
           </header>
           {children != null && <div className="mt-6 min-w-0">{children}</div>}
         </section>

@@ -166,7 +166,12 @@ function ConfigurationForm({
           </div>
         </form>
       </Section>
-      <Section title="Danger zone" bordered>
+      <Section
+        title="Danger zone"
+        description="Disabling or deleting this application immediately affects its sign-in flows."
+        bordered
+        tone="danger"
+      >
         <div className="flex flex-wrap gap-3">
           {application.status === "active" && (
             <Button

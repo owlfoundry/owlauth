@@ -66,7 +66,7 @@ interface CopyValueProps extends CopyButtonProps {
 function CopyableCode({ displayValue, value, label }: CopyValueProps) {
   const [showFullValue, setShowFullValue] = useState(false);
   return (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-1">
+    <span className="inline-flex min-w-0 items-center gap-1">
       <code className="break-all font-mono text-xs">
         {showFullValue ? value : (displayValue ?? value)}
       </code>
