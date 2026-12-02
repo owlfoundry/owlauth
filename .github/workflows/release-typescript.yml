@@ -61,31 +61,24 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
       - name: Install pnpm
         run: npm install --global pnpm@11.20.0
       - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build and inspect package
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          mkdir dist
-          pnpm --filter @owlauth/client build
-          (cd sdks/typescript && npm pack --pack-destination ../../dist)
-          archive="dist/owlauth-client-${VERSION}.tgz"
-          test -f "$archive"
-          test "$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')" -eq 1
-          python3 scripts/sdk_artifact.py inspect \
-            --component typescript --archive "$archive"
+        run: pnpm --filter @owlauth/client install --frozen-lockfile
+      - name: Test TypeScript SDK
+        run: pnpm --filter @owlauth/client test
+      - name: Pack and smoke-test npm distribution
+        run: scripts/test-typescript-package.sh dist
+      - name: Create checksums
+        working-directory: dist
+        run: sha256sum ./*.tgz > SHA256SUMS
       - name: Upload package
         uses: actions/upload-artifact@v7
         with:
           name: typescript-release-package
-          path: dist/*.tgz
+          path: |
+            dist/*.tgz
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
@@ -111,6 +104,8 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
       - name: Download package
         uses: actions/download-artifact@v8
         with:
@@ -119,7 +114,10 @@ jobs:
       - name: Publish package
         env:
           VERSION: ${{ needs.verify.outputs.version }}
-        run: npm publish "./dist/owlauth-client-${VERSION}.tgz" --access public --provenance
+        working-directory: dist
+        run: |
+          sha256sum --check SHA256SUMS
+          npm publish "./owlauth-client-${VERSION}.tgz" --access public --provenance
 
   release:
     name: Create GitHub Release
@@ -145,7 +143,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          gh release create "typescript-v${VERSION}" \
-            "dist/owlauth-client-${VERSION}.tgz" \
+          gh release create "typescript-v${VERSION}" dist/* \
+            --verify-tag \
             --notes-file release-metadata/release-notes.md \
             --title "TypeScript SDK v${VERSION}"

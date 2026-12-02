@@ -159,8 +159,12 @@ jobs:
           )
           for asset in "${expected[@]}"; do test -f "artifacts/$asset"; done
           test "$(find artifacts -maxdepth 1 -type f | wc -l | tr -d ' ')" -eq "${#expected[@]}"
-          (cd artifacts && sha256sum owlauth-cli-* > SHA256SUMS)
           cp scripts/install.sh scripts/install.ps1 artifacts/
+          (cd artifacts && sha256sum owlauth-cli-* install.sh install.ps1 > SHA256SUMS)
+      - name: Test CLI and verify crate packages
+        run: |
+          cargo test --locked --package owlauth-cli
+          scripts/test-cli-package.sh
       - name: Re-verify release eligibility
         run: scripts/release/verify-release.sh cli >/dev/null
       - name: Require crates.io token
@@ -190,5 +194,6 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           gh release create "cli-v${VERSION}" artifacts/* \
+            --verify-tag \
             --notes-file release-metadata/release-notes.md \
             --title "OwlAuth CLI v${VERSION}"

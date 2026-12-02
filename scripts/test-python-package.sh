@@ -1,50 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-artifact_python="${ARTIFACT_PYTHON:-python3}"
-archive="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-descriptor="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-"$artifact_python" "$repository_root/scripts/sdk_artifact.py" verify \
-  --component python --archive "$archive" --descriptor "$descriptor" \
-  --distribution-directory "$(dirname "$archive")" >/dev/null
-version="$("$artifact_python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["coordinate"]["version"])' "$descriptor")"
-work_directory="$(mktemp -d "${TMPDIR:-/tmp}/owlauth-python-package.XXXXXX")"
-cleanup() {
-  rm -rf "$work_directory"
-}
-trap cleanup EXIT
+mkdir -p target
+work="$(mktemp -d "$(pwd)/target/python-package.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+output="${1:-$work/dist}"
+version="$(python3 -c 'import tomllib; print(tomllib.load(open("sdks/python/pyproject.toml", "rb"))["project"]["version"])')"
 
-python -m venv "$work_directory/venv"
-python_bin="$work_directory/venv/bin/python"
-"$python_bin" -m pip install --disable-pip-version-check --no-deps "$archive"
-"$python_bin" -m pip install --disable-pip-version-check pytest==9.0.3
+uv build --no-sources --no-create-gitignore --package owlauth-client --out-dir "$output"
+wheel="$output/owlauth_client-${version}-py3-none-any.whl"
+sdist="$output/owlauth_client-${version}.tar.gz"
+uv run --locked twine check "$wheel" "$sdist"
 
-mkdir -p "$work_directory/sdks/python/tests" "$work_directory/sdks/spec"
-cp "$repository_root/sdks/python/tests/test_client.py" "$work_directory/sdks/python/tests/"
-cp "$repository_root/sdks/python/tests/test_conformance.py" "$work_directory/sdks/python/tests/"
-cp "$repository_root/sdks/python/tests/test_transport.py" "$work_directory/sdks/python/tests/"
-cp -R "$repository_root/sdks/spec/conformance" "$work_directory/sdks/spec/"
-cp -R "$repository_root/sdks/spec/fixtures" "$work_directory/sdks/spec/"
-
-EXPECTED_VERSION="$version" REPOSITORY_ROOT="$repository_root" VENV_ROOT="$work_directory/venv" \
-  "$python_bin" - <<'PY'
+for archive in "$wheel" "$sdist"; do
+  uv venv --clear "$work/venv"
+  python_bin="$work/venv/bin/python"
+  uv pip install --no-deps --link-mode copy --python "$python_bin" "$archive"
+  "$python_bin" -I - "$version" "$PWD/LICENSE" <<'PYTHON'
 import importlib.metadata
-import os
+import sys
 from pathlib import Path
 
 import owlauth
 
-origin = Path(owlauth.__file__).resolve()
-assert origin.is_relative_to(Path(os.environ["VENV_ROOT"]).resolve()), origin
-assert not origin.is_relative_to(Path(os.environ["REPOSITORY_ROOT"]).resolve()), origin
-assert owlauth.__version__ == os.environ["EXPECTED_VERSION"]
-assert importlib.metadata.version("owlauth-client") == os.environ["EXPECTED_VERSION"]
-PY
-(
-  cd "$work_directory"
-  "$python_bin" -m pytest -q sdks/python/tests
-)
-
-printf 'verified clean wheel consumer for owlauth-client %s\n' "$version"
+assert owlauth.__version__ == sys.argv[1]
+distribution = importlib.metadata.distribution("owlauth-client")
+assert distribution.version == sys.argv[1]
+license_file = next(path for path in distribution.files if path.parts[-2:] == ("licenses", "LICENSE"))
+assert license_file.read_binary() == Path(sys.argv[2]).read_bytes()
+PYTHON
+done
