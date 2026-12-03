@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { formText } from "../../components/formText";
 import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -42,6 +43,7 @@ const providerDefaults = {
 };
 
 export function ProviderEditor({ projectId, provider, onClose }: Props) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const [attempt] = useState(() => new IdempotencyAttempt());
   const [preflightResult, setPreflightResult] = useState<Schema<"ProviderPreflightResult"> | null>(
@@ -92,7 +94,7 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
     <SideSheet
       open
       side="right"
-      title={provider === undefined ? "Create provider" : "Edit provider"}
+      title={provider === undefined ? t("createProvider") : t("editProvider")}
       onClose={close}
     >
       <form
@@ -130,14 +132,14 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
               }
               await queries.invalidateQueries({ queryKey: keys.project(projectId) });
               onClose();
-            }, "Provider saved");
+            }, "providerSaved");
           })(event);
         }}
       >
-        <Field label="Display name">
+        <Field label={t("displayName")}>
           {(field) => <Input {...field} {...register("displayName")} required />}
         </Field>
-        <Field label="Provider kind">
+        <Field label={t("providerKind")}>
           {(field) => (
             <Select
               {...field}
@@ -160,7 +162,7 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
             </Select>
           )}
         </Field>
-        <Field label="Issuer URL">
+        <Field label={t("issuerUrl")}>
           {(field) => (
             <Input
               {...field}
@@ -173,28 +175,21 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
         </Field>
         <div>
           <Button variant="secondary" size="sm" busy={preflight.busy} onClick={check}>
-            Preflight check
+            {t("preflightCheck")}
           </Button>
-          <p className="mt-1 text-sm text-owl-muted">
-            Checks issuer discovery and egress policy for OpenID Connect, or endpoint egress for
-            GitHub. It does not validate client credentials.
-          </p>
+          <p className="mt-1 text-sm text-owl-muted">{t("preflightHelp")}</p>
         </div>
         {preflightResult !== null && (
           <InlineAlert tone={preflightResult.allowed ? "success" : "warning"}>
-            {preflightResult.allowed
-              ? "The issuer and egress checks passed."
-              : "The issuer or egress checks did not pass."}{" "}
-            Issuer: <code>{preflightResult.issuer}</code>
+            {preflightResult.allowed ? t("preflightPassed") : t("preflightFailed")}{" "}
+            {t("issuerPrefix")}
+            <code>{preflightResult.issuer}</code>
           </InlineAlert>
         )}
         <CommandError error={preflight.error} />
         {provider === undefined && (
           <>
-            <Field
-              label="Provider key"
-              description="Internal slug (letters, digits, hyphens, underscores)."
-            >
+            <Field label={t("providerKey")} description={t("providerKeyHelp")}>
               {(field) => (
                 <Input
                   {...field}
@@ -205,31 +200,28 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
                 />
               )}
             </Field>
-            <Field label="Client ID">
+            <Field label={t("clientId")}>
               {(field) => (
                 <Input {...field} {...register("clientId")} required autoComplete="off" />
               )}
             </Field>
-            <Field label="Client secret">
+            <Field label={t("clientSecret")}>
               {(field) => (
                 <PasswordInput {...field} ref={secret} required autoComplete="new-password" />
               )}
             </Field>
           </>
         )}
-        <Field
-          label="Scopes"
-          description="Enter one scope per line, or separate scopes with spaces."
-        >
+        <Field label={t("scopes")} description={t("scopesHelp")}>
           {(field) => <Textarea {...field} {...register("scopes")} />}
         </Field>
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={close}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button variant="primary" type="submit" busy={command.busy}>
-            Save provider
+            {t("saveProvider")}
           </Button>
         </div>
       </form>
@@ -242,6 +234,7 @@ export function ReplaceProviderSecret({
   provider,
   onClose,
 }: Omit<Props, "provider"> & { readonly provider: Provider }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const secret = useRef<HTMLInputElement>(null);
   const command = useCommand();
@@ -254,7 +247,12 @@ export function ReplaceProviderSecret({
     onClose();
   };
   return (
-    <ModalDialog open title="Replace provider secret" dismissible={!command.busy} onClose={close}>
+    <ModalDialog
+      open
+      title={t("replaceProviderSecret")}
+      dismissible={!command.busy}
+      onClose={close}
+    >
       <form
         className="grid gap-4"
         onSubmit={(event) => {
@@ -272,10 +270,10 @@ export function ReplaceProviderSecret({
             );
             await queries.invalidateQueries({ queryKey: keys.resource(projectId, "providers") });
             close();
-          }, "Provider credentials replaced");
+          }, "providerCredentialsReplaced");
         }}
       >
-        <Field label="Client ID">
+        <Field label={t("clientId")}>
           {(field) => (
             <Input
               {...field}
@@ -286,7 +284,7 @@ export function ReplaceProviderSecret({
             />
           )}
         </Field>
-        <Field label="New client secret">
+        <Field label={t("newClientSecret")}>
           {(field) => (
             <PasswordInput {...field} ref={secret} required autoComplete="new-password" />
           )}
@@ -294,10 +292,10 @@ export function ReplaceProviderSecret({
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={close}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" busy={command.busy}>
-            Replace credentials
+            {t("replaceCredentials")}
           </Button>
         </div>
       </form>

@@ -1,10 +1,13 @@
+import { useRuntimeT } from "../i18n";
 import { ArrowLeft, Mail } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import type { components } from "../../generated/runtime-openapi";
 import { Button, Field, InlineAlert, Input, Timestamp } from "../../shared/ui";
 import { isTimestamp, isUuid } from "../bootstrap";
-import { hasHttpStatus, requestMessage } from "../client";
+import { splitMessage } from "../../shared/i18n/messages";
+import { hasHttpStatus, identityErrorKey, runtimeErrorKey } from "../errors";
+import type { RuntimeMessageKey } from "../i18n";
 import { useSubmission } from "../submission";
 import { useHeadingFocus } from "./HostedShell";
 
@@ -40,11 +43,12 @@ export function EmailProof({
   createChallenge,
   verifyCode,
 }: EmailProofProps) {
+  const t = useRuntimeT();
   const [step, setStep] = useState<EmailStep>({ kind: "email-entry" });
   const [mode, setMode] = useState<Mode>(modes.includes("otp") ? "otp" : "magic_link");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [fieldError, setFieldError] = useState<string | undefined>();
+  const [fieldError, setFieldError] = useState<RuntimeMessageKey | undefined>();
   const [resendAt, setResendAt] = useState(0);
   const [remaining, setRemaining] = useState(0);
   const [showSwitchGuidance, setShowSwitchGuidance] = useState(false);
@@ -72,7 +76,7 @@ export function EmailProof({
     setFieldError(undefined);
     submission.clearError();
     if (!validEmail(address)) {
-      setFieldError("Enter a valid email address.");
+      setFieldError("invalidEmail");
       return;
     }
     submission.submit(
@@ -90,8 +94,10 @@ export function EmailProof({
       },
       (cause) =>
         hasHttpStatus(cause, 409)
-          ? "A new email can’t be sent yet. Try again later, or start a new request."
-          : requestMessage(cause, "We couldn’t send the email. Try again."),
+          ? "emailConflict"
+          : purpose === "identity"
+            ? identityErrorKey(cause, "sendEmailError")
+            : runtimeErrorKey(cause, "sendEmailError"),
     );
   }
 
@@ -99,7 +105,7 @@ export function EmailProof({
     if (step.kind !== "email-otp") return;
     submission.clearError();
     if (!/^\d{6}$/u.test(code.trim())) {
-      setFieldError("Enter the six-digit verification code.");
+      setFieldError("invalidCode");
       return;
     }
     setFieldError(undefined);
@@ -108,14 +114,14 @@ export function EmailProof({
       () => verifyCode(step.challenge.challenge_id, code.trim()),
       (cause) =>
         hasHttpStatus(cause, 401, 404, 410)
-          ? "That code is invalid or expired. Check it or send a new code."
-          : requestMessage(cause, "We couldn’t verify the code. Try again."),
+          ? "codeExpired"
+          : runtimeErrorKey(cause, "verifyCodeError"),
     );
   }
 
   const error =
     submission.error === null ? null : <InlineAlert tone="danger">{submission.error}</InlineAlert>;
-  const wait = remaining > 0 ? ` in ${String(remaining)}s` : "";
+  const wait = remaining > 0 ? t("resendWait", { seconds: remaining }) : "";
 
   if (step.kind === "email-entry") {
     return (
@@ -128,17 +134,15 @@ export function EmailProof({
             disabled={busy}
             onClick={onBack}
           >
-            <ArrowLeft size={14} aria-hidden="true" /> Back
+            <ArrowLeft size={14} aria-hidden="true" /> {t("back")}
           </Button>
         )}
         <div>
           <h2 ref={heading} tabIndex={-1} className="text-base font-semibold">
-            {purpose === "login" ? "Continue with email" : "Verify by email"}
+            {purpose === "login" ? t("continueEmail") : t("verifyEmail")}
           </h2>
           <p className="mt-1 text-sm leading-relaxed text-owl-muted">
-            {mode === "otp"
-              ? "Enter your email address to receive a one-time verification code."
-              : "Enter your email address and we’ll send you a link to continue."}
+            {mode === "otp" ? t("enterEmailForCode") : t("enterEmailForLink")}
           </p>
         </div>
         <form
@@ -149,7 +153,7 @@ export function EmailProof({
             send("send");
           }}
         >
-          <Field label="Email address" {...(fieldError ? { error: fieldError } : {})}>
+          <Field label={t("emailAddress")} {...(fieldError ? { error: t(fieldError) } : {})}>
             {(props) => (
               <Input
                 {...props}
@@ -170,10 +174,8 @@ export function EmailProof({
           </Field>
           {selectingMode && (
             <fieldset disabled={busy} className="grid min-w-0 gap-2">
-              <legend className="mb-2 text-sm font-semibold">
-                How should we verify your email?
-              </legend>
-              <div className="grid grid-cols-2 rounded-md border border-owl-border-strong p-1">
+              <legend className="mb-2 text-sm font-semibold">{t("chooseProof")}</legend>
+              <div className="grid grid-cols-2 rounded-md border border-owl-border bg-owl-sidebar p-1">
                 {modes.includes("otp") && (
                   <label className="relative cursor-pointer">
                     <input
@@ -185,8 +187,8 @@ export function EmailProof({
                         setMode("otp");
                       }}
                     />
-                    <span className="block rounded-sm px-2 py-2 text-center text-sm peer-checked:bg-owl-accent-soft peer-checked:font-semibold peer-focus-visible:outline-2 peer-focus-visible:outline-owl-accent forced-colors:peer-checked:outline">
-                      Verification code
+                    <span className="block rounded-sm px-2 py-1.5 text-center text-sm text-owl-muted transition-colors peer-checked:bg-owl-surface peer-checked:font-semibold peer-checked:text-owl-ink peer-checked:shadow-[0_1px_2px_rgb(19_32_28/0.08)] peer-focus-visible:outline-2 peer-focus-visible:outline-owl-accent forced-colors:peer-checked:outline">
+                      {t("verificationCode")}
                     </span>
                   </label>
                 )}
@@ -201,8 +203,8 @@ export function EmailProof({
                         setMode("magic_link");
                       }}
                     />
-                    <span className="block rounded-sm px-2 py-2 text-center text-sm peer-checked:bg-owl-accent-soft peer-checked:font-semibold peer-focus-visible:outline-2 peer-focus-visible:outline-owl-accent forced-colors:peer-checked:outline">
-                      {purpose === "login" ? "Sign-in link" : "Verification link"}
+                    <span className="block rounded-sm px-2 py-1.5 text-center text-sm text-owl-muted transition-colors peer-checked:bg-owl-surface peer-checked:font-semibold peer-checked:text-owl-ink peer-checked:shadow-[0_1px_2px_rgb(19_32_28/0.08)] peer-focus-visible:outline-2 peer-focus-visible:outline-owl-accent forced-colors:peer-checked:outline">
+                      {purpose === "login" ? t("signInLink") : t("verificationLink")}
                     </span>
                   </label>
                 )}
@@ -212,10 +214,10 @@ export function EmailProof({
           {error}
           <Button variant="primary" type="submit" fullWidth busy={busy} disabled={remaining > 0}>
             {mode === "otp"
-              ? "Send verification code"
+              ? t("sendVerificationCode")
               : purpose === "login"
-                ? "Send sign-in link"
-                : "Send verification link"}
+                ? t("sendSignInLink")
+                : t("sendVerificationLink")}
             {wait}
           </Button>
         </form>
@@ -223,6 +225,11 @@ export function EmailProof({
     );
   }
 
+  const [emailBefore, emailAfter] = splitMessage(
+    t(step.kind === "email-otp" ? "checkEmailForCode" : "checkEmailForLink"),
+    "email",
+  );
+  const [expiryBefore, expiryAfter] = splitMessage(t("expiresAt"), "time");
   return (
     <div className="grid gap-4">
       <div>
@@ -230,14 +237,17 @@ export function EmailProof({
           <Mail size={20} aria-hidden="true" className="mb-2 text-owl-accent" />
         )}
         <h2 ref={heading} tabIndex={-1} className="text-base font-semibold">
-          {step.kind === "email-otp" ? "Enter your verification code" : "Check your email"}
+          {step.kind === "email-otp" ? t("enterCode") : t("checkEmail")}
         </h2>
         <p className="mt-1 text-sm leading-relaxed wrap-anywhere text-owl-muted">
-          Check <strong className="font-semibold text-owl-ink">{email}</strong> for{" "}
-          {step.kind === "email-otp" ? "a one-time code" : "a link to continue"}.
+          {emailBefore}
+          <strong className="font-semibold text-owl-ink">{email}</strong>
+          {emailAfter}
         </p>
         <p className="mt-1 text-xs text-owl-muted">
-          Expires <Timestamp value={step.challenge.expires_at} />.
+          {expiryBefore}
+          <Timestamp value={step.challenge.expires_at} />
+          {expiryAfter}
         </p>
       </div>
       {step.kind === "email-otp" && (
@@ -249,7 +259,7 @@ export function EmailProof({
             verify();
           }}
         >
-          <Field label="Verification code" {...(fieldError ? { error: fieldError } : {})}>
+          <Field label={t("verificationCode")} {...(fieldError ? { error: t(fieldError) } : {})}>
             {(props) => (
               <Input
                 {...props}
@@ -277,7 +287,7 @@ export function EmailProof({
             busy={submission.pending === "verify"}
             disabled={busy}
           >
-            Verify code
+            {t("verifyCode")}
           </Button>
         </form>
       )}
@@ -292,7 +302,7 @@ export function EmailProof({
             send("resend");
           }}
         >
-          {step.kind === "email-otp" ? "Send a new code" : "Send a new link"}
+          {step.kind === "email-otp" ? t("resendCode") : t("resendLink")}
           {wait}
         </Button>
         <Button
@@ -307,7 +317,7 @@ export function EmailProof({
             setStep({ kind: "email-entry" });
           }}
         >
-          Use a different email
+          {t("changeEmail")}
         </Button>
         {step.kind === "email-magic-sent" && modes.includes("otp") && (
           <Button
@@ -318,17 +328,13 @@ export function EmailProof({
               setShowSwitchGuidance(true);
             }}
           >
-            Use a verification code instead
+            {t("switchToCode")}
           </Button>
         )}
       </div>
       {step.kind === "email-magic-sent" && showSwitchGuidance && (
         <InlineAlert>
-          This request uses an email link.{" "}
-          {purpose === "login"
-            ? "Return to the app and start a new sign-in"
-            : "Ask the person who sent this request for a new verification request"}{" "}
-          to choose a code.
+          {t(purpose === "login" ? "switchToCodeLogin" : "switchToCodeMutation")}
         </InlineAlert>
       )}
     </div>

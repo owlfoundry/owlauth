@@ -1,9 +1,12 @@
+import { useSharedT } from "../i18n";
+import { splitMessage } from "../i18n/messages";
 import { X } from "lucide-react";
 import { useId, useEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
 import { Button } from "./Button";
 import { Field, Input } from "./Field";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 
 interface DialogProps {
   readonly open: boolean;
@@ -37,6 +40,7 @@ function NativeDialog({
   actions,
   children,
 }: ModalDialogProps & { readonly side?: "left" | "right"; readonly flush?: boolean }) {
+  const t = useSharedT();
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const backdropPress = useRef(false);
@@ -85,8 +89,8 @@ function NativeDialog({
       }}
     >
       <div className={flush ? "flex h-full min-h-0 flex-col" : "flex min-h-full flex-col"}>
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-owl-border px-5 py-4">
-          <div>
+        <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-owl-border px-5 py-4">
+          <div className="min-w-0 flex-1 basis-36 wrap-anywhere">
             <h2 id={`${id}-title`} className="text-lg font-semibold text-owl-ink">
               {title}
             </h2>
@@ -96,11 +100,20 @@ function NativeDialog({
               </div>
             )}
           </div>
-          {dismissible && (
-            <Button iconOnly variant="quiet" size="sm" aria-label="Close dialog" onClick={onClose}>
-              <X size={16} aria-hidden="true" />
-            </Button>
-          )}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <LanguageSwitcher />
+            {dismissible && (
+              <Button
+                iconOnly
+                variant="quiet"
+                size="sm"
+                aria-label={t("closeDialog")}
+                onClick={onClose}
+              >
+                <X size={16} aria-hidden="true" />
+              </Button>
+            )}
+          </div>
         </header>
         {children != null && (
           <div className={flush ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "grow p-5"}>
@@ -142,8 +155,10 @@ function ConfirmContent({
   onClose,
   ...props
 }: ConfirmDialogProps) {
+  const t = useSharedT();
   const [typed, setTyped] = useState("");
   const guarded = requireText !== undefined;
+  const [before, after] = splitMessage(t("exactConfirmation"), "value");
   return (
     <ModalDialog
       {...props}
@@ -153,7 +168,7 @@ function ConfirmContent({
       actions={
         <>
           <Button onClick={onClose} disabled={busy}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button
             variant={destructive ? "danger" : "primary"}
@@ -168,10 +183,12 @@ function ConfirmContent({
     >
       {guarded && (
         <Field
-          label="Confirmation text"
+          label={t("confirmationText")}
           description={
             <>
-              Type <code className="font-mono">{requireText}</code> exactly to continue.
+              {before}
+              <code className="font-mono">{requireText}</code>
+              {after}
             </>
           }
         >

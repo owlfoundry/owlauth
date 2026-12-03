@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { useState } from "react";
 
 import {
@@ -43,6 +44,7 @@ function EgressEditor({
   readonly projectId: string;
   readonly policy: Schema<"ProviderEgressPolicy">;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const [mode, setMode] = useState(policy.mode);
   const [origins, setOrigins] = useState(policy.allowed_origins);
@@ -52,10 +54,7 @@ function EgressEditor({
     mode !== policy.mode || origins !== policy.allowed_origins || cidrs !== policy.allowed_cidrs;
   useUnsavedChanges(dirty);
   return (
-    <Section
-      title="Provider egress policy"
-      description="Restrict which destinations the server can contact for provider operations."
-    >
+    <Section title={t("providerEgressPolicy")} description={t("providerEgressHelp")}>
       <form
         className="grid max-w-xl gap-4"
         onSubmit={(event) => {
@@ -75,10 +74,10 @@ function EgressEditor({
             await queries.invalidateQueries({
               queryKey: keys.resource(projectId, "provider-egress"),
             });
-          }, "Provider egress policy saved");
+          }, "providerEgressSaved");
         }}
       >
-        <Field label="Policy mode">
+        <Field label={t("policyMode")}>
           {(field) => (
             <Select
               {...field}
@@ -87,34 +86,34 @@ function EgressEditor({
                 setMode(event.target.value === "allowlist" ? "allowlist" : "allow_all");
               }}
             >
-              <option value="allow_all">Allow all</option>
-              <option value="allowlist">Allowlist</option>
+              <option value="allow_all">{t("allowAll")}</option>
+              <option value="allowlist">{t("allowlist")}</option>
             </Select>
           )}
         </Field>
         {mode === "allowlist" ? (
           <>
-            <InlineAlert tone="warning">
-              Tightening this policy can immediately make existing providers unavailable.
-            </InlineAlert>
+            <InlineAlert tone="warning">{t("egressTighteningWarning")}</InlineAlert>
             <StringListField
-              label="Allowed origins"
-              itemLabel="Origin"
+              label={t("allowedOrigins")}
+              itemLabel={t("origin")}
               value={origins}
               onChange={setOrigins}
             />
           </>
         ) : (
-          <InlineAlert>
-            Allow all trusts provider destinations chosen by the deployment operator. Use an
-            allowlist to restrict destinations to exact origins.
-          </InlineAlert>
+          <InlineAlert>{t("egressAllowlistHelp")}</InlineAlert>
         )}
-        <StringListField label="Allowed CIDRs" itemLabel="CIDR" value={cidrs} onChange={setCidrs} />
+        <StringListField
+          label={t("allowedCidrs")}
+          itemLabel={t("cidr")}
+          value={cidrs}
+          onChange={setCidrs}
+        />
         <CommandError error={command.error} />
         <div>
           <Button variant="primary" type="submit" disabled={!dirty} busy={command.busy}>
-            Save egress policy
+            {t("saveEgressPolicy")}
           </Button>
         </div>
       </form>

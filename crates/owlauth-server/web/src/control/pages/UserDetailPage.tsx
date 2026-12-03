@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { useState } from "react";
 
 import { Button, CopyValue, PageHeader, Timestamp } from "../../shared/ui";
@@ -13,11 +14,12 @@ import { IdentityMutations } from "../features/users/IdentityMutations";
 import { UserIdentities, UserSessions } from "../features/users/UserRecords";
 
 const tabs = [
-  { id: "identities", label: "Identities" },
-  { id: "sessions", label: "Sessions" },
-  { id: "identity-mutations", label: "Identity Mutations" },
+  { id: "identities", label: "identities" },
+  { id: "sessions", label: "sessions" },
+  { id: "identity-mutations", label: "identityMutationTab" },
 ] as const;
 export function UserDetailPage() {
+  const t = useControlT();
   const projectId = useRouteId("projectId");
   const userId = useRouteId("userId");
   const { api, queries, system } = useUnlocked();
@@ -36,15 +38,16 @@ export function UserDetailPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Directory"
-        title="User details"
+        eyebrow={t("directory")}
+        title={t("userDetails")}
         status={user && <ResourceStatus value={user.status} />}
         description={
           user && (
             <>
-              <CopyValue value={user.id} label="Copy user ID" />{" "}
+              <CopyValue value={user.id} label={t("copyUserId")} />{" "}
               <span className="text-xs">
-                Created <Timestamp value={user.created_at} />
+                {t("created")}
+                <Timestamp value={user.created_at} />
               </span>
             </>
           )
@@ -57,7 +60,7 @@ export function UserDetailPage() {
                 setChange(true);
               }}
             >
-              {user.status === "active" ? "Disable user" : "Enable user"}
+              {user.status === "active" ? t("disableUser") : t("enableUser")}
             </Button>
           )
         }
@@ -74,8 +77,8 @@ export function UserDetailPage() {
             {change && (
               <DecisionDialog
                 decision={{
-                  title: user.status === "active" ? "Disable this user?" : "Enable this user?",
-                  label: user.status === "active" ? "Disable user" : "Enable user",
+                  title: user.status === "active" ? "disableUserQuestion" : "enableUserQuestion",
+                  label: user.status === "active" ? "disableUser" : "enableUser",
                   action: async () => {
                     await write(
                       api.POST(

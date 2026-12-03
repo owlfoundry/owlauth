@@ -1,6 +1,9 @@
+import { useControlT } from "../i18n";
 import { useState } from "react";
 
-import { Button, Field, Input, PageHeader, Section, formatDuration } from "../../shared/ui";
+import { useLocale } from "../../shared/i18n";
+import { formatDuration } from "../../shared/i18n/format";
+import { Button, Field, Input, PageHeader, Section } from "../../shared/ui";
 import { IdempotencyAttempt, read, write } from "../api/client";
 import type { Schema } from "../api/client";
 import { projectParams, projectPath } from "../api/paths";
@@ -13,6 +16,7 @@ import type { Decision } from "../components/Command";
 import { Resource, ResourceStatus } from "../components/Resources";
 
 export function ProjectSettingsPage() {
+  const t = useControlT();
   const id = useRouteId("projectId");
   const project = useProject(id);
   const policy = useRead(keys.resource(id, "policy"), (api, signal) =>
@@ -21,9 +25,9 @@ export function ProjectSettingsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Project"
-        title="Settings"
-        description="Project metadata, session lifetimes, and lifecycle."
+        eyebrow={t("project")}
+        title={t("settings")}
+        description={t("projectSettingsHelp")}
         status={project.data && <ResourceStatus value={project.data.status} />}
       />
       <Resource request={project}>
@@ -42,6 +46,7 @@ export function ProjectSettingsPage() {
 }
 
 function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const command = useCommand();
   const [name, setName] = useState(project.name);
@@ -49,7 +54,7 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
   const dirty = name !== project.name || owner !== (project.belongs_to ?? "");
   useUnsavedChanges(dirty);
   return (
-    <Section title="Project metadata">
+    <Section title={t("projectMetadata")}>
       <form
         className="grid max-w-xl gap-4"
         onSubmit={(event) => {
@@ -66,10 +71,10 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
               }),
             );
             await queries.invalidateQueries({ queryKey: keys.projects });
-          }, "Project metadata saved");
+          }, "projectMetadataSaved");
         }}
       >
-        <Field label="Name">
+        <Field label={t("name")}>
           {(field) => (
             <Input
               {...field}
@@ -81,7 +86,7 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
             />
           )}
         </Field>
-        <Field label="Belongs to" optional>
+        <Field label={t("belongsTo")} optional>
           {(field) => (
             <Input
               {...field}
@@ -100,7 +105,7 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
             busy={command.busy}
             disabled={!dirty || !name.trim() || project.status === "deleting"}
           >
-            Save metadata
+            {t("saveMetadata")}
           </Button>
         </div>
       </form>
@@ -109,9 +114,9 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
 }
 
 const ttlFields = [
-  ["access_token_ttl_seconds", "Access token (seconds)"],
-  ["application_session_ttl_seconds", "Application session (seconds)"],
-  ["browser_session_ttl_seconds", "Browser session (seconds)"],
+  ["access_token_ttl_seconds", "accessTokenSeconds"],
+  ["application_session_ttl_seconds", "applicationSessionSeconds"],
+  ["browser_session_ttl_seconds", "browserSessionSeconds"],
 ] as const;
 
 function PolicyForm({
@@ -121,8 +126,10 @@ function PolicyForm({
   readonly id: string;
   readonly policy: Schema<"ProjectPolicy">;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const command = useCommand();
+  const { locale } = useLocale();
   const [values, setValues] = useState({
     access_token_ttl_seconds: String(policy.access_token_ttl_seconds),
     application_session_ttl_seconds: String(policy.application_session_ttl_seconds),
@@ -131,10 +138,7 @@ function PolicyForm({
   const dirty = ttlFields.some(([key]) => values[key] !== String(policy[key]));
   useUnsavedChanges(dirty);
   return (
-    <Section
-      title="Session and token lifetime"
-      description="Durations are stored in whole seconds."
-    >
+    <Section title={t("sessionLifetime")} description={t("lifetimeHelp")}>
       <form
         className="grid max-w-xl gap-4"
         onSubmit={(event) => {
@@ -152,11 +156,15 @@ function PolicyForm({
               }),
             );
             await queries.invalidateQueries({ queryKey: keys.resource(id, "policy") });
-          }, "Lifetime policy saved");
+          }, "lifetimePolicySaved");
         }}
       >
         {ttlFields.map(([key, label]) => (
-          <Field key={key} label={label} description={formatDuration(Number(values[key]))}>
+          <Field
+            key={key}
+            label={t(label)}
+            description={formatDuration(Number(values[key]), locale)}
+          >
             {(field) => (
               <Input
                 {...field}
@@ -177,7 +185,7 @@ function PolicyForm({
         <CommandError error={command.error} />
         <div>
           <Button type="submit" variant="primary" busy={command.busy} disabled={!dirty}>
-            Save lifetime policy
+            {t("saveLifetimePolicy")}
           </Button>
         </div>
       </form>
@@ -186,19 +194,15 @@ function PolicyForm({
 }
 
 function ProjectLifecycle({ project }: { readonly project: Schema<"Project"> }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const [decision, setDecision] = useState<Decision | null>(null);
   const disabled = project.status === "disabled";
-  const label = disabled ? "Enable Project" : "Disable Project";
+  const label = disabled ? "enableProject" : "disableProject";
   const params = projectParams(project.id);
   const body = { expected_revision: project.revision };
   return (
-    <Section
-      title="Danger zone"
-      description="These actions affect all applications and identities in the project."
-      bordered
-      tone="danger"
-    >
+    <Section title={t("dangerZone")} description={t("projectLifecycleHelp")} bordered tone="danger">
       {project.status !== "deleting" && (
         <div className="flex flex-wrap gap-3">
           <Button
@@ -219,16 +223,15 @@ function ProjectLifecycle({ project }: { readonly project: Schema<"Project"> }) 
               });
             }}
           >
-            {label}
+            {t(label)}
           </Button>
           <Button
             variant="danger"
             onClick={() => {
               setDecision({
-                title: "Permanently delete project?",
-                label: "Delete Project",
-                description:
-                  "Deletion cannot be undone. The project remains visible while deletion is in progress.",
+                title: "deleteProjectQuestion",
+                label: "deleteProject",
+                description: "deleteProjectWarning",
                 destructive: true,
                 exact: project.name,
                 action: async () => {
@@ -238,7 +241,7 @@ function ProjectLifecycle({ project }: { readonly project: Schema<"Project"> }) 
               });
             }}
           >
-            Delete Project
+            {t("deleteProject")}
           </Button>
         </div>
       )}

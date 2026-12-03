@@ -1,9 +1,10 @@
+import { useControlT } from "../i18n";
 import type { ReactNode } from "react";
 import { createBrowserRouter, Link, Outlet } from "react-router";
 import type { RouteObject } from "react-router";
 
 import { readConfiguredBase } from "../../shared/configured-base";
-import { EmptyState, PageHeader } from "../../shared/ui";
+import { EmptyState, LanguageSwitcher, PageHeader } from "../../shared/ui";
 import { ApplicationDetailPage } from "../pages/ApplicationDetailPage";
 import { ApplicationsPage } from "../pages/ApplicationsPage";
 import { DeploymentSmtpPage } from "../pages/DeploymentSmtpPage";
@@ -38,13 +39,14 @@ function SessionGate() {
 }
 
 function Capabilities({ name, children }: { readonly name: string; readonly children: ReactNode }) {
+  const t = useControlT();
   const { system } = useUnlocked();
   return system.capabilities.includes(name) ? (
     children
   ) : (
     <>
-      <PageHeader title="Section unavailable" />
-      <EmptyState title="This capability is not enabled in the deployment." />
+      <PageHeader title={t("sectionUnavailable")} />
+      <EmptyState title={t("capabilityDisabled")} />
     </>
   );
 }
@@ -62,14 +64,15 @@ function UserRoute() {
   return <UserDetailPage key={id} />;
 }
 function NotFound() {
+  const t = useControlT();
   return (
     <>
-      <PageHeader title="Page not found" />
+      <PageHeader title={t("notFoundTitle")} />
       <EmptyState
-        title="The requested Console page does not exist."
+        title={t("notFoundBody")}
         actions={
           <Link className="text-sm text-owl-accent underline" to="/">
-            Back to Projects
+            {t("backToProjects")}
           </Link>
         }
       />
@@ -77,10 +80,14 @@ function NotFound() {
   );
 }
 function RouteFailure() {
+  const t = useControlT();
   return (
     <main className="mx-auto max-w-2xl p-6">
-      <PageHeader title="The Console could not load this page" />
-      <p className="mt-4 text-sm">Reload to start a new Console session.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHeader title={t("routeFailureTitle")} />
+        <LanguageSwitcher />
+      </div>
+      <p className="mt-4 text-sm">{t("routeFailureHelp")}</p>
     </main>
   );
 }

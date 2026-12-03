@@ -1,12 +1,15 @@
+import { useSharedT } from "../../shared/i18n";
+import type { ControlMessageKey } from "../i18n";
+import { useControlT } from "../i18n";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button, Checkbox, Field, InlineAlert, ModalDialog, Textarea } from "../../shared/ui";
 
 interface Reveal {
-  readonly title: string;
-  readonly label: string;
-  readonly description: string;
-  readonly acknowledgement: string;
+  readonly title: ControlMessageKey;
+  readonly label: ControlMessageKey;
+  readonly description: ControlMessageKey;
+  readonly acknowledgement: ControlMessageKey;
 }
 
 export function useSecretReveal() {
@@ -46,6 +49,8 @@ export function SecretRevealDialog({
   readonly value: { current: string };
   readonly onClose: () => void;
 }) {
+  const t = useControlT();
+  const shared = useSharedT();
   const acknowledgementId = useId();
   const [stored, setStored] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -66,17 +71,17 @@ export function SecretRevealDialog({
     <ModalDialog
       open
       dismissible={false}
-      title={details.title}
-      description={details.description}
+      title={t(details.title)}
+      description={t(details.description)}
       onClose={onClose}
       actions={
         <Button variant="primary" disabled={!stored} onClick={onClose}>
-          Done
+          {t("done")}
         </Button>
       }
     >
       <div className="grid gap-3">
-        <Field label={details.label}>
+        <Field label={t(details.label)}>
           {(props) => (
             <Textarea
               {...props}
@@ -102,15 +107,13 @@ export function SecretRevealDialog({
               })();
             }}
           >
-            Copy {details.label.toLowerCase()}
+            {t("copyLabel", { label: t(details.label).toLowerCase() })}
           </Button>
           <span role="status" className="text-xs text-owl-muted">
-            {copied ? "Copied to clipboard." : ""}
+            {copied ? shared("copied") : ""}
           </span>
         </div>
-        {failed && (
-          <InlineAlert tone="warning">Copy failed. Select and copy the value manually.</InlineAlert>
-        )}
+        {failed && <InlineAlert tone="warning">{shared("copyFailedManual")}</InlineAlert>}
         <label htmlFor={acknowledgementId} className="flex items-center gap-2 text-sm">
           <Checkbox
             id={acknowledgementId}
@@ -119,7 +122,7 @@ export function SecretRevealDialog({
               setStored(event.target.checked);
             }}
           />
-          {details.acknowledgement}
+          {t(details.acknowledgement)}
         </label>
       </div>
     </ModalDialog>

@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { formText } from "../components/formText";
 import { useState } from "react";
 
@@ -22,6 +23,7 @@ import { LoadMore, NoRows, Resource, ResourceStatus } from "../components/Resour
 
 type SigningKey = Schema<"SigningKey">;
 export function SigningKeysPage() {
+  const t = useControlT();
   const id = useRouteId("projectId");
   const { api, queries } = useUnlocked();
   const key = keys.resource(id, "signing-keys");
@@ -38,9 +40,9 @@ export function SigningKeysPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Security"
-        title="Signing Keys"
-        description="Manage Project token signing keys and their verification windows."
+        eyebrow={t("security")}
+        title={t("signingKeys")}
+        description={t("signingKeysHelp")}
         actions={
           <Button
             variant="primary"
@@ -48,61 +50,64 @@ export function SigningKeysPage() {
               setRotate(true);
             }}
           >
-            Rotate Signing Key
+            {t("rotateSigningKey")}
           </Button>
         }
       />
       <Resource request={data}>
         {data.items.length === 0 ? (
-          <NoRows label="signing keys" />
+          <NoRows label={t("signingKeyRows")} />
         ) : (
           <DataTable<SigningKey>
-            label="Signing keys"
+            label={t("signingKeyList")}
             rows={data.items}
             rowKey={(entry) => entry.key_id}
             columns={[
               {
                 id: "id",
-                header: "Key ID",
+                header: t("keyId"),
                 rowHeader: true,
                 cell: (entry) => (
-                  <CopyValue value={entry.key_id} label={`Copy signing key ID ${entry.key_id}`} />
+                  <CopyValue
+                    value={entry.key_id}
+                    label={t("copySigningKeyId", { keyId: entry.key_id })}
+                  />
                 ),
               },
-              { id: "provider", header: "Provider", cell: (entry) => entry.provider_id },
+              { id: "provider", header: t("provider"), cell: (entry) => entry.provider_id },
               {
                 id: "status",
-                header: "Status",
+                header: t("status"),
                 cell: (entry) => <ResourceStatus value={entry.status} />,
               },
               {
                 id: "created",
-                header: "Created",
+                header: t("created"),
                 cell: (entry) => <Timestamp value={entry.created_at} />,
               },
               {
                 id: "activates",
-                header: "Activates",
+                header: t("activates"),
                 cell: (entry) => <Timestamp value={entry.activates_at} />,
               },
               {
                 id: "verify",
-                header: "Verify until",
+                header: t("verifyUntil"),
                 cell: (entry) => <Timestamp value={entry.verify_until} />,
               },
               {
                 id: "actions",
-                header: "Actions",
+                header: t("actions"),
                 cell: (entry) =>
                   entry.status !== "revoked" && (
                     <Button
                       size="sm"
-                      aria-label={`Revoke ${entry.key_id}`}
+                      aria-label={t("revokeNamed", { name: entry.key_id })}
                       onClick={() => {
                         setRevoke(entry);
                       }}
                     >
-                      Revoke
+                      {t("revoke")}
                     </Button>
                   ),
               },
@@ -122,10 +127,10 @@ export function SigningKeysPage() {
       {revoke !== null && (
         <DecisionDialog
           decision={{
-            title: "Revoke signing key?",
-            label: "Revoke key",
+            title: "revokeSigningKeyQuestion",
+            label: "revokeKey",
             destructive: true,
-            description: `Tokens signed with ${revoke.key_id} can no longer be verified once this key is revoked.`,
+            description: (t) => t("revokeSigningKeyWarning", { keyId: revoke.key_id }),
             action: async () => {
               await write(
                 api.POST(`${signingPath}/{key_id}/revoke`, {
@@ -152,11 +157,12 @@ function RotateSigningKey({
   readonly projectId: string;
   readonly onClose: () => void;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const [attempt] = useState(() => new IdempotencyAttempt());
   const command = useCommand();
   return (
-    <ModalDialog open title="Rotate Signing Key" dismissible={!command.busy} onClose={onClose}>
+    <ModalDialog open title={t("rotateSigningKey")} dismissible={!command.busy} onClose={onClose}>
       <form
         className="grid gap-4"
         onSubmit={(event) => {
@@ -172,10 +178,10 @@ function RotateSigningKey({
             );
             await queries.invalidateQueries({ queryKey: keys.resource(projectId, "signing-keys") });
             onClose();
-          }, "Signing key rotation requested");
+          }, "signingKeyRotationRequested");
         }}
       >
-        <Field label="Activation delay (seconds)" optional>
+        <Field label={t("activationDelay")} optional>
           {(props) => (
             <Input {...props} name="delay" type="number" min={0} max={2_147_483_647} step={1} />
           )}
@@ -183,10 +189,10 @@ function RotateSigningKey({
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" busy={command.busy}>
-            Rotate
+            {t("rotate")}
           </Button>
         </div>
       </form>

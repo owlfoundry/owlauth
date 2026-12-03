@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { formText } from "../../components/formText";
 import { useState } from "react";
 
@@ -43,6 +44,7 @@ export function WebhookEndpointDetail({
   rotationAttempts,
   ...scope
 }: DetailProps) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const { projectId, applicationId } = scope;
   const params = { path: { ...appParams(projectId, applicationId).path, endpoint_id: endpointId } };
@@ -66,7 +68,7 @@ export function WebhookEndpointDetail({
       {endpoint && (
         <>
           <Section
-            title="Selected endpoint"
+            title={t("selectedEndpoint")}
             bordered
             actions={<ResourceStatus value={endpoint.status} />}
           >
@@ -74,14 +76,18 @@ export function WebhookEndpointDetail({
               rows={[
                 {
                   id: "destination",
-                  term: "Destination",
+                  term: t("destination"),
                   value: <CopyValue value={endpoint.url} />,
                 },
-                { id: "events", term: "Events", value: endpoint.event_types.join(", ") },
-                { id: "generation", term: "Secret generation", value: endpoint.secret_generation },
+                { id: "events", term: t("events"), value: endpoint.event_types.join(", ") },
+                {
+                  id: "generation",
+                  term: t("secretGeneration"),
+                  value: endpoint.secret_generation,
+                },
                 {
                   id: "previous",
-                  term: "Previous secret expires",
+                  term: t("previousSecretExpires"),
                   value: <Timestamp value={endpoint.previous_secret_expires_at} />,
                 },
               ]}
@@ -92,7 +98,7 @@ export function WebhookEndpointDetail({
                   setEdit(endpoint);
                 }}
               >
-                Edit endpoint
+                {t("editEndpoint")}
               </Button>
               <Button
                 onClick={() => {
@@ -104,15 +110,15 @@ export function WebhookEndpointDetail({
                   setRotation({ endpoint, attempt });
                 }}
               >
-                Rotate secret
+                {t("rotateSecret")}
               </Button>
               <Button
                 onClick={() => {
                   const attempt = new IdempotencyAttempt();
                   setDecision({
-                    title: "Send a test webhook?",
-                    label: "Queue test delivery",
-                    description: "This creates a delivery to the configured endpoint.",
+                    title: "testWebhookQuestion",
+                    label: "queueTestDelivery",
+                    description: "testWebhookHelp",
                     action: async () => {
                       await write(
                         api.POST(`${endpointPath}/test`, {
@@ -126,14 +132,14 @@ export function WebhookEndpointDetail({
                   });
                 }}
               >
-                Test endpoint
+                {t("testEndpoint")}
               </Button>
               <Button
                 onClick={() => {
                   const active = endpoint.status === "active";
-                  const label = active ? "Disable endpoint" : "Activate endpoint";
+                  const label = active ? "disableEndpoint" : "activateEndpoint";
                   setDecision({
-                    title: `${label}?`,
+                    title: active ? "disableEndpointQuestion" : "activateEndpointQuestion",
                     label,
                     action: async () => {
                       await write(
@@ -148,14 +154,14 @@ export function WebhookEndpointDetail({
                   });
                 }}
               >
-                {endpoint.status === "active" ? "Disable" : "Activate"}
+                {endpoint.status === "active" ? t("disable") : t("activate")}
               </Button>
               <Button
                 variant="danger"
                 onClick={() => {
                   setDecision({
-                    title: "Delete webhook endpoint?",
-                    label: "Delete endpoint",
+                    title: "deleteEndpointQuestion",
+                    label: "deleteEndpoint",
                     destructive: true,
                     action: async () => {
                       await write(
@@ -170,7 +176,7 @@ export function WebhookEndpointDetail({
                   });
                 }}
               >
-                Delete
+                {t("delete")}
               </Button>
             </div>
           </Section>
@@ -228,6 +234,7 @@ export function EndpointEditor({
   readonly onSecret: (secret: string) => void;
   readonly onClose: () => void;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const [events, setEvents] = useState<readonly string[]>(endpoint?.event_types ?? eventTypes);
   const params = appParams(projectId, applicationId);
@@ -236,7 +243,7 @@ export function EndpointEditor({
     <SideSheet
       open
       side="right"
-      title={endpoint === undefined ? "Create webhook endpoint" : "Edit webhook endpoint"}
+      title={endpoint === undefined ? t("createWebhookEndpoint") : t("editWebhookEndpoint")}
       onClose={() => {
         if (!command.busy) onClose();
       }}
@@ -278,14 +285,11 @@ export function EndpointEditor({
                 ),
               });
             },
-            endpoint === undefined ? undefined : "Webhook updated",
+            endpoint === undefined ? undefined : "webhookUpdated",
           );
         }}
       >
-        <Field
-          label="HTTPS destination"
-          description="The destination is fixed after creation so previously recorded deliveries cannot change destinations."
-        >
+        <Field label={t("httpsDestination")} description={t("endpointDestinationHelp")}>
           {(field) => (
             <Input
               {...field}
@@ -298,7 +302,7 @@ export function EndpointEditor({
           )}
         </Field>
         <fieldset className="grid gap-2">
-          <legend className="mb-2 text-sm font-semibold">Subscribed events</legend>
+          <legend className="mb-2 text-sm font-semibold">{t("subscribedEvents")}</legend>
           {eventTypes.map((kind) => (
             <label className="flex items-center gap-2 font-mono text-xs" key={kind}>
               <Checkbox
@@ -326,7 +330,7 @@ export function EndpointEditor({
         )}
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button
             variant="primary"
@@ -334,7 +338,7 @@ export function EndpointEditor({
             busy={command.busy}
             disabled={events.length === 0}
           >
-            Save endpoint
+            {t("saveEndpoint")}
           </Button>
         </div>
       </form>
@@ -355,10 +359,16 @@ function RotateSecret({
   readonly onSecret: (secret: string) => void;
   readonly onClose: () => void;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const command = useCommand();
   return (
-    <ModalDialog open title="Rotate webhook secret" dismissible={!command.busy} onClose={onClose}>
+    <ModalDialog
+      open
+      title={t("rotateWebhookSecret")}
+      dismissible={!command.busy}
+      onClose={onClose}
+    >
       <form
         className="grid gap-4"
         onSubmit={(event) => {
@@ -383,10 +393,7 @@ function RotateSecret({
           });
         }}
       >
-        <Field
-          label="Overlap (seconds)"
-          description="For this duration the old signing secret also remains valid."
-        >
+        <Field label={t("webhookOverlap")} description={t("webhookOverlapHelp")}>
           {(field) => (
             <Input
               {...field}
@@ -403,10 +410,10 @@ function RotateSecret({
         <OneTimeCommandError error={command.error} attempt={attempt} onReset={command.clearError} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button variant="primary" type="submit" busy={command.busy}>
-            Rotate secret
+            {t("rotateSecret")}
           </Button>
         </div>
       </form>

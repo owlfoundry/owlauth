@@ -1,3 +1,4 @@
+import { useSharedT } from "../i18n";
 import { LoaderCircle } from "lucide-react";
 import { useId } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
@@ -44,7 +45,7 @@ export function Section({
   title,
   description,
   actions,
-  bordered = false,
+  bordered = true,
   tone = "default",
   children,
 }: HeadingProps & {
@@ -56,26 +57,26 @@ export function Section({
   const danger = tone === "danger";
   const containerClass = bordered
     ? danger
-      ? "rounded-md border border-owl-danger-border bg-owl-surface"
-      : "rounded-md border border-owl-border bg-owl-surface"
+      ? "overflow-hidden rounded-lg border border-owl-danger-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
+      : "overflow-hidden rounded-lg border border-owl-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
     : undefined;
-  const headerBorder = danger ? "border-owl-danger-border" : "border-owl-border";
+  const headerClass = bordered
+    ? `flex flex-wrap items-start justify-between gap-3 border-b ${danger ? "border-owl-danger-border bg-owl-danger-soft/60" : "border-owl-border bg-owl-surface-subtle/60"} px-5 py-3.5`
+    : `flex flex-wrap items-start justify-between gap-3 border-b ${danger ? "border-owl-danger-border" : "border-owl-border"} pb-3`;
   return (
     <section aria-labelledby={titleId} className={containerClass}>
-      <header
-        className={`flex flex-wrap items-start justify-between gap-3 border-b ${headerBorder} pb-3 ${bordered ? (danger ? "rounded-t-md bg-owl-danger-soft/60 px-4 pt-4" : "px-4 pt-4") : ""}`}
-      >
-        <div>
+      <header className={headerClass}>
+        <div className="min-w-0">
           <h2 id={titleId} className={`text-base font-semibold ${danger ? "text-owl-danger" : ""}`}>
             {title}
           </h2>
           {description != null && (
-            <div className="mt-1 max-w-prose text-sm text-owl-muted">{description}</div>
+            <div className="mt-1 max-w-3xl text-sm text-owl-muted">{description}</div>
           )}
         </div>
         {actions != null && <div className="flex flex-wrap gap-2">{actions}</div>}
       </header>
-      <div className={bordered ? "p-4" : "pt-4"}>{children}</div>
+      <div className={bordered ? "p-5" : "pt-4"}>{children}</div>
     </section>
   );
 }
@@ -88,7 +89,7 @@ export interface SpecRow {
 
 export function SpecList({ rows }: { readonly rows: readonly SpecRow[] }) {
   return (
-    <dl className="divide-y divide-owl-border border-b border-owl-border">
+    <dl className="-my-2 divide-y divide-owl-border">
       {rows.map(({ id, term, value }) => (
         <div
           key={id}
@@ -127,7 +128,7 @@ export function DataTable<Row>({
       role="region"
       aria-labelledby={id}
       tabIndex={0}
-      className="max-h-[60dvh] overflow-auto rounded-md border border-owl-border bg-owl-surface"
+      className="max-h-[60dvh] overflow-auto rounded-lg border border-owl-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
     >
       <table className="w-full border-separate border-spacing-0 text-left text-sm">
         <caption id={id} className="sr-only">
@@ -176,10 +177,10 @@ interface ButtonTab {
   readonly disabled?: boolean;
 }
 
-export const tabBarClassName = "flex overflow-x-auto border-b border-owl-border";
+export const tabBarClassName = "flex gap-6 overflow-x-auto border-b border-owl-border";
 
 export function tabItemClassName(active: boolean): string {
-  return `inline-flex min-h-10 shrink-0 items-center border-b-2 px-3 text-sm font-semibold focus-visible:-outline-offset-2 ${active ? "border-owl-accent text-owl-accent forced-colors:border-[Highlight]" : "border-transparent text-owl-muted hover:text-owl-ink"}`;
+  return `inline-flex min-h-10 shrink-0 items-center border-b-2 px-0.5 text-sm font-semibold transition-colors focus-visible:-outline-offset-2 ${active ? "border-owl-accent text-owl-accent forced-colors:border-[Highlight]" : "border-transparent text-owl-muted hover:text-owl-ink"}`;
 }
 
 export function Tabs({
@@ -264,19 +265,22 @@ export function MetricCard({
   readonly detail?: ReactNode;
 }) {
   return (
-    <dl className="rounded-md border border-owl-border bg-owl-surface p-4">
+    <dl className="rounded-lg border border-owl-border bg-owl-surface p-5 shadow-[0_1px_2px_rgb(19_32_28/0.04)] transition-colors hover:border-owl-border-strong">
       <dt className="owl-marker-label">{label}</dt>
-      <dd className="mt-2 font-mono text-xl font-semibold tabular-nums">{value}</dd>
-      {detail != null && <dd className="mt-1 text-xs text-owl-muted">{detail}</dd>}
+      <dd className="mt-3 font-mono text-3xl font-semibold tracking-tight text-owl-ink tabular-nums">
+        {value}
+      </dd>
+      {detail != null && <dd className="mt-3 text-xs text-owl-muted">{detail}</dd>}
     </dl>
   );
 }
 
-export function LoadingState({ label = "Loading…" }: { readonly label?: string }) {
+export function LoadingState({ label }: { readonly label?: string }) {
+  const t = useSharedT();
   return (
     <div role="status" className="flex items-center gap-2 py-3 text-sm text-owl-muted">
       <LoaderCircle size={16} aria-hidden="true" className="owl-spinner motion-safe:animate-spin" />
-      {label}
+      {label ?? t("loading")}
     </div>
   );
 }

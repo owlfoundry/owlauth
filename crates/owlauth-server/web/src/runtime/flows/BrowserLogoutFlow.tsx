@@ -1,19 +1,18 @@
+import { useRuntimeT } from "../i18n";
 import { useState } from "react";
 
 import { Button, InlineAlert } from "../../shared/ui";
 import type { BrowserLogoutBootstrap } from "../bootstrap";
-import {
-  checkedReply,
-  hasHttpStatus,
-  navigateToReply,
-  requestMessage,
-  runtimeClient,
-} from "../client";
+import { checkedReply, navigateToReply, runtimeClient } from "../client";
 import { HostedShell } from "../components/HostedShell";
 import { TerminalView } from "../components/TerminalView";
+import { hasHttpStatus, runtimeErrorKey } from "../errors";
+import { useSharedT } from "../../shared/i18n";
 import { useSubmission } from "../submission";
 
 export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootstrap }) {
+  const t = useRuntimeT();
+  const shared = useSharedT();
   const { csrf, project_name, project_public_id, preparation_id } = data;
   const [state, setState] = useState<"ready" | "expired" | "cancelled" | "continuing">("ready");
   const submission = useSubmission();
@@ -23,8 +22,8 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
     return (
       <TerminalView
         projectName={project_name}
-        title="This sign-out request is no longer valid"
-        message="Return to the app and start a new sign-out request."
+        title={t("logoutExpiredTitle")}
+        message={t("logoutExpiredHelp")}
       />
     );
   }
@@ -32,16 +31,16 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
     return (
       <TerminalView
         projectName={project_name}
-        title="Sign-out cancelled"
-        message="Your browser session wasn’t changed. You can close this page and return to the app."
+        title={t("logoutCancelled")}
+        message={t("logoutCancelledHelp")}
       />
     );
   }
   return (
     <HostedShell
       projectName={project_name}
-      title={`Sign out of ${project_name}`}
-      subtitle="This ends your browser session for this project."
+      title={t("signOutOf", { project: project_name })}
+      subtitle={t("logoutDescription")}
     >
       <div className="grid gap-3">
         {submission.error !== null && <InlineAlert tone="danger">{submission.error}</InlineAlert>}
@@ -68,17 +67,14 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
               (cause) => {
                 if (hasHttpStatus(cause, 401, 404, 410)) {
                   setState("expired");
-                  return "This sign-out request is no longer valid.";
+                  return "logoutExpiredError";
                 }
-                return requestMessage(
-                  cause,
-                  "We couldn’t confirm sign-out. Try again or return to the app.",
-                );
+                return runtimeErrorKey(cause, "confirmLogoutError");
               },
             );
           }}
         >
-          Sign out
+          {t("signOut")}
         </Button>
         <Button
           fullWidth
@@ -88,7 +84,7 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
             setState("cancelled");
           }}
         >
-          Cancel
+          {shared("cancel")}
         </Button>
       </div>
     </HostedShell>

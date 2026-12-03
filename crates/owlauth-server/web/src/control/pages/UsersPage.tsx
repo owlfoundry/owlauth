@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { formText } from "../components/formText";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -15,6 +16,7 @@ import { LoadMore, NoRows, Resource, ResourceStatus } from "../components/Resour
 
 type User = Schema<"User">;
 export function UsersPage() {
+  const t = useControlT();
   const projectId = useRouteId("projectId");
   const { api } = useUnlocked();
   const params = projectParams(projectId);
@@ -26,15 +28,8 @@ export function UsersPage() {
   const link = (id: string) => `${projectUrl(projectId)}/users/${encodeURIComponent(id)}`;
   return (
     <>
-      <PageHeader
-        eyebrow="Directory"
-        title="Users"
-        description="Inspect project users, identities, and active sessions."
-      />
-      <Section
-        title="Look up by email"
-        description="Enter an exact email address associated with a user. This does not search by partial address."
-      >
+      <PageHeader eyebrow={t("directory")} title={t("users")} description={t("usersHelp")} />
+      <Section title={t("lookupByEmail")} description={t("exactEmailHelp")}>
         <form
           className="flex flex-wrap items-end gap-3"
           onSubmit={(event) => {
@@ -46,11 +41,11 @@ export function UsersPage() {
             });
           }}
         >
-          <Field label="Exact email address">
+          <Field label={t("exactEmailAddress")}>
             {(field) => <Input {...field} type="email" name="email" required autoComplete="off" />}
           </Field>
           <Button variant="primary" busy={search.busy} type="submit">
-            Look up user
+            {t("lookupUser")}
           </Button>
         </form>
         {search.error !== null && (
@@ -60,7 +55,7 @@ export function UsersPage() {
         )}
         {result !== null && (
           <p className="mt-3 text-sm">
-            Matching user:{" "}
+            {t("matchingUser")}{" "}
             <Link className="font-mono text-owl-accent underline" to={link(result.id)}>
               {result.id}
             </Link>{" "}
@@ -68,19 +63,19 @@ export function UsersPage() {
           </p>
         )}
       </Section>
-      <Section title="Project directory">
+      <Section title={t("projectDirectory")} bordered={false}>
         <Resource request={page}>
           {page.items.length === 0 ? (
-            <NoRows label="users" />
+            <NoRows label={t("userRows")} />
           ) : (
             <DataTable<User>
-              label="Users"
+              label={t("users")}
               rows={page.items}
               rowKey={(user) => user.id}
               columns={[
                 {
                   id: "user",
-                  header: "User ID",
+                  header: t("userId"),
                   rowHeader: true,
                   cell: (user) => (
                     <Link className="text-owl-accent underline" to={link(user.id)}>
@@ -90,17 +85,17 @@ export function UsersPage() {
                 },
                 {
                   id: "status",
-                  header: "Status",
+                  header: t("status"),
                   cell: (user) => <ResourceStatus value={user.status} />,
                 },
                 {
                   id: "created",
-                  header: "Created",
+                  header: t("created"),
                   cell: (user) => <Timestamp value={user.created_at} />,
                 },
                 {
                   id: "updated",
-                  header: "Updated",
+                  header: t("updated"),
                   cell: (user) => <Timestamp value={user.updated_at} />,
                 },
               ]}

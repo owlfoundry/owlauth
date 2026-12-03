@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { Link } from "react-router";
 
 import { Button, InlineAlert } from "../../../shared/ui";
@@ -30,6 +31,7 @@ export function SmtpReadiness({
   readonly projectId: string;
   readonly onEmailPage?: boolean;
 }) {
+  const t = useControlT();
   const { system } = useUnlocked();
   const enabled = system.capabilities.includes("smtp");
   const project = useActiveSmtp(projectId, enabled);
@@ -49,24 +51,23 @@ export function SmtpReadiness({
                 document.getElementById("project-smtp")?.focus();
               }}
             >
-              Project SMTP
+              {t("projectSmtp")}
             </Button>
           ) : (
             <Link
               className="font-semibold underline"
               to={`${projectUrl(projectId)}/authentication/email#project-smtp`}
             >
-              Project SMTP
+              {t("projectSmtp")}
             </Link>
           )}
           <Link className="font-semibold underline" to="/smtp">
-            Deployment SMTP
+            {t("deploymentSmtp")}
           </Link>
         </>
       }
     >
-      Email is enabled, but no active SMTP configuration is available. Test and activate a sender to
-      deliver verification emails.
+      {t("smtpNotReady")}
     </InlineAlert>
   );
 }

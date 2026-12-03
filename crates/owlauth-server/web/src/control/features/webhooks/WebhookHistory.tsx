@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { useState } from "react";
 
 import {
@@ -19,6 +20,7 @@ import { LoadMore, NoRows, Resource, ResourceStatus } from "../../components/Res
 import type { WebhookScope } from "./WebhooksPanel";
 
 export function WebhookEvents({ projectId, applicationId }: WebhookScope) {
+  const t = useControlT();
   const params = appParams(projectId, applicationId);
   const key = keys.resource(projectId, "application", applicationId, "webhook-events");
   const list = usePages(key, (api, signal, cursor) =>
@@ -37,31 +39,31 @@ export function WebhookEvents({ projectId, applicationId }: WebhookScope) {
     selected !== null,
   );
   return (
-    <Section title="Webhook events">
+    <Section title={t("webhookEvents")} bordered={false}>
       <Resource request={list}>
         {list.items.length === 0 ? (
-          <NoRows label="events" />
+          <NoRows label={t("eventRows")} />
         ) : (
           <DataTable<Schema<"WebhookEvent">>
-            label="Webhook events"
+            label={t("webhookEvents")}
             rows={list.items}
             rowKey={(entry) => entry.id}
             columns={[
               {
                 id: "type",
-                header: "Event type",
+                header: t("eventType"),
                 rowHeader: true,
                 cell: (entry) => entry.event_type,
               },
-              { id: "id", header: "Event ID", cell: (entry) => <CopyValue value={entry.id} /> },
+              { id: "id", header: t("eventId"), cell: (entry) => <CopyValue value={entry.id} /> },
               {
                 id: "created",
-                header: "Created",
+                header: t("created"),
                 cell: (entry) => <Timestamp value={entry.created_at} />,
               },
               {
                 id: "view",
-                header: "Actions",
+                header: t("actions"),
                 cell: (entry) => (
                   <Button
                     size="sm"
@@ -69,7 +71,7 @@ export function WebhookEvents({ projectId, applicationId }: WebhookScope) {
                       setSelected(entry.id);
                     }}
                   >
-                    Inspect payload
+                    {t("inspectPayload")}
                   </Button>
                 ),
               },
@@ -82,7 +84,7 @@ export function WebhookEvents({ projectId, applicationId }: WebhookScope) {
         <SideSheet
           open
           side="right"
-          title="Event payload"
+          title={t("eventPayload")}
           onClose={() => {
             setSelected(null);
           }}
@@ -105,6 +107,7 @@ export function WebhookDeliveries({
   applicationId,
   endpointId,
 }: WebhookScope & { readonly endpointId: string }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const params = { path: { ...appParams(projectId, applicationId).path, endpoint_id: endpointId } };
   const key = keys.resource(projectId, "application", applicationId, "deliveries", endpointId);
@@ -131,22 +134,19 @@ export function WebhookDeliveries({
     selected !== null,
   );
   return (
-    <Section
-      title="Webhook deliveries"
-      description="Replay enqueues a distinct delivery for the same event and endpoint."
-    >
+    <Section title={t("webhookDeliveries")} bordered={false} description={t("replayHelp")}>
       <Resource request={list}>
         {list.items.length === 0 ? (
-          <NoRows label="deliveries" />
+          <NoRows label={t("deliveryRows")} />
         ) : (
           <DataTable<Schema<"WebhookDelivery">>
-            label="Webhook deliveries"
+            label={t("webhookDeliveries")}
             rows={list.items}
             rowKey={(entry) => entry.id}
             columns={[
               {
                 id: "id",
-                header: "Delivery",
+                header: t("delivery"),
                 rowHeader: true,
                 cell: (entry) => (
                   <Button
@@ -162,18 +162,18 @@ export function WebhookDeliveries({
               },
               {
                 id: "status",
-                header: "Status",
+                header: t("status"),
                 cell: (entry) => <ResourceStatus value={entry.status} />,
               },
-              { id: "attempts", header: "Attempts", cell: (entry) => entry.attempts },
+              { id: "attempts", header: t("attempts"), cell: (entry) => entry.attempts },
               {
                 id: "next",
-                header: "Next attempt",
+                header: t("nextAttempt"),
                 cell: (entry) => <Timestamp value={entry.next_attempt_at} />,
               },
               {
                 id: "replay",
-                header: "Actions",
+                header: t("actions"),
                 cell: (entry) => (
                   <Button
                     size="sm"
@@ -181,7 +181,7 @@ export function WebhookDeliveries({
                       setReplay({ id: entry.id, attempt: new IdempotencyAttempt() });
                     }}
                   >
-                    Replay
+                    {t("replay")}
                   </Button>
                 ),
               },
@@ -194,7 +194,7 @@ export function WebhookDeliveries({
         <SideSheet
           open
           side="right"
-          title="Delivery details"
+          title={t("deliveryDetails")}
           onClose={() => {
             setSelected(null);
           }}
@@ -203,19 +203,19 @@ export function WebhookDeliveries({
             {detail.data && (
               <SpecList
                 rows={[
-                  { id: "id", term: "Delivery ID", value: <CopyValue value={detail.data.id} /> },
-                  { id: "event", term: "Event ID", value: detail.data.event_id },
+                  { id: "id", term: t("deliveryId"), value: <CopyValue value={detail.data.id} /> },
+                  { id: "event", term: t("eventId"), value: detail.data.event_id },
                   {
                     id: "status",
-                    term: "Status",
+                    term: t("status"),
                     value: <ResourceStatus value={detail.data.status} />,
                   },
                   {
                     id: "http",
-                    term: "Last HTTP status",
+                    term: t("lastHttpStatus"),
                     value: detail.data.last_http_status ?? "—",
                   },
-                  { id: "replay", term: "Replay of", value: detail.data.replay_of ?? "—" },
+                  { id: "replay", term: t("replayOf"), value: detail.data.replay_of ?? "—" },
                 ]}
               />
             )}
@@ -225,8 +225,8 @@ export function WebhookDeliveries({
       {replay && (
         <DecisionDialog
           decision={{
-            title: "Replay webhook delivery?",
-            label: "Replay delivery",
+            title: "replayDeliveryQuestion",
+            label: "replayDelivery",
             action: async () => {
               await write(
                 api.POST(`${deliveryPath}/replay`, {

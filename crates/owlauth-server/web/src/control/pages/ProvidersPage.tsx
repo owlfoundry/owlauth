@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 
@@ -15,6 +16,7 @@ import { ProviderEditor, ReplaceProviderSecret } from "../features/providers/Pro
 import { ProviderEgressPolicy } from "../features/providers/ProviderEgressPolicy";
 
 export function ProvidersPage() {
+  const t = useControlT();
   const projectId = useRouteId("projectId");
   const key = keys.resource(projectId, "providers");
   const list = usePages(key, (api, signal, cursor) =>
@@ -29,9 +31,9 @@ export function ProvidersPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Authentication"
-        title="Providers"
-        description="Manage OpenID Connect and GitHub authentication providers."
+        eyebrow={t("authentication")}
+        title={t("providers")}
+        description={t("providersHelp")}
         actions={
           <Button
             variant="primary"
@@ -39,14 +41,14 @@ export function ProvidersPage() {
               setCreate(true);
             }}
           >
-            Create Provider
+            {t("createProviderAction")}
           </Button>
         }
       />
-      <Section title="Configured providers">
+      <Section title={t("configuredProviders")} bordered={false}>
         <Resource request={list}>
           {list.items.length === 0 ? (
-            <NoRows label="providers" />
+            <NoRows label={t("providerRows")} />
           ) : (
             <div className="divide-y divide-owl-border overflow-hidden rounded-md border border-owl-border">
               {list.items.map((provider) => (
@@ -93,6 +95,7 @@ function ProviderRow({
   readonly kind: "github" | "oidc";
   readonly status: string;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const params = { path: { project_id: projectId, provider_id: id } };
   const [open, setOpen] = useState(false);
@@ -138,24 +141,24 @@ function ProviderRow({
                   rows={[
                     {
                       id: "callback",
-                      term: "Callback URI",
+                      term: t("callbackUri"),
                       value: (
-                        <CopyValue value={data.callback_uri} label={`Copy ${name} callback URI`} />
+                        <CopyValue
+                          value={data.callback_uri}
+                          label={t("copyCallbackUri", { provider: name })}
+                        />
                       ),
                     },
-                    { id: "issuer", term: "Issuer", value: <CopyValue value={data.issuer} /> },
+                    { id: "issuer", term: t("issuer"), value: <CopyValue value={data.issuer} /> },
                     {
                       id: "client-id",
-                      term: "Client ID",
+                      term: t("clientId"),
                       value: <CopyValue value={data.client_id} />,
                     },
-                    { id: "scopes", term: "Scopes", value: data.scopes.join(", ") || "—" },
+                    { id: "scopes", term: t("scopes"), value: data.scopes.join(", ") || "—" },
                   ]}
                 />
-                <p className="text-sm text-owl-muted">
-                  Register the exact callback URI in the provider’s OAuth client settings, then
-                  assign this provider to each application that should offer it.
-                </p>
+                <p className="text-sm text-owl-muted">{t("callbackHelp")}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
@@ -163,7 +166,7 @@ function ProviderRow({
                       setDecision({ action: "edit", initial: data });
                     }}
                   >
-                    Edit or preflight
+                    {t("editOrPreflight")}
                   </Button>
                   <Button
                     size="sm"
@@ -171,7 +174,7 @@ function ProviderRow({
                       setDecision({ action: "replace", initial: data });
                     }}
                   >
-                    Replace Secret
+                    {t("replaceSecret")}
                   </Button>
                   <Button
                     size="sm"
@@ -180,7 +183,7 @@ function ProviderRow({
                       setDecision({ action: "delete", initial: data });
                     }}
                   >
-                    Delete
+                    {t("delete")}
                   </Button>
                 </div>
                 {decision?.action === "edit" && (
@@ -200,10 +203,10 @@ function ProviderRow({
                 {decision?.action === "delete" && (
                   <DecisionDialog
                     decision={{
-                      title: "Delete provider?",
-                      label: "Delete provider",
+                      title: "deleteProviderQuestion",
+                      label: "deleteProvider",
                       destructive: true,
-                      description: "Applications can no longer use this provider after deletion.",
+                      description: "deleteProviderHelp",
                       action: async () => {
                         await write(
                           api.DELETE(providerPath, {

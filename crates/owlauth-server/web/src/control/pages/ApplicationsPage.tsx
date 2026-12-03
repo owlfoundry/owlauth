@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { formText } from "../components/formText";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -29,6 +30,7 @@ import {
 } from "../features/applications/ConfigurationFields";
 
 export function ApplicationsPage() {
+  const t = useControlT();
   const projectId = useRouteId("projectId");
   const apps = usePages(keys.resource(projectId, "applications"), (api, signal, cursor) =>
     read(
@@ -42,9 +44,9 @@ export function ApplicationsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Project"
-        title="Applications"
-        description="Configure application origins, redirect destinations, and authentication."
+        eyebrow={t("project")}
+        title={t("applications")}
+        description={t("applicationsHelp")}
         actions={
           <Button
             variant="primary"
@@ -52,22 +54,22 @@ export function ApplicationsPage() {
               setCreate(true);
             }}
           >
-            Create Application
+            {t("createApplication")}
           </Button>
         }
       />
       <Resource request={apps}>
         {apps.items.length === 0 ? (
-          <NoRows label="applications" />
+          <NoRows label={t("applicationRows")} />
         ) : (
           <DataTable<Schema<"Application">>
-            label="Applications"
+            label={t("applications")}
             rowKey={(app) => app.id}
             rows={apps.items}
             columns={[
               {
                 id: "name",
-                header: "Application",
+                header: t("application"),
                 rowHeader: true,
                 cell: (app) => (
                   <Link
@@ -80,23 +82,23 @@ export function ApplicationsPage() {
               },
               {
                 id: "public",
-                header: "Public ID",
+                header: t("publicId"),
                 cell: (app) => (
                   <CopyValue
                     value={app.public_id}
                     displayValue={truncateId(app.public_id)}
-                    label={`Copy public ID for ${app.name}`}
+                    label={t("copyNamedPublicId", { name: app.name })}
                   />
                 ),
               },
               {
                 id: "status",
-                header: "Status",
+                header: t("status"),
                 cell: (app) => <ResourceStatus value={app.status} />,
               },
               {
                 id: "created",
-                header: "Created",
+                header: t("created"),
                 cell: (app) => <Timestamp value={app.created_at} />,
               },
             ]}
@@ -123,13 +125,14 @@ function CreateApplication({
   readonly projectId: string;
   readonly onClose: () => void;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const nav = useNavigate();
   const command = useCommand();
   const [config, setConfig] = useState(emptyConfiguration);
   return (
     <SideSheet
-      title="Create Application"
+      title={t("createApplication")}
       open
       side="right"
       onClose={() => {
@@ -158,20 +161,20 @@ function CreateApplication({
             await queries.invalidateQueries({ queryKey: keys.project(projectId) });
             onClose();
             await nav(`${projectUrl(projectId)}/applications/${encodeURIComponent(app.id)}`);
-          }, "Application created");
+          }, "applicationCreated");
         }}
       >
-        <Field label="Name">
+        <Field label={t("name")}>
           {(props) => <Input {...props} name="name" required maxLength={128} />}
         </Field>
         <ApplicationFields value={config} onChange={setConfig} disabled={command.busy} />
         <CommandError error={command.error} />
         <div className="flex justify-end gap-3">
           <Button disabled={command.busy} onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" busy={command.busy}>
-            Create Application
+            {t("createApplication")}
           </Button>
         </div>
       </form>

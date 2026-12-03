@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { formText } from "../../components/formText";
 import { useRef, useState } from "react";
 
@@ -27,11 +28,12 @@ export function SmtpEditor({
   initial,
   onClose,
 }: FormProps & { readonly initial?: SmtpConfiguration }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const password = useRef<HTMLInputElement>(null);
   const command = useCommand();
   const [attempt] = useState(() => new IdempotencyAttempt());
-  const [validation, setValidation] = useState<string | null>(null);
+  const [invalidCredentials, setInvalidCredentials] = useState(false);
   const clear = () => {
     if (password.current !== null) password.current.value = "";
   };
@@ -45,7 +47,7 @@ export function SmtpEditor({
     <SideSheet
       open
       side="right"
-      title={initial === undefined ? "Create SMTP configuration" : "Edit SMTP configuration"}
+      title={initial === undefined ? t("createSmtpConfiguration") : t("editSmtpConfiguration")}
       onClose={close}
     >
       <form
@@ -61,12 +63,10 @@ export function SmtpEditor({
             (username === "" && secret !== "") ||
             (username !== "" && username !== initial?.username && secret === "")
           ) {
-            setValidation(
-              "Enter both a username and a password for new SMTP credentials, or leave both blank for unauthenticated SMTP.",
-            );
+            setInvalidCredentials(true);
             return;
           }
-          setValidation(null);
+          setInvalidCredentials(false);
           const body: SmtpInput = {
             name: text("name"),
             host: text("host"),
@@ -81,25 +81,22 @@ export function SmtpEditor({
             await smtpApi(api, projectId).save(body, attempt, initial?.id);
             await queries.invalidateQueries({ queryKey: smtpKey(projectId) });
             onClose();
-          }, "SMTP configuration saved as draft");
+          }, "smtpDraftSaved");
         }}
       >
         {initial?.status === "active" && (
-          <InlineAlert tone="warning">
-            Editing returns this configuration to draft. Test and activate it again before relying
-            on it for email delivery.
-          </InlineAlert>
+          <InlineAlert tone="warning">{t("editSmtpWarning")}</InlineAlert>
         )}
-        <Field label="Name">
+        <Field label={t("name")}>
           {(field) => <Input {...field} name="name" required defaultValue={initial?.name} />}
         </Field>
-        <Field label="SMTP host">
+        <Field label={t("smtpHost")}>
           {(field) => (
             <Input {...field} name="host" required defaultValue={initial?.host} maxLength={253} />
           )}
         </Field>
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Port">
+          <Field label={t("port")}>
             {(field) => (
               <Input
                 {...field}
@@ -112,16 +109,16 @@ export function SmtpEditor({
               />
             )}
           </Field>
-          <Field label="TLS mode">
+          <Field label={t("tlsMode")}>
             {(field) => (
               <Select {...field} name="tls" defaultValue={initial?.tls_mode ?? "implicit_tls"}>
-                <option value="implicit_tls">Implicit TLS</option>
+                <option value="implicit_tls">{t("implicitTls")}</option>
                 <option value="starttls">STARTTLS</option>
               </Select>
             )}
           </Field>
         </div>
-        <Field label="Sender address">
+        <Field label={t("senderAddress")}>
           {(field) => (
             <Input
               {...field}
@@ -132,7 +129,7 @@ export function SmtpEditor({
             />
           )}
         </Field>
-        <Field label="Username" optional>
+        <Field label={t("username")} optional>
           {(field) => (
             <Input
               {...field}
@@ -142,20 +139,16 @@ export function SmtpEditor({
             />
           )}
         </Field>
-        <Field
-          label="SMTP password"
-          optional
-          description="Leave blank to keep the stored password when the username is unchanged. Clearing the username removes SMTP authentication."
-        >
+        <Field label={t("smtpPassword")} optional description={t("smtpPasswordHelp")}>
           {(field) => <PasswordInput {...field} ref={password} autoComplete="new-password" />}
         </Field>
-        <CommandError error={validation ?? command.error} />
+        <CommandError error={invalidCredentials ? "smtpCredentialsValidation" : command.error} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={close}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button variant="primary" type="submit" busy={command.busy}>
-            Save configuration
+            {t("saveConfiguration")}
           </Button>
         </div>
       </form>
@@ -168,11 +161,12 @@ export function SmtpTestDialog({
   config,
   onClose,
 }: FormProps & { readonly config: SmtpConfiguration }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const command = useCommand();
   const [status, setStatus] = useState<SmtpConfiguration["last_test_status"]>(null);
   return (
-    <ModalDialog open title="Send a test email" dismissible={!command.busy} onClose={onClose}>
+    <ModalDialog open title={t("sendTestEmail")} dismissible={!command.busy} onClose={onClose}>
       <form
         className="grid gap-4"
         onSubmit={(event) => {
@@ -186,21 +180,21 @@ export function SmtpTestDialog({
           });
         }}
       >
-        <Field label="Recipient">
+        <Field label={t("recipient")}>
           {(field) => <Input {...field} name="recipient" type="email" required />}
         </Field>
         {status != null && (
-          <InlineAlert tone={status === "succeeded" ? "success" : "danger"} title="Test result">
+          <InlineAlert tone={status === "succeeded" ? "success" : "danger"} title={t("testResult")}>
             <ResourceStatus value={status} />
           </InlineAlert>
         )}
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={onClose}>
-            Close
+            {t("close")}
           </Button>
           <Button variant="primary" busy={command.busy} type="submit">
-            Send test
+            {t("sendTest")}
           </Button>
         </div>
       </form>

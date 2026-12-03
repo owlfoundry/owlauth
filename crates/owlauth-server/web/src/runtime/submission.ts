@@ -1,17 +1,20 @@
 import { useRef, useState } from "react";
 
-import { requestMessage } from "./client";
+import { runtimeErrorKey } from "./errors";
+import { useRuntimeT } from "./i18n";
+import type { RuntimeMessageKey } from "./i18n";
 
 /** Keep the current view mounted on failure and prevent overlapping commands from it. */
 export function useSubmission() {
+  const t = useRuntimeT();
   const lock = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<RuntimeMessageKey | null>(null);
 
   function submit(
     name: string,
     action: () => Promise<void>,
-    message: string | ((cause: unknown) => string),
+    message: RuntimeMessageKey | ((cause: unknown) => RuntimeMessageKey),
   ) {
     if (lock.current) return;
     lock.current = true;
@@ -21,7 +24,7 @@ export function useSubmission() {
       try {
         await action();
       } catch (cause) {
-        setError(typeof message === "string" ? requestMessage(cause, message) : message(cause));
+        setError(typeof message === "string" ? runtimeErrorKey(cause, message) : message(cause));
       } finally {
         lock.current = false;
         setPending(null);
@@ -31,7 +34,7 @@ export function useSubmission() {
 
   return {
     pending,
-    error,
+    error: error === null ? null : t(error),
     submit,
     clearError: () => {
       setError(null);

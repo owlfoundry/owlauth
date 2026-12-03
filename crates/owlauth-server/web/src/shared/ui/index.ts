@@ -13,7 +13,8 @@ export {
   Switch,
   Textarea,
 } from "./Field";
-export { formatDuration, truncateId } from "./format";
+export { truncateId } from "./format";
+export { LanguageSwitcher } from "./LanguageSwitcher";
 export {
   DataTable,
   EmptyState,

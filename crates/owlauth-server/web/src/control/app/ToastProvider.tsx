@@ -2,15 +2,17 @@ import { createContext, useCallback, useContext, useState } from "react";
 import type { ReactNode } from "react";
 
 import { ToastViewport } from "../../shared/ui";
-import type { Toast } from "../../shared/ui";
+import { useControlT } from "../i18n";
+import type { ControlMessageKey } from "../i18n";
 
-const Context = createContext<(title: string) => void>(() => undefined);
+const Context = createContext<(message: ControlMessageKey) => void>(() => undefined);
 
 export function ToastProvider({ children }: { readonly children: ReactNode }) {
-  const [toasts, setToasts] = useState<readonly Toast[]>([]);
-  const announce = useCallback((title: string) => {
+  const t = useControlT();
+  const [toasts, setToasts] = useState<readonly { id: string; message: ControlMessageKey }[]>([]);
+  const announce = useCallback((message: ControlMessageKey) => {
     const id = crypto.randomUUID();
-    setToasts((previous) => [...previous.slice(-3), { id, title, tone: "success" }]);
+    setToasts((previous) => [...previous.slice(-3), { id, message }]);
   }, []);
   const dismiss = useCallback((id: string) => {
     setToasts((previous) => previous.filter((toast) => toast.id !== id));
@@ -18,7 +20,10 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
   return (
     <Context.Provider value={announce}>
       {children}
-      <ToastViewport toasts={toasts} onDismiss={dismiss} />
+      <ToastViewport
+        toasts={toasts.map(({ id, message }) => ({ id, title: t(message), tone: "success" }))}
+        onDismiss={dismiss}
+      />
     </Context.Provider>
   );
 }

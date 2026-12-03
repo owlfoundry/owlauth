@@ -1,11 +1,14 @@
+import type { ControlMessageKey } from "../i18n";
+import { useControlT } from "../i18n";
 import { Link, useLocation } from "react-router";
 
 import { tabBarClassName, tabItemClassName } from "../../shared/ui";
 
 export function useRouteTabs<Id extends string>(
-  tabs: readonly { readonly id: Id; readonly label: string }[],
+  tabs: readonly { readonly id: Id; readonly label: ControlMessageKey }[],
   fallback: Id,
 ) {
+  const t = useControlT();
   const location = useLocation();
   const search = new URLSearchParams(location.search);
   const requested = search.get("tab");
@@ -13,7 +16,7 @@ export function useRouteTabs<Id extends string>(
   return {
     active,
     bar: (
-      <nav aria-label="Details" className={tabBarClassName}>
+      <nav aria-label={t("details")} className={tabBarClassName}>
         {tabs.map(({ id, label }) => {
           const params = new URLSearchParams(location.search);
           params.set("tab", id);
@@ -24,7 +27,7 @@ export function useRouteTabs<Id extends string>(
               aria-current={id === active ? "page" : undefined}
               className={tabItemClassName(id === active)}
             >
-              {label}
+              {t(label)}
             </Link>
           );
         })}

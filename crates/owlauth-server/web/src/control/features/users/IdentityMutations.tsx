@@ -1,3 +1,5 @@
+import { useControlT } from "../../i18n";
+import type { ControlMessageKey, ControlT } from "../../i18n";
 import { formText } from "../../components/formText";
 import { useState } from "react";
 
@@ -14,13 +16,8 @@ import {
   SpecList,
   Timestamp,
 } from "../../../shared/ui";
-import {
-  ControlRequestError,
-  IdempotencyAttempt,
-  OneTimeAttempt,
-  read,
-  write,
-} from "../../api/client";
+import { IdempotencyAttempt, OneTimeAttempt, read, write } from "../../api/client";
+import { ControlRequestError } from "../../api/errors";
 import type { Schema } from "../../api/client";
 import { intentPath, intentsPath, projectParams } from "../../api/paths";
 import { cursorQuery, keys, usePages, useRead } from "../../api/queries";
@@ -33,17 +30,27 @@ import type { UserScope } from "./UserRecords";
 
 type Intent = Schema<"IdentityMutationIntent">;
 
-function confirmationSummary(intent: Intent): string {
+const mutationKinds = {
+  link: "mutationLink",
+  unlink: "mutationUnlink",
+  merge: "mutationMerge",
+} as const satisfies Record<Intent["kind"], ControlMessageKey>;
+
+function confirmationSummary(t: ControlT, intent: Intent): string {
   switch (intent.kind) {
     case "link":
-      return `Link a verified identity to user ${intent.user_id}.`;
+      return t("linkIdentitySummary", { userId: intent.user_id });
     case "unlink":
-      return `Unlink identity ${intent.identity_id ?? "—"} from user ${intent.user_id}.`;
+      return t("unlinkIdentitySummary", {
+        identityId: intent.identity_id ?? "—",
+        userId: intent.user_id,
+      });
     case "merge":
-      return `Merge user ${intent.other_user_id ?? "—"} into user ${intent.user_id}.`;
+      return t("mergeUserSummary", { source: intent.other_user_id ?? "—", target: intent.user_id });
   }
 }
 export function IdentityMutations(scope: UserScope) {
+  const t = useControlT();
   const { projectId, userId } = scope;
   const { api, queries } = useUnlocked();
   const params = projectParams(projectId);
@@ -70,8 +77,8 @@ export function IdentityMutations(scope: UserScope) {
   const [creationAttempt] = useState(() => new OneTimeAttempt());
   return (
     <Section
-      title="Identity mutations"
-      description="The user completes proof in Hosted Authentication before the operator confirms an identity change."
+      title={t("identityMutations")}
+      description={t("identityMutationHelp")}
       actions={
         <Button
           variant="primary"
@@ -79,22 +86,22 @@ export function IdentityMutations(scope: UserScope) {
             setCreate(true);
           }}
         >
-          Create intent
+          {t("createIntent")}
         </Button>
       }
     >
       <Resource request={list}>
         {list.items.length === 0 ? (
-          <NoRows label="identity mutation intents" />
+          <NoRows label={t("identityIntentRows")} />
         ) : (
           <DataTable<Intent>
-            label="Identity mutation intents"
+            label={t("identityIntents")}
             rows={list.items}
             rowKey={(intent) => intent.id}
             columns={[
               {
                 id: "kind",
-                header: "Kind",
+                header: t("kind"),
                 rowHeader: true,
                 cell: (intent) => (
                   <Button
@@ -104,28 +111,28 @@ export function IdentityMutations(scope: UserScope) {
                       setInspect(intent.id);
                     }}
                   >
-                    {intent.kind}
+                    {t(mutationKinds[intent.kind])}
                   </Button>
                 ),
               },
               {
                 id: "status",
-                header: "Status",
+                header: t("status"),
                 cell: (intent) => <ResourceStatus value={intent.status} />,
               },
               {
                 id: "ready",
-                header: "Hosted ready",
+                header: t("hostedReady"),
                 cell: (intent) => <Timestamp value={intent.ready_at} />,
               },
               {
                 id: "expires",
-                header: "Expires",
+                header: t("expires"),
                 cell: (intent) => <Timestamp value={intent.expires_at} />,
               },
               {
                 id: "actions",
-                header: "Actions",
+                header: t("actions"),
                 cell: (intent) =>
                   intent.status === "pending" && (
                     <div className="flex flex-wrap gap-1">
@@ -135,7 +142,7 @@ export function IdentityMutations(scope: UserScope) {
                           setDecision({ intent, action: "cancel" });
                         }}
                       >
-                        Cancel
+                        {t("cancel")}
                       </Button>
                       <Button
                         size="sm"
@@ -147,7 +154,7 @@ export function IdentityMutations(scope: UserScope) {
                           setDecision({ intent, action: "confirm" });
                         }}
                       >
-                        Control Confirm
+                        {t("controlConfirm")}
                       </Button>
                     </div>
                   ),
@@ -164,7 +171,7 @@ export function IdentityMutations(scope: UserScope) {
               void list.refetch();
             }}
           >
-            Refresh intents
+            {t("refreshIntents")}
           </Button>
         </div>
       </Resource>
@@ -179,11 +186,10 @@ export function IdentityMutations(scope: UserScope) {
             setCreate(false);
             reveal.show(
               {
-                title: "Copy the Hosted proof link",
-                acknowledgement: "I have saved this proof link securely",
-                label: "Hosted URL",
-                description:
-                  "This URL is shown once. Share it securely with the intended user. It does not complete the identity change.",
+                title: "copyHostedProofLink",
+                acknowledgement: "acknowledgeHostedLink",
+                label: "hostedUrl",
+                description: "hostedLinkHelp",
               },
               url,
             );
@@ -204,15 +210,13 @@ export function IdentityMutations(scope: UserScope) {
         <DecisionDialog
           decision={{
             title:
-              decision.action === "confirm"
-                ? "Confirm identity mutation?"
-                : "Cancel identity mutation?",
-            label: decision.action === "confirm" ? "Confirm mutation" : "Cancel intent",
+              decision.action === "confirm" ? "confirmMutationQuestion" : "cancelMutationQuestion",
+            label: decision.action === "confirm" ? "confirmMutation" : "cancelIntent",
             destructive: true,
-            description:
+            description: (t) =>
               decision.action === "confirm"
-                ? confirmationSummary(decision.intent)
-                : "The existing proof link will no longer be usable.",
+                ? confirmationSummary(t, decision.intent)
+                : t("cancelIntentHelp"),
             action: async () => {
               try {
                 await write(
@@ -247,27 +251,28 @@ function IntentDetails({
   readonly id: string;
   readonly onClose: () => void;
 }) {
+  const t = useControlT();
   const detail = useRead(keys.resource(projectId, "identity-intent", id), (api, signal) =>
     read(
       api.GET(intentPath, { signal, params: { path: { project_id: projectId, intent_id: id } } }),
     ),
   );
   return (
-    <ModalDialog open title="Identity mutation details" onClose={onClose}>
+    <ModalDialog open title={t("identityMutationDetails")} onClose={onClose}>
       <Resource request={detail}>
         {detail.data && (
           <SpecList
             rows={[
-              { id: "id", term: "Intent ID", value: <CopyValue value={detail.data.id} /> },
-              { id: "kind", term: "Kind", value: detail.data.kind },
+              { id: "id", term: t("intentId"), value: <CopyValue value={detail.data.id} /> },
+              { id: "kind", term: t("kind"), value: t(mutationKinds[detail.data.kind]) },
               {
                 id: "status",
-                term: "Status",
+                term: t("status"),
                 value: <ResourceStatus value={detail.data.status} />,
               },
-              { id: "user", term: "User ID", value: detail.data.user_id },
-              { id: "other", term: "Other user ID", value: detail.data.other_user_id ?? "—" },
-              { id: "identity", term: "Identity ID", value: detail.data.identity_id ?? "—" },
+              { id: "user", term: t("userId"), value: detail.data.user_id },
+              { id: "other", term: t("otherUserId"), value: detail.data.other_user_id ?? "—" },
+              { id: "identity", term: t("identityId"), value: detail.data.identity_id ?? "—" },
             ]}
           />
         )}
@@ -287,6 +292,7 @@ function CreateIntent({
   readonly onClose: () => void;
   readonly onCreated: (url: string) => void;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const identities = useIdentities({ projectId, userId });
   const [kind, setKind] = useState<Schema<"MutationKind">>("link");
@@ -294,7 +300,7 @@ function CreateIntent({
   return (
     <ModalDialog
       open
-      title="Create identity mutation intent"
+      title={t("createMutationIntent")}
       dismissible={!command.busy}
       onClose={onClose}
     >
@@ -328,7 +334,7 @@ function CreateIntent({
           });
         }}
       >
-        <Field label="Mutation kind">
+        <Field label={t("mutationKind")}>
           {(field) => (
             <Select
               {...field}
@@ -338,21 +344,26 @@ function CreateIntent({
                 if (value === "link" || value === "unlink" || value === "merge") setKind(value);
               }}
             >
-              <option value="link">Link an identity</option>
-              <option value="unlink">Unlink an identity</option>
-              <option value="merge">Merge users</option>
+              <option value="link">{t("linkIdentity")}</option>
+              <option value="unlink">{t("unlinkIdentity")}</option>
+              <option value="merge">{t("mergeUsers")}</option>
             </Select>
           )}
         </Field>
         {kind === "unlink" && (
           <Resource request={identities}>
-            <Field label="Identity to unlink">
+            <Field label={t("identityToUnlink")}>
               {(field) => (
                 <Select {...field} name="identity" required defaultValue="">
-                  <option value="">Select an identity</option>
+                  <option value="">{t("selectIdentity")}</option>
                   {identities.items.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.kind}: {item.subject}
+                      {item.kind === "email"
+                        ? t("emailKind")
+                        : item.kind === "oidc"
+                          ? "OpenID Connect"
+                          : "GitHub"}
+                      : {item.subject}
                     </option>
                   ))}
                 </Select>
@@ -362,23 +373,18 @@ function CreateIntent({
           </Resource>
         )}
         {kind === "merge" && (
-          <Field
-            label="Other user ID"
-            description="The current user is retained. The other user will be merged into this user after proof and confirmation."
-          >
+          <Field label={t("otherUserId")} description={t("mergeUserHelp")}>
             {(field) => <Input {...field} name="other" required autoComplete="off" />}
           </Field>
         )}
-        <InlineAlert>
-          The intent starts pending. Creating it does not change a user, identity, or session.
-        </InlineAlert>
+        <InlineAlert>{t("intentPendingHelp")}</InlineAlert>
         <OneTimeCommandError error={command.error} attempt={attempt} onReset={command.clearError} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" busy={command.busy}>
-            Create intent
+            {t("createIntent")}
           </Button>
         </div>
       </form>

@@ -1,13 +1,16 @@
+import { useRuntimeT } from "../i18n";
 import { useState } from "react";
 
 import { Button, InlineAlert } from "../../shared/ui";
 import type { MagicBootstrap } from "../bootstrap";
-import { confirmEmailMagic, hasHttpStatus } from "../client";
+import { confirmEmailMagic } from "../client";
+import { hasHttpStatus, runtimeErrorKey } from "../errors";
 import { HostedShell } from "../components/HostedShell";
 import { TerminalView } from "../components/TerminalView";
 import { useSubmission } from "../submission";
 
 export function EmailMagicFlow({ data }: { readonly data: MagicBootstrap }) {
+  const t = useRuntimeT();
   const { mutation, project_name, transferToken } = data;
   const submission = useSubmission();
   const [continuing, setContinuing] = useState(false);
@@ -16,20 +19,16 @@ export function EmailMagicFlow({ data }: { readonly data: MagicBootstrap }) {
     return (
       <TerminalView
         projectName={project_name}
-        title="This email link is incomplete"
-        message="Open the latest link from your email again. If it still doesn’t work, return to the original page and request a new link."
+        title={t("incompleteLink")}
+        message={t("incompleteLinkHelp")}
       />
     );
   }
   return (
     <HostedShell
       projectName={project_name}
-      title={mutation ? "Confirm email verification" : "Confirm email sign-in"}
-      subtitle={
-        mutation
-          ? "Confirm this email address for the identity request you started."
-          : "Confirm that you want to use this email address to sign in."
-      }
+      title={mutation ? t("confirmEmailVerification") : t("confirmEmailSignIn")}
+      subtitle={mutation ? t("confirmMutationHelp") : t("confirmSignInHelp")}
     >
       <div className="grid gap-3">
         {submission.error !== null && <InlineAlert tone="danger">{submission.error}</InlineAlert>}
@@ -46,12 +45,12 @@ export function EmailMagicFlow({ data }: { readonly data: MagicBootstrap }) {
               },
               (cause) =>
                 hasHttpStatus(cause, 401, 404, 410)
-                  ? "This link is invalid or expired. Open the latest email or request a new link."
-                  : "We couldn’t confirm this email link. Try reopening the latest link from your email.",
+                  ? "linkExpired"
+                  : runtimeErrorKey(cause, "confirmLinkError"),
             );
           }}
         >
-          {mutation ? "Confirm email address" : "Continue sign-in"}
+          {mutation ? t("confirmAddress") : t("continueSignIn")}
         </Button>
       </div>
     </HostedShell>

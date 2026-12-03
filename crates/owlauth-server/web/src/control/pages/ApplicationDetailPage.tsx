@@ -9,13 +9,15 @@ import { useRouteTabs } from "../components/RouteTabs";
 import { ApplicationAuthentication } from "../features/applications/ApplicationAuthentication";
 import { ApplicationConfiguration } from "../features/applications/ApplicationConfiguration";
 import { WebhooksPanel } from "../features/webhooks/WebhooksPanel";
+import { useControlT } from "../i18n";
 
 const tabs = [
-  { id: "configuration", label: "Configuration" },
-  { id: "authentication", label: "Authentication" },
-  { id: "webhooks", label: "Webhooks" },
+  { id: "configuration", label: "configuration" },
+  { id: "authentication", label: "authentication" },
+  { id: "webhooks", label: "webhooks" },
 ] as const;
 export function ApplicationDetailPage() {
+  const t = useControlT();
   const projectId = useRouteId("projectId");
   const applicationId = useRouteId("applicationId");
   const { system } = useUnlocked();
@@ -35,8 +37,8 @@ export function ApplicationDetailPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Application"
-        title={app.data?.name ?? "Application details"}
+        eyebrow={t("application")}
+        title={app.data?.name ?? t("applicationDetails")}
         status={app.data && <ResourceStatus value={app.data.status} />}
       />
       <Resource request={app}>

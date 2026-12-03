@@ -1,3 +1,5 @@
+import { useControlT } from "../i18n";
+import { ArrowRight } from "lucide-react";
 import { Link } from "react-router";
 
 import { CopyValue, MetricCard, PageHeader, Section, SpecList, Timestamp } from "../../shared/ui";
@@ -10,6 +12,7 @@ import { useRouteId } from "../app/useRouteIds";
 import { Resource, ResourceStatus } from "../components/Resources";
 
 export function ProjectOverviewPage() {
+  const t = useControlT();
   const id = useRouteId("projectId");
   const { system } = useUnlocked();
   const overview = useRead(keys.resource(id, "overview"), (api, signal) =>
@@ -19,9 +22,9 @@ export function ProjectOverviewPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Project"
-        title={data?.project.name ?? "Overview"}
-        description="Project identity and resource inventory."
+        eyebrow={t("project")}
+        title={data?.project.name ?? t("overview")}
+        description={t("projectOverviewHelp")}
         status={data && <ResourceStatus value={data.project.status} />}
       />
       <Resource request={overview}>
@@ -30,53 +33,69 @@ export function ProjectOverviewPage() {
             <div className="grid gap-3 sm:grid-cols-3">
               {(
                 [
-                  ["Applications", "applications", "applications", data.application_count],
-                  ["Providers", "providers", "authentication/providers", data.provider_count],
-                  ["Users", "users", "users", data.user_count],
+                  [
+                    "applications",
+                    "applications",
+                    "applications",
+                    data.application_count,
+                    "manageApplications",
+                  ],
+                  [
+                    "providers",
+                    "providers",
+                    "authentication/providers",
+                    data.provider_count,
+                    "manageProviders",
+                  ],
+                  ["users", "users", "users", data.user_count, "manageUsers"],
                 ] as const
-              ).map(([label, capability, path, count]) => (
+              ).map(([label, capability, path, count, action]) => (
                 <MetricCard
                   key={path}
-                  label={label}
+                  label={t(label)}
                   value={count}
                   detail={
                     system.capabilities.includes(capability) && (
-                      <Link className="text-owl-accent underline" to={`${projectUrl(id)}/${path}`}>
-                        Manage {label.toLowerCase()}
+                      <Link
+                        className="inline-flex items-center gap-1 font-medium text-owl-accent hover:underline"
+                        to={`${projectUrl(id)}/${path}`}
+                      >
+                        {t(action)}
+                        <ArrowRight size={13} aria-hidden="true" />
                       </Link>
                     )
                   }
                 />
               ))}
             </div>
-            <Section title="Project identity">
+            <Section title={t("projectIdentity")}>
               <SpecList
                 rows={[
-                  { id: "name", term: "Name", value: data.project.name },
+                  { id: "name", term: t("name"), value: data.project.name },
                   {
                     id: "public",
-                    term: "Public ID",
-                    value: <CopyValue value={data.project.public_id} label="Copy public ID" />,
+                    term: t("publicId"),
+                    value: <CopyValue value={data.project.public_id} label={t("copyPublicId")} />,
                   },
                   {
                     id: "internal",
-                    term: "Internal UUID",
-                    value: <CopyValue value={id} label="Copy internal ID" />,
+                    term: t("internalUuid"),
+                    value: <CopyValue value={id} label={t("copyInternalId")} />,
                   },
                   {
                     id: "status",
-                    term: "Status",
+                    term: t("status"),
                     value: <ResourceStatus value={data.project.status} />,
                   },
-                  { id: "owner", term: "Belongs to", value: data.project.belongs_to ?? "—" },
+                  { id: "owner", term: t("belongsTo"), value: data.project.belongs_to ?? "—" },
                   {
                     id: "created",
-                    term: "Created",
+                    term: t("created"),
                     value: <Timestamp value={data.project.created_at} />,
                   },
                   {
                     id: "updated",
-                    term: "Updated",
+                    term: t("updated"),
                     value: <Timestamp value={data.project.updated_at} />,
                   },
                 ]}

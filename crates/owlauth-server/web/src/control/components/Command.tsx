@@ -1,7 +1,11 @@
+import { useControlT } from "../i18n";
 import { useRef, useState } from "react";
 
 import { Button, InlineAlert, ModalDialog } from "../../shared/ui";
-import { describeError } from "../api/client";
+import { useSharedT } from "../../shared/i18n";
+import { splitMessage } from "../../shared/i18n/messages";
+import { controlErrorKey } from "../api/errors";
+import type { ControlMessageKey, ControlT } from "../i18n";
 import type { OneTimeAttempt } from "../api/client";
 import { useToast } from "../app/ToastProvider";
 
@@ -9,9 +13,9 @@ import { useToast } from "../app/ToastProvider";
 export function useCommand() {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ControlMessageKey | null>(null);
   const toast = useToast();
-  async function run(action: () => Promise<void>, success?: string) {
+  async function run(action: () => Promise<void>, success?: ControlMessageKey) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -20,7 +24,7 @@ export function useCommand() {
       await action();
       if (success !== undefined) toast(success);
     } catch (cause) {
-      setError(describeError(cause));
+      setError(controlErrorKey(cause));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -36,8 +40,9 @@ export function useCommand() {
   };
 }
 
-export function CommandError({ error }: { readonly error: string | null }) {
-  return error === null ? null : <InlineAlert tone="danger">{error}</InlineAlert>;
+export function CommandError({ error }: { readonly error: ControlMessageKey | null }) {
+  const t = useControlT();
+  return error === null ? null : <InlineAlert tone="danger">{t(error)}</InlineAlert>;
 }
 
 export function OneTimeCommandError({
@@ -45,10 +50,11 @@ export function OneTimeCommandError({
   attempt,
   onReset,
 }: {
-  readonly error: string | null;
+  readonly error: ControlMessageKey | null;
   readonly attempt: OneTimeAttempt;
   readonly onReset: () => void;
 }) {
+  const t = useControlT();
   return (
     <>
       <CommandError error={error} />
@@ -60,17 +66,23 @@ export function OneTimeCommandError({
             onReset();
           }}
         >
-          I checked the resource list; start a new attempt
+          {t("startNewAttempt")}
         </Button>
       )}
     </>
   );
 }
 
+type DecisionMessage = ControlMessageKey | ((t: ControlT) => string);
+
+function renderMessage(t: ControlT, message: DecisionMessage): string {
+  return typeof message === "function" ? message(t) : t(message);
+}
+
 export interface Decision {
-  readonly title: string;
-  readonly description?: string;
-  readonly label: string;
+  readonly title: DecisionMessage;
+  readonly description?: DecisionMessage;
+  readonly label: ControlMessageKey;
   readonly destructive?: boolean;
   readonly exact?: string;
   readonly action: () => Promise<void>;
@@ -83,19 +95,24 @@ export function DecisionDialog({
   readonly decision: Decision;
   readonly onClose: () => void;
 }) {
+  const t = useControlT();
+  const shared = useSharedT();
+  const [before, after] = splitMessage(shared("exactConfirmation"), "value");
   const command = useCommand();
   const [typed, setTyped] = useState("");
   return (
     <ModalDialog
       open
-      title={decision.title}
-      description={decision.description}
+      title={renderMessage(t, decision.title)}
+      description={
+        decision.description === undefined ? undefined : renderMessage(t, decision.description)
+      }
       dismissible={!command.busy}
       onClose={onClose}
       actions={
         <>
           <Button disabled={command.busy} onClick={onClose}>
-            Cancel
+            {shared("cancel")}
           </Button>
           <Button
             variant={decision.destructive ? "danger" : "primary"}
@@ -108,14 +125,16 @@ export function DecisionDialog({
               });
             }}
           >
-            {decision.label}
+            {t(decision.label)}
           </Button>
         </>
       }
     >
       {decision.exact !== undefined && (
         <label className="mb-3 grid gap-2 text-sm">
-          Type <code className="font-mono">{decision.exact}</code> exactly to continue.
+          {before}
+          <code className="font-mono">{decision.exact}</code>
+          {after}
           <input
             className="rounded border border-owl-border-strong px-3 py-2"
             value={typed}

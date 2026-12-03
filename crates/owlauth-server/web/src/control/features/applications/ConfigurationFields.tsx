@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { Checkbox, StringListField } from "../../../shared/ui";
 import type { Schema } from "../../api/client";
 
@@ -12,10 +13,10 @@ export const emptyConfiguration: ConfigurationFields = {
 };
 
 const projectionFields = [
-  ["display_name", "Display name"],
-  ["picture_url", "Picture URL"],
-  ["locale", "Locale"],
-  ["verified_email", "Verified email"],
+  ["display_name", "displayName"],
+  ["picture_url", "pictureUrl"],
+  ["locale", "locale"],
+  ["verified_email", "verifiedEmail"],
 ] as const;
 
 export function ApplicationFields({
@@ -27,27 +28,28 @@ export function ApplicationFields({
   readonly onChange: (value: ConfigurationFields) => void;
   readonly disabled?: boolean;
 }) {
+  const t = useControlT();
   return (
     <fieldset className="grid gap-4" disabled={disabled}>
       <StringListField
-        label="Allowed origins"
-        itemLabel="Origin"
+        label={t("allowedOrigins")}
+        itemLabel={t("origin")}
         value={value.allowed_origins}
         onChange={(items) => {
           onChange({ ...value, allowed_origins: items });
         }}
       />
       <StringListField
-        label="Redirect URIs"
-        itemLabel="Redirect URI"
-        description="Register exact destinations. Wildcards are not supported."
+        label={t("redirectUris")}
+        itemLabel={t("redirectUri")}
+        description={t("redirectUriHelp")}
         value={value.redirect_uris}
         onChange={(items) => {
           onChange({ ...value, redirect_uris: items });
         }}
       />
       <fieldset className="grid gap-2">
-        <legend className="mb-2 text-sm font-semibold">Projection fields</legend>
+        <legend className="mb-2 text-sm font-semibold">{t("projectionFields")}</legend>
         {projectionFields.map(([field, label]) => (
           <label className="flex items-center gap-2 text-sm" key={field}>
             <Checkbox
@@ -59,7 +61,7 @@ export function ApplicationFields({
                 onChange({ ...value, projection_fields: fields });
               }}
             />
-            {label}
+            {t(label)}
           </label>
         ))}
       </fieldset>

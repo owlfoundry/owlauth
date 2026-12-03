@@ -8,12 +8,12 @@
     "src": "../../../node_modules/.pnpm/@fontsource-variable+jetbrains-mono@5.3.0/node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"
   },
   "src/runtime/main.tsx": {
-    "file": "assets/runtime-C8ALT46l.js",
+    "file": "assets/runtime-BELmLhR1.js",
     "name": "main",
     "src": "src/runtime/main.tsx",
     "isEntry": true,
     "css": [
-      "assets/runtime-YdCQaosB.css"
+      "assets/runtime-BD9r3E6a.css"
     ],
     "assets": [
       "assets/runtime-Dx4kXJAl.woff2",

@@ -1,3 +1,4 @@
+import { useSharedT } from "../i18n";
 import { useId } from "react";
 import type { ComponentPropsWithRef, ReactNode } from "react";
 
@@ -17,6 +18,7 @@ interface FieldProps {
 }
 
 export function Field({ id, label, optional = false, description, error, children }: FieldProps) {
+  const t = useSharedT();
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const descriptionId = description == null ? undefined : `${controlId}-description`;
@@ -27,7 +29,7 @@ export function Field({ id, label, optional = false, description, error, childre
     <div className="grid min-w-0 gap-1.5">
       <label htmlFor={controlId} className="text-sm font-semibold text-owl-ink">
         {label}
-        {optional && <span className="ml-2 font-normal text-owl-muted">Optional</span>}
+        {optional && <span className="ml-2 font-normal text-owl-muted">{t("optional")}</span>}
       </label>
       {children({
         id: controlId,
@@ -54,7 +56,7 @@ type NativeControl<Tag extends "input" | "select" | "textarea" | "button"> = Omi
 >;
 
 const controlClass =
-  "min-h-10 w-full rounded-md border border-owl-border-strong bg-owl-surface px-3 py-2 text-sm text-owl-ink placeholder:text-owl-subtle disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-owl-danger";
+  "min-h-10 w-full rounded-md border border-owl-border-strong/80 bg-owl-surface px-3 py-2 text-sm text-owl-ink shadow-[0_1px_2px_rgb(19_32_28/0.04)] transition-colors placeholder:text-owl-subtle hover:border-owl-border-strong focus:border-owl-accent focus:outline-none focus:ring-2 focus:ring-owl-accent/20 disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-owl-danger";
 
 export function Input({ className, ...props }: NativeControl<"input">) {
   return <input {...props} className={`${controlClass} ${className ?? ""}`} />;
@@ -80,7 +82,7 @@ export function Checkbox({ className, ...props }: Omit<NativeControl<"input">, "
     <input
       {...props}
       type="checkbox"
-      className={`size-6 shrink-0 align-middle accent-owl-accent disabled:cursor-not-allowed ${className ?? ""}`}
+      className={`size-4 shrink-0 rounded-[3px] align-middle accent-owl-accent disabled:cursor-not-allowed ${className ?? ""}`}
     />
   );
 }
@@ -120,18 +122,19 @@ interface FormError {
 
 export function FormErrorSummary({
   errors,
-  title = "Review the following errors",
+  title,
 }: {
   readonly errors: readonly FormError[];
   readonly title?: string;
 }) {
+  const t = useSharedT();
   if (errors.length === 0) return null;
   return (
     <div
       role="alert"
       className="rounded-md border border-owl-danger-border bg-owl-danger-soft p-3 text-sm text-owl-danger"
     >
-      <p className="font-semibold">{title}</p>
+      <p className="font-semibold">{title ?? t("formErrors")}</p>
       <ul className="mt-1 list-disc space-y-1 pl-5">
         {errors.map(({ message, fieldId }) => (
           <li key={`${fieldId ?? "form"}:${message}`}>

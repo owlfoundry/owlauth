@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
 
 import type { Schema } from "../api/client";
+import { ControlRoot } from "./ControlRoot";
 import { controlRoutes } from "./router";
 
 const time = "2026-01-01T12:00:00Z";
@@ -91,7 +92,9 @@ function mount(path: string, handle: Handle) {
   });
   render(
     <StrictMode>
-      <RouterProvider router={router} />
+      <ControlRoot>
+        <RouterProvider router={router} />
+      </ControlRoot>
     </StrictMode>,
   );
   return { router, fetcher };
@@ -355,7 +358,7 @@ it("reveals the Server Key once and clears even a retained DOM reference after a
   const form = await open();
   submit(form, "Backend");
   expect(await within(form).findByRole("alert")).toHaveTextContent(
-    "The Control request could not be completed.",
+    "The Control service is temporarily unavailable. Try again later.",
   );
   fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
   const reopened = await open();
@@ -481,3 +484,83 @@ it.each([new Event("pagehide"), new PageTransitionEvent("pageshow", { persisted:
     expect(fetcher).not.toHaveBeenCalled();
   },
 );
+
+it("switches live locale on locked, unlocked, and modal surfaces without losing state", async () => {
+  const { router, fetcher } = mount("/", (request, url) => {
+    if (request.method === "POST" && url.pathname === "/control/v1/projects") {
+      return Response.json(
+        { code: "invalid_request", detail: "private diagnostics" },
+        { status: 422 },
+      );
+    }
+    return undefined;
+  });
+  fireEvent.change(screen.getByLabelText("Operator API key"), {
+    target: { value: "operator-test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "中文" }));
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(document.title).toBe("OwlAuth 管理控制台");
+  expect(screen.getByLabelText("管理员 API 密钥")).toHaveValue("operator-test");
+  fireEvent.click(screen.getByRole("button", { name: "解锁控制台" }));
+  expect(await screen.findByRole("link", { name: "Primary" })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Pri" } });
+  const count = fetcher.mock.calls.length;
+  const location = router.state.location;
+
+  fireEvent.click(screen.getByRole("button", { name: "EN" }));
+  expect(document.documentElement.lang).toBe("en");
+  expect(document.title).toBe("OwlAuth Control Console");
+  expect(screen.getByRole("searchbox")).toHaveValue("Pri");
+  expect(screen.getByRole("link", { name: "Primary" })).toBeInTheDocument();
+  expect(router.state.location).toBe(location);
+  expect(fetcher).toHaveBeenCalledTimes(count);
+
+  fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
+  const dialog = screen.getByRole("dialog", { name: "Create Project" });
+  const entry = within(dialog);
+  fireEvent.change(entry.getByRole("textbox", { name: "Name" }), {
+    target: { value: "Unsaved name" },
+  });
+  fireEvent.click(entry.getByRole("button", { name: "Create Project" }));
+  expect(await entry.findByRole("alert")).toHaveTextContent("The server rejected the request.");
+  fireEvent.click(entry.getByRole("button", { name: "中文" }));
+  expect(screen.getByRole("dialog", { name: "创建项目" })).toBe(dialog);
+  expect(entry.getByRole("textbox", { name: "名称" })).toHaveValue("Unsaved name");
+  expect(entry.getByRole("alert")).toHaveTextContent("服务器拒绝了请求。");
+  expect(entry.queryByText(/private diagnostics/u)).not.toBeInTheDocument();
+  expect(document.documentElement.lang).toBe("zh-CN");
+});
+
+it("switches an open destructive decision and its existing toast without resetting the confirmation field", async () => {
+  const { fetcher } = mount("/projects/p1/settings", (request, url) => {
+    if (request.method === "GET" && url.pathname === `${apiProject}/policy`) {
+      return Response.json({
+        revision: 1,
+        access_token_ttl_seconds: 3600,
+        application_session_ttl_seconds: 86400,
+        browser_session_ttl_seconds: 86400,
+      });
+    }
+    if (request.method === "PATCH" && url.pathname === apiProject)
+      return new Response(null, { status: 204 });
+    return undefined;
+  });
+  submitKey();
+  fireEvent.change(await screen.findByLabelText(/Belongs to/u), { target: { value: "Platform" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save metadata" }));
+  expect(await screen.findByText("Project metadata saved")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Delete Project" }));
+  const decision = screen.getByRole("dialog", { name: "Permanently delete project?" });
+  const entry = within(decision);
+  fireEvent.change(entry.getByRole("textbox"), { target: { value: "Prim" } });
+  expect(entry.getByRole("button", { name: "Delete Project" })).toBeDisabled();
+
+  fireEvent.click(entry.getByRole("button", { name: "中文" }));
+  expect(screen.getByRole("dialog", { name: "永久删除项目？" })).toBe(decision);
+  expect(entry.getByText(/删除无法撤销/u)).toBeInTheDocument();
+  expect(entry.getByRole("button", { name: "删除项目" })).toBeDisabled();
+  expect(entry.getByRole("textbox")).toHaveValue("Prim");
+  expect(screen.getByText("项目信息已保存")).toBeInTheDocument();
+  expect(fetcher.mock.calls.some(([request]) => request.method === "DELETE")).toBe(false);
+});

@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -55,6 +56,7 @@ function ConfigurationForm({
   readonly application: Schema<"Application">;
   readonly initial: Schema<"ApplicationConfiguration">;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const navigate = useNavigate();
   const { id, project_id: projectId } = application;
@@ -72,7 +74,7 @@ function ConfigurationForm({
   };
   return (
     <div className="grid gap-6">
-      <Section title="Application metadata">
+      <Section title={t("applicationMetadata")}>
         <form
           className="grid max-w-xl gap-4"
           onSubmit={(event) => {
@@ -85,10 +87,10 @@ function ConfigurationForm({
                 }),
               );
               await refresh();
-            }, "Application renamed");
+            }, "applicationRenamed");
           }}
         >
-          <Field label="Name">
+          <Field label={t("name")}>
             {(input) => (
               <Input
                 {...input}
@@ -108,24 +110,26 @@ function ConfigurationForm({
               disabled={!nameDirty || !name.trim()}
               busy={metadata.busy}
             >
-              Save name
+              {t("saveName")}
             </Button>
           </div>
         </form>
       </Section>
-      <Section
-        title="Publishable Keys"
-        description="Publishable keys identify this application. They are not server credentials."
-      >
+      <Section title={t("publishableKeys")} description={t("publishableKeysHelp")}>
         <SpecList
           rows={application.publishable_keys.map((key, index) => ({
             id: key,
-            term: `Key ${String(index + 1)}`,
-            value: <CopyValue value={key} label={`Copy publishable key ${String(index + 1)}`} />,
+            term: t("numberedKey", { number: String(index + 1) }),
+            value: (
+              <CopyValue
+                value={key}
+                label={t("copyPublishableKey", { number: String(index + 1) })}
+              />
+            ),
           }))}
         />
       </Section>
-      <Section title="Application configuration">
+      <Section title={t("applicationConfiguration")}>
         <form
           className="grid max-w-xl gap-4"
           onSubmit={(event) => {
@@ -143,7 +147,7 @@ function ConfigurationForm({
                 }),
               );
               await refresh();
-            }, "Application configuration saved");
+            }, "applicationConfigurationSaved");
           }}
         >
           <ApplicationFields
@@ -161,14 +165,14 @@ function ConfigurationForm({
               disabled={!configDirty || metadata.busy}
               busy={settings.busy}
             >
-              Save configuration
+              {t("saveConfiguration")}
             </Button>
           </div>
         </form>
       </Section>
       <Section
-        title="Danger zone"
-        description="Disabling or deleting this application immediately affects its sign-in flows."
+        title={t("dangerZone")}
+        description={t("applicationLifecycleHelp")}
         bordered
         tone="danger"
       >
@@ -178,8 +182,8 @@ function ConfigurationForm({
               disabled={nameDirty || configDirty}
               onClick={() => {
                 setDecision({
-                  title: "Disable application?",
-                  label: "Disable Application",
+                  title: "disableApplicationQuestion",
+                  label: "disableApplication",
                   action: async () => {
                     await write(
                       api.POST(`${applicationPath}/disable`, {
@@ -193,7 +197,7 @@ function ConfigurationForm({
                 });
               }}
             >
-              Disable Application
+              {t("disableApplication")}
             </Button>
           )}
           <Button
@@ -201,8 +205,8 @@ function ConfigurationForm({
             variant="danger"
             onClick={() => {
               setDecision({
-                title: "Delete application?",
-                label: "Delete Application",
+                title: "deleteApplicationQuestion",
+                label: "deleteApplication",
                 destructive: true,
                 action: async () => {
                   await write(
@@ -217,7 +221,7 @@ function ConfigurationForm({
               });
             }}
           >
-            Delete Application
+            {t("deleteApplication")}
           </Button>
         </div>
       </Section>

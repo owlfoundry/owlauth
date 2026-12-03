@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { useState } from "react";
 
 import { Button, InlineAlert, PageHeader, Section, Switch } from "../../shared/ui";
@@ -14,12 +15,13 @@ import { SmtpConfigurationsPanel } from "../features/smtp/SmtpConfigurationsPane
 import { SmtpReadiness } from "../features/smtp/SmtpReadiness";
 
 const policyFields = [
-  ["enabled", "Enable passwordless email"],
-  ["otp_enabled", "Allow one-time codes"],
-  ["magic_link_enabled", "Allow magic links"],
+  ["enabled", "enablePasswordlessEmail"],
+  ["otp_enabled", "allowOtp"],
+  ["magic_link_enabled", "allowMagicLinks"],
 ] as const;
 
 export function EmailPage() {
+  const t = useControlT();
   const projectId = useRouteId("projectId");
   const { system } = useUnlocked();
   const policy = useRead(keys.resource(projectId, "email-policy"), (api, signal) =>
@@ -28,9 +30,9 @@ export function EmailPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Authentication"
-        title="Passwordless Email"
-        description="Select allowed email methods and the SMTP sender for this project."
+        eyebrow={t("authentication")}
+        title={t("passwordlessEmail")}
+        description={t("emailPolicyIntro")}
       />
       <Resource request={policy}>
         {policy.data && (
@@ -57,6 +59,7 @@ function PolicyEditor({
   readonly projectId: string;
   readonly policy: Schema<"EmailPolicy">;
 }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const [values, setValues] = useState(policy);
   const command = useCommand();
@@ -64,10 +67,7 @@ function PolicyEditor({
   const dirty = policyFields.some(([key]) => policy[key] !== values[key]);
   useUnsavedChanges(dirty);
   return (
-    <Section
-      title="Project email policy"
-      description="An application must also have passwordless email assigned. Delivery requires a tested active SMTP configuration."
-    >
+    <Section title={t("projectEmailPolicy")} description={t("emailPolicyHelp")}>
       <form
         className="grid gap-3"
         onSubmit={(event) => {
@@ -86,7 +86,7 @@ function PolicyEditor({
               }),
             );
             await queries.invalidateQueries({ queryKey: keys.resource(projectId, "email-policy") });
-          }, "Email policy saved");
+          }, "emailPolicySaved");
         }}
       >
         {policyFields.map(([key, label]) => (
@@ -98,15 +98,11 @@ function PolicyEditor({
                 setValues((previous) => ({ ...previous, [key]: value }));
               }}
             >
-              {label}
+              {t(label)}
             </Switch>
           </div>
         ))}
-        {missingMethod && (
-          <InlineAlert tone="warning">
-            Choose at least one verification method before saving.
-          </InlineAlert>
-        )}
+        {missingMethod && <InlineAlert tone="warning">{t("emailPolicyValidation")}</InlineAlert>}
         {values.enabled && <SmtpReadiness projectId={projectId} onEmailPage />}
         <CommandError error={command.error} />
         <div>
@@ -116,7 +112,7 @@ function PolicyEditor({
             disabled={!dirty || missingMethod}
             busy={command.busy}
           >
-            Save email policy
+            {t("saveEmailPolicy")}
           </Button>
         </div>
       </form>

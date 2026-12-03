@@ -1,3 +1,4 @@
+import { useRuntimeT } from "../i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button, InlineAlert } from "../../shared/ui";
@@ -10,6 +11,7 @@ import { TerminalView } from "../components/TerminalView";
 import { useSubmission } from "../submission";
 
 export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
+  const t = useRuntimeT();
   const {
     project_name,
     application_name,
@@ -40,8 +42,8 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     return (
       <TerminalView
         projectName={project_name}
-        title={expired ? "Sign-in request expired" : "This sign-in request has ended"}
-        message="Return to the app and start a new sign-in if you still need access."
+        title={expired ? t("signInExpired") : t("signInEnded")}
+        message={t("signInRecovery")}
       />
     );
   }
@@ -49,8 +51,8 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     return (
       <TerminalView
         projectName={project_name}
-        title="Continuing sign-in"
-        message="If you aren’t redirected, return to the app and start a new sign-in."
+        title={t("continuingSignIn")}
+        message={t("continuingHelp")}
       />
     );
   }
@@ -58,8 +60,8 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     return (
       <TerminalView
         projectName={project_name}
-        title="No sign-in methods available"
-        message="Return to the app or ask the project operator for help signing in."
+        title={t("noSignInMethods")}
+        message={t("noSignInMethodsHelp")}
       />
     );
   }
@@ -67,8 +69,8 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
   return (
     <HostedShell
       projectName={project_name}
-      title={`Sign in to ${application_name}`}
-      subtitle={step === "methods" ? "Choose how you’d like to continue." : ""}
+      title={t("signInTo", { application: application_name })}
+      subtitle={step === "methods" ? t("chooseSignIn") : ""}
     >
       {step === "methods" ? (
         <div className="grid gap-3">
@@ -83,7 +85,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
                 setStep("email");
               }}
             >
-              Continue with email
+              {t("continueEmail")}
             </MethodButton>
           )}
           {providers.map((provider) => (
@@ -108,11 +110,11 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
                     navigateToReply(reply);
                     setStep("leaving");
                   },
-                  "We couldn’t open this sign-in provider. Try again or choose another method.",
+                  "signInProviderError",
                 );
               }}
             >
-              Continue with {provider.display_name}
+              {t("continueWithProvider", { provider: provider.display_name })}
             </MethodButton>
           ))}
           {session_reuse_available && (
@@ -120,7 +122,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
               {hasMethods && (
                 <div className="flex items-center gap-3 py-1 text-xs text-owl-muted">
                   <span aria-hidden="true" className="h-px flex-1 bg-owl-border" />
-                  or
+                  {t("or")}
                   <span aria-hidden="true" className="h-px flex-1 bg-owl-border" />
                 </div>
               )}
@@ -143,11 +145,11 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
                       navigateToReply(reply, true);
                       setStep("leaving");
                     },
-                    "We couldn’t use your existing session. Try again or choose another method.",
+                    "reuseSessionError",
                   );
                 }}
               >
-                Continue with your existing session
+                {t("reuseSession")}
               </Button>
             </>
           )}

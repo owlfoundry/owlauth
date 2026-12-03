@@ -1,3 +1,5 @@
+import { LocaleProvider, useDocumentTitle } from "../shared/i18n";
+import { useRuntimeT } from "./i18n";
 import type { RuntimeBootstrap } from "./bootstrap";
 import { TerminalView } from "./components/TerminalView";
 import { BrowserLogoutFlow } from "./flows/BrowserLogoutFlow";
@@ -6,6 +8,16 @@ import { IdentityMutationFlow } from "./flows/IdentityMutationFlow";
 import { LoginFlow } from "./flows/LoginFlow";
 
 export function App({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
+  return (
+    <LocaleProvider>
+      <RuntimeFlow bootstrap={bootstrap} />
+    </LocaleProvider>
+  );
+}
+
+function RuntimeFlow({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
+  const t = useRuntimeT();
+  useDocumentTitle(t("documentTitle"));
   switch (bootstrap.flow) {
     case "interaction":
       return <LoginFlow data={bootstrap.data} />;
@@ -18,29 +30,13 @@ export function App({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
       return <EmailMagicFlow data={bootstrap.data} />;
     case "error":
       return bootstrap.code === "unavailable" ? (
-        <TerminalView
-          title="Authentication is temporarily unavailable"
-          message="Return to the app and try again in a moment."
-        />
+        <TerminalView title={t("unavailableTitle")} message={t("unavailableHelp")} />
       ) : (
-        <TerminalView
-          title="This request couldn’t be completed"
-          message="Return to the app to start again, or ask the person who sent the link for a new one."
-        />
+        <TerminalView title={t("failedTitle")} message={t("failedHelp")} />
       );
     case "invalid":
-      return (
-        <TerminalView
-          title="This request couldn’t be opened"
-          message="Return to the app or ask the person who sent this link for a new one."
-        />
-      );
+      return <TerminalView title={t("invalidTitle")} message={t("invalidHelp")} />;
     case null:
-      return (
-        <TerminalView
-          title="Hosted authentication"
-          message="Open a sign-in or verification link from your app to continue."
-        />
-      );
+      return <TerminalView title={t("hostedTitle")} message={t("hostedHelp")} />;
   }
 }

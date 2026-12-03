@@ -1,3 +1,4 @@
+import { useSharedT } from "../i18n";
 import { X } from "lucide-react";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
@@ -69,6 +70,7 @@ interface ToastItemProps {
 }
 
 export function ToastItem({ toast, onDismiss }: ToastItemProps) {
+  const t = useSharedT();
   const { id, durationMs = 6_000, tone = "info", title, message } = toast;
   useEffect(() => {
     if (durationMs === null) return;
@@ -92,7 +94,7 @@ export function ToastItem({ toast, onDismiss }: ToastItemProps) {
         variant="quiet"
         size="sm"
         iconOnly
-        aria-label={`Dismiss ${title}`}
+        aria-label={t("dismiss", { title: title })}
         onClick={() => {
           onDismiss(id);
         }}
@@ -110,9 +112,10 @@ export function ToastViewport({
   readonly toasts: readonly Toast[];
   readonly onDismiss: (id: string) => void;
 }) {
+  const t = useSharedT();
   return (
     <ol
-      aria-label="Notifications"
+      aria-label={t("notifications")}
       className="pointer-events-none fixed inset-x-4 bottom-4 z-50 grid max-h-[calc(100dvh-2rem)] gap-2 overflow-y-auto sm:left-auto sm:w-96"
     >
       {toasts.slice(0, 4).map((toast) => (

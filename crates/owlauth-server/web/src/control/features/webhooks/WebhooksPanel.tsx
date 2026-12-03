@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { useState } from "react";
 
 import { Button, CopyValue, DataTable, Section, Timestamp } from "../../../shared/ui";
@@ -15,6 +16,7 @@ export interface WebhookScope {
   readonly applicationId: string;
 }
 export function WebhooksPanel(scope: WebhookScope) {
+  const t = useControlT();
   const { projectId, applicationId } = scope;
   const list = usePages(
     keys.resource(projectId, "application", applicationId, "webhook-endpoints"),
@@ -34,11 +36,10 @@ export function WebhooksPanel(scope: WebhookScope) {
   function showSecret(secret: string) {
     reveal.show(
       {
-        title: "Store the webhook signing secret",
-        acknowledgement: "I have stored this signing secret securely",
-        label: "Webhook secret",
-        description:
-          "This secret is shown once. Store it securely and configure your receiver to verify webhook signatures.",
+        title: "storeWebhookSecret",
+        acknowledgement: "acknowledgeWebhookSecret",
+        label: "webhookSecret",
+        description: "webhookSecretHelp",
       },
       secret,
     );
@@ -46,8 +47,9 @@ export function WebhooksPanel(scope: WebhookScope) {
   return (
     <div className="grid gap-6">
       <Section
-        title="Webhook endpoints"
-        description="Deliver application user projection events to HTTPS destinations."
+        title={t("webhookEndpoints")}
+        bordered={false}
+        description={t("webhookEndpointsHelp")}
         actions={
           <Button
             variant="primary"
@@ -56,49 +58,52 @@ export function WebhooksPanel(scope: WebhookScope) {
               setCreate(true);
             }}
           >
-            Create endpoint
+            {t("createEndpoint")}
           </Button>
         }
       >
         <Resource request={list}>
           {list.items.length === 0 ? (
-            <NoRows label="webhook endpoints" />
+            <NoRows label={t("webhookEndpointRows")} />
           ) : (
             <DataTable<Schema<"WebhookEndpoint">>
-              label="Webhook endpoints"
+              label={t("webhookEndpoints")}
               rows={list.items}
               rowKey={(entry) => entry.id}
               columns={[
                 {
                   id: "destination",
-                  header: "Destination",
+                  header: t("destination"),
                   rowHeader: true,
                   cell: (entry) => (
-                    <CopyValue value={entry.url} label={`Copy endpoint ${entry.id}`} />
+                    <CopyValue
+                      value={entry.url}
+                      label={t("copyEndpoint", { endpointId: entry.id })}
+                    />
                   ),
                 },
                 {
                   id: "status",
-                  header: "Status",
+                  header: t("status"),
                   cell: (entry) => <ResourceStatus value={entry.status} />,
                 },
                 {
                   id: "test",
-                  header: "Last test",
+                  header: t("lastTest"),
                   cell: (entry) => <Timestamp value={entry.last_test_at} />,
                 },
                 {
                   id: "edit",
-                  header: "Actions",
+                  header: t("actions"),
                   cell: (entry) => (
                     <Button
                       size="sm"
-                      aria-label={`Manage ${entry.url}`}
+                      aria-label={t("manageNamed", { name: entry.url })}
                       onClick={() => {
                         setActiveId(entry.id);
                       }}
                     >
-                      Manage
+                      {t("manage")}
                     </Button>
                   ),
                 },

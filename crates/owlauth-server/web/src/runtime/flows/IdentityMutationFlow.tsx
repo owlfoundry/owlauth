@@ -1,3 +1,6 @@
+import { useSharedT } from "../../shared/i18n";
+import type { RuntimeMessageKey } from "../i18n";
+import { useRuntimeT } from "../i18n";
 import { useId, useState } from "react";
 
 import type { components } from "../../generated/runtime-openapi";
@@ -9,13 +12,14 @@ import { EmailProof } from "../components/EmailProof";
 import { HostedShell } from "../components/HostedShell";
 import { MethodButton } from "../components/MethodButton";
 import { TerminalView } from "../components/TerminalView";
+import { identityErrorKey } from "../errors";
 import { useSubmission } from "../submission";
 
 type Slot = components["schemas"]["MutationSlot"];
-const titles: Record<MutationBootstrap["kind"], string> = {
-  link: "Link identity",
-  unlink: "Unlink identity",
-  merge: "Merge accounts",
+const titles: Record<MutationBootstrap["kind"], RuntimeMessageKey> = {
+  link: "linkIdentity",
+  unlink: "unlinkIdentity",
+  merge: "mergeAccounts",
 };
 
 function ProofSlot({
@@ -29,6 +33,8 @@ function ProofSlot({
   readonly number: number;
   readonly onVerified: (id: string) => void;
 }) {
+  const t = useRuntimeT();
+  const shared = useSharedT();
   const { csrf, project_public_id, intent_id, providers, email_proof_modes } = data;
   const [emailSelected, setEmailSelected] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
@@ -44,15 +50,15 @@ function ProofSlot({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="font-mono text-xs text-owl-muted">Proof {number}</p>
+          <p className="font-mono text-xs text-owl-muted">{t("proofNumber", { number })}</p>
           <h2 id={headingId} className="mt-0.5 text-sm font-semibold">
-            {slot.purpose === "existing_identity" ? "Existing identity" : "New identity"}
+            {slot.purpose === "existing_identity" ? t("existingIdentity") : t("newIdentity")}
           </h2>
         </div>
         {slot.verified ? (
-          <StatusBadge label="Verified" tone="success" />
+          <StatusBadge label={shared("verified")} tone="success" />
         ) : (
-          <StatusBadge label="Pending" />
+          <StatusBadge label={shared("pending")} />
         )}
       </div>
       {!slot.verified && (
@@ -110,7 +116,7 @@ function ProofSlot({
                     setEmailSelected(true);
                   }}
                 >
-                  Verify by email
+                  {t("verifyEmail")}
                 </MethodButton>
               )}
               {providers.map((provider) => (
@@ -135,18 +141,15 @@ function ProofSlot({
                         navigateToReply(reply);
                         setRedirecting(true);
                       },
-                      "We couldn’t open this verification provider. Try again or choose another method.",
+                      (error) => identityErrorKey(error, "verificationProviderError"),
                     );
                   }}
                 >
-                  Verify with {provider.display_name}
+                  {t("verifyWithProvider", { provider: provider.display_name })}
                 </MethodButton>
               ))}
               {email_proof_modes.length === 0 && providers.length === 0 && (
-                <InlineAlert tone="warning">
-                  No verification methods are available. Ask the person who sent this request for
-                  help.
-                </InlineAlert>
+                <InlineAlert tone="warning">{t("noVerificationMethods")}</InlineAlert>
               )}
             </>
           )}
@@ -157,6 +160,7 @@ function ProofSlot({
 }
 
 export function IdentityMutationFlow({ data }: { readonly data: MutationBootstrap }) {
+  const t = useRuntimeT();
   const { csrf, project_name, project_public_id, intent_id } = data;
   const [slots, setSlots] = useState(data.slots);
   const [state, setState] = useState<MutationBootstrap["status"] | "ready">(data.status);
@@ -167,8 +171,8 @@ export function IdentityMutationFlow({ data }: { readonly data: MutationBootstra
       <TerminalView
         wide
         projectName={project_name}
-        title="Verification complete"
-        message="The operator can now finalize this change in the Control Console. Identity ownership hasn’t changed yet."
+        title={t("verificationComplete")}
+        message={t("verificationCompleteHelp")}
       />
     );
   }
@@ -177,12 +181,8 @@ export function IdentityMutationFlow({ data }: { readonly data: MutationBootstra
       <TerminalView
         wide
         projectName={project_name}
-        title={
-          state === "cancelled"
-            ? "Identity request cancelled"
-            : "Identity request already finalized"
-        }
-        message="Ask the person who sent the request for a new link if you still need to verify your identity."
+        title={state === "cancelled" ? t("identityCancelled") : t("identityFinalized")}
+        message={t("identityRecovery")}
       />
     );
   }
@@ -192,8 +192,8 @@ export function IdentityMutationFlow({ data }: { readonly data: MutationBootstra
     <HostedShell
       wide
       projectName={project_name}
-      title={titles[data.kind]}
-      subtitle="Verify the identities below so the operator can finalize this change."
+      title={t(titles[data.kind])}
+      subtitle={t("identityVerificationHelp")}
     >
       <div className="grid gap-4">
         {slots.map((slot, index) => (
@@ -234,11 +234,11 @@ export function IdentityMutationFlow({ data }: { readonly data: MutationBootstra
                   throw new Error("Proof is not ready");
                 setState("ready");
               },
-              "We couldn’t confirm these proofs. Try again or ask the person who sent the request for help.",
+              (error) => identityErrorKey(error, "confirmProofError"),
             );
           }}
         >
-          Confirm proof ready
+          {t("confirmProof")}
         </Button>
       </div>
     </HostedShell>

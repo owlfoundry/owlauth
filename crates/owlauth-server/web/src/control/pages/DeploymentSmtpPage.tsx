@@ -1,13 +1,15 @@
+import { useControlT } from "../i18n";
 import { PageHeader } from "../../shared/ui";
 import { SmtpConfigurationsPanel } from "../features/smtp/SmtpConfigurationsPanel";
 
 export function DeploymentSmtpPage() {
+  const t = useControlT();
   return (
     <>
       <PageHeader
-        eyebrow="Deployment"
-        title="Deployment SMTP"
-        description="Manage the default sender for passwordless email."
+        eyebrow={t("deployment")}
+        title={t("deploymentSmtp")}
+        description={t("deploymentSmtpHelp")}
       />
       <SmtpConfigurationsPanel />
     </>

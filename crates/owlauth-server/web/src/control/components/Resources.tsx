@@ -1,7 +1,11 @@
+import { useControlT } from "../i18n";
 import type { ReactNode } from "react";
 
 import { Button, EmptyState, InlineAlert, LoadingState, StatusBadge } from "../../shared/ui";
-import { describeError } from "../api/client";
+import { useSharedT } from "../../shared/i18n";
+import { controlErrorKey } from "../api/errors";
+import type { SharedMessageKey } from "../../shared/i18n";
+import type { ControlMessageKey } from "../i18n";
 
 interface RequestState {
   readonly isPending: boolean;
@@ -16,6 +20,7 @@ export function Resource({
   readonly request: RequestState;
   readonly children: ReactNode;
 }) {
+  const t = useControlT();
   if (request.isPending) return <LoadingState />;
   return (
     <>
@@ -29,12 +34,12 @@ export function Resource({
                 void request.refetch();
               }}
             >
-              Refresh
+              {t("refresh")}
             </Button>
           }
         >
-          {request.data !== undefined && "Could not refresh. Showing the last loaded data. "}
-          {describeError(request.error)}
+          {request.data !== undefined && t("staleData")}
+          {t(controlErrorKey(request.error))}
         </InlineAlert>
       )}
       {(request.error == null || request.data !== undefined) && children}
@@ -51,6 +56,7 @@ export function LoadMore({
     readonly fetchNextPage: () => Promise<unknown>;
   };
 }) {
+  const t = useControlT();
   if (!page.hasNextPage) return null;
   return (
     <Button
@@ -60,16 +66,46 @@ export function LoadMore({
         void page.fetchNextPage();
       }}
     >
-      Load more
+      {t("loadMore")}
     </Button>
   );
 }
 
 export function NoRows({ label }: { readonly label: string }) {
-  return <EmptyState title={`No ${label} to display`} />;
+  const t = useControlT();
+  return <EmptyState title={t("noRows", { resource: label })} />;
 }
 
+const commonStatus: Readonly<Partial<Record<string, SharedMessageKey>>> = {
+  active: "active",
+  disabled: "disabled",
+  draft: "draft",
+  pending: "pending",
+  revoked: "revoked",
+  retired: "retired",
+  merged: "merged",
+  deleting: "deleting",
+  delivered: "delivered",
+  failed: "failed",
+};
+const controlStatus: Readonly<Partial<Record<string, ControlMessageKey>>> = {
+  sending: "statusSending",
+  confirmed: "statusConfirmed",
+  succeeded: "statusSucceeded",
+  cancelled: "statusCancelled",
+  compromised: "statusCompromised",
+  verify_only: "statusVerifyOnly",
+  ok: "statusOk",
+  unavailable: "statusUnavailable",
+};
+
 export function ResourceStatus({ value }: { readonly value: string }) {
+  const t = useControlT();
+  const shared = useSharedT();
+  const commonKey = Object.hasOwn(commonStatus, value) ? commonStatus[value] : undefined;
+  const controlKey = Object.hasOwn(controlStatus, value) ? controlStatus[value] : undefined;
+  const label =
+    commonKey !== undefined ? shared(commonKey) : controlKey !== undefined ? t(controlKey) : value;
   const tone = ["active", "delivered", "confirmed", "succeeded", "ready"].includes(value)
     ? "success"
     : ["pending", "sending", "verify_only", "deleting"].includes(value)
@@ -77,5 +113,5 @@ export function ResourceStatus({ value }: { readonly value: string }) {
       : ["failed", "compromised", "revoked"].includes(value)
         ? "danger"
         : undefined;
-  return <StatusBadge label={value} {...(tone === undefined ? {} : { tone })} />;
+  return <StatusBadge label={label} {...(tone === undefined ? {} : { tone })} />;
 }

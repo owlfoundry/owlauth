@@ -1,3 +1,5 @@
+import { en } from "../i18n/en";
+import { useSharedT } from "../i18n";
 import { Plus, X } from "lucide-react";
 import { useId, useRef } from "react";
 import type { ClipboardEvent, ReactNode } from "react";
@@ -14,12 +16,13 @@ type ItemValidator = (value: string, index: number) => string | undefined;
 export function validateStringList(
   values: readonly string[],
   validateItem?: ItemValidator,
+  duplicateMessage: string = en.duplicateValue,
 ): (string | undefined)[] {
   const seen = new Set<string>();
   return values.map((raw, index) => {
     const value = raw.trim();
     if (value === "") return undefined;
-    if (seen.has(value)) return "This value is already listed.";
+    if (seen.has(value)) return duplicateMessage;
     seen.add(value);
     return validateItem?.(value, index);
   });
@@ -42,14 +45,15 @@ export function StringListField({
   value,
   onChange,
   validateItem,
-  itemLabel = "Value",
-  addLabel = "Add value",
+  itemLabel,
+  addLabel,
   disabled = false,
 }: StringListFieldProps) {
+  const t = useSharedT();
   const id = useId();
   const addButton = useRef<HTMLButtonElement>(null);
   const rows = value.length === 0 ? [""] : value;
-  const errors = validateStringList(rows, validateItem);
+  const errors = validateStringList(rows, validateItem, t("duplicateValue"));
   const descriptionId = description == null ? undefined : `${id}-description`;
 
   function paste(index: number, event: ClipboardEvent<HTMLInputElement>) {
@@ -78,7 +82,7 @@ export function StringListField({
       <div className="grid gap-2">
         {rows.map((row, index) => {
           const rowId = `${id}-${String(index)}`;
-          const label = `${itemLabel} ${String(index + 1)}`;
+          const label = t("listItem", { item: itemLabel ?? t("value"), number: index + 1 });
           const error = errors[index];
           return (
             <div key={rowId} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
@@ -107,7 +111,7 @@ export function StringListField({
               <Button
                 iconOnly
                 variant="quiet"
-                aria-label={`Remove ${label}`}
+                aria-label={t("remove", { label: label })}
                 disabled={rows.length === 1 && row === ""}
                 onClick={() => {
                   onChange(rows.filter((_, position) => position !== index));
@@ -130,7 +134,7 @@ export function StringListField({
         }}
       >
         <Plus size={16} aria-hidden="true" />
-        {addLabel}
+        {addLabel ?? t("addValue")}
       </Button>
     </fieldset>
   );

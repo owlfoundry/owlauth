@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { useState } from "react";
 
 import { Button, CopyValue, DataTable, Section, Timestamp } from "../../../shared/ui";
@@ -25,33 +26,44 @@ export function useIdentities({ projectId, userId }: UserScope) {
 }
 
 export function UserIdentities(scope: UserScope) {
+  const t = useControlT();
   const page = useIdentities(scope);
   return (
-    <Section title="Identities">
+    <Section title={t("identities")}>
       <Resource request={page}>
         {page.items.length === 0 ? (
-          <NoRows label="identities" />
+          <NoRows label={t("identityRows")} />
         ) : (
           <DataTable<Schema<"UserIdentity">>
-            label="User identities"
+            label={t("userIdentities")}
             rows={page.items}
             rowKey={(record) => record.id}
             columns={[
-              { id: "kind", header: "Kind", rowHeader: true, cell: (record) => record.kind },
-              { id: "issuer", header: "Issuer", cell: (record) => record.issuer },
+              {
+                id: "kind",
+                header: t("kind"),
+                rowHeader: true,
+                cell: (record) =>
+                  record.kind === "email"
+                    ? t("emailKind")
+                    : record.kind === "oidc"
+                      ? "OpenID Connect"
+                      : "GitHub",
+              },
+              { id: "issuer", header: t("issuer"), cell: (record) => record.issuer },
               {
                 id: "subject",
-                header: "Subject",
+                header: t("subject"),
                 cell: (record) => <CopyValue value={record.subject} />,
               },
               {
                 id: "primary",
-                header: "Primary profile",
-                cell: (record) => (record.primary_profile ? "Yes" : "No"),
+                header: t("primaryProfile"),
+                cell: (record) => (record.primary_profile ? t("yes") : t("no")),
               },
               {
                 id: "created",
-                header: "Created",
+                header: t("created"),
                 cell: (record) => <Timestamp value={record.created_at} />,
               },
             ]}
@@ -65,6 +77,7 @@ export function UserIdentities(scope: UserScope) {
 
 type Session = Schema<"UserSession">;
 export function UserSessions({ projectId, userId }: UserScope) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const key = keys.resource(projectId, "user", userId, "sessions");
   const params = userParams(projectId, userId);
@@ -81,12 +94,16 @@ export function UserSessions({ projectId, userId }: UserScope) {
     <div className="grid gap-5">
       <Resource request={data}>
         {(["application", "browser"] as const).map((type) => {
-          const label = type === "application" ? "Application sessions" : "Browser sessions";
+          const label = type === "application" ? t("applicationSessions") : t("browserSessions");
           const rows = data.items.filter(({ kind }) => kind === type);
           return (
             <Section key={type} title={label}>
               {rows.length === 0 ? (
-                <NoRows label={label.toLowerCase()} />
+                <NoRows
+                  label={t(
+                    type === "application" ? "applicationSessionRows" : "browserSessionRows",
+                  )}
+                />
               ) : (
                 <DataTable<Session>
                   label={label}
@@ -95,7 +112,7 @@ export function UserSessions({ projectId, userId }: UserScope) {
                   columns={[
                     {
                       id: "id",
-                      header: "Session ID",
+                      header: t("sessionId"),
                       rowHeader: true,
                       cell: (entry) => <CopyValue value={entry.id} />,
                     },
@@ -103,39 +120,42 @@ export function UserSessions({ projectId, userId }: UserScope) {
                       ? [
                           {
                             id: "application",
-                            header: "Application ID",
+                            header: t("applicationId"),
                             cell: (entry: Session) => entry.application_id ?? "—",
                           },
                         ]
                       : []),
                     {
                       id: "created",
-                      header: "Created",
+                      header: t("created"),
                       cell: (entry) => <Timestamp value={entry.created_at} />,
                     },
                     {
                       id: "expires",
-                      header: "Expires",
+                      header: t("expires"),
                       cell: (entry) => <Timestamp value={entry.expires_at} />,
                     },
                     {
                       id: "revoked",
-                      header: "Revoked",
+                      header: t("revoked"),
                       cell: (entry) => <Timestamp value={entry.revoked_at} />,
                     },
                     {
                       id: "actions",
-                      header: "Actions",
+                      header: t("actions"),
                       cell: (entry) =>
                         entry.revoked_at == null ? (
                           <Button
                             size="sm"
-                            aria-label={`Revoke ${type} session ${entry.id}`}
+                            aria-label={t("revokeSessionAria", {
+                              kind: t(type === "application" ? "applicationKind" : "browserKind"),
+                              sessionId: entry.id,
+                            })}
                             onClick={() => {
                               setRevoke(entry);
                             }}
                           >
-                            Revoke
+                            {t("revoke")}
                           </Button>
                         ) : (
                           <ResourceStatus value="revoked" />
@@ -152,8 +172,11 @@ export function UserSessions({ projectId, userId }: UserScope) {
       {revoke !== null && (
         <DecisionDialog
           decision={{
-            title: `Revoke ${revoke.kind} session?`,
-            label: "Revoke session",
+            title: (t) =>
+              t("revokeSessionQuestion", {
+                kind: t(revoke.kind === "application" ? "applicationKind" : "browserKind"),
+              }),
+            label: "revokeSession",
             destructive: true,
             action: async () => {
               const operation =

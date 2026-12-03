@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { useState } from "react";
 
 import { Button, DataTable, Section, SpecList, Timestamp } from "../../../shared/ui";
@@ -11,6 +12,7 @@ import { smtpApi, smtpKey } from "./smtpApi";
 import type { SmtpConfiguration } from "./smtpApi";
 
 export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: string }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const key = smtpKey(projectId);
   const list = usePages(key, (client, signal, cursor) =>
@@ -30,11 +32,10 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
   return (
     <>
       <Section
-        title="SMTP configurations"
+        title={t("smtpConfigurations")}
+        bordered={false}
         description={
-          projectId === undefined
-            ? "The active deployment configuration is the fallback for projects without active SMTP."
-            : "If this project has no active SMTP configuration, email uses the active deployment default if available."
+          projectId === undefined ? t("deploymentSmtpFallback") : t("projectSmtpFallback")
         }
         actions={
           <Button
@@ -43,22 +44,22 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
               setCreate(true);
             }}
           >
-            Add SMTP configuration
+            {t("addSmtpConfiguration")}
           </Button>
         }
       >
         <Resource request={list}>
           {list.items.length === 0 ? (
-            <NoRows label="SMTP configurations" />
+            <NoRows label={t("smtpConfigurations")} />
           ) : (
             <DataTable<SmtpConfiguration>
-              label="SMTP configurations"
+              label={t("smtpConfigurations")}
               rows={list.items}
               rowKey={(config) => config.id}
               columns={[
                 {
                   id: "name",
-                  header: "Configuration",
+                  header: t("configuration"),
                   rowHeader: true,
                   cell: (config) => (
                     <Button
@@ -74,17 +75,17 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                 },
                 {
                   id: "host",
-                  header: "Host",
+                  header: t("host"),
                   cell: (config) => `${config.host}:${String(config.port)}`,
                 },
                 {
                   id: "status",
-                  header: "Status",
+                  header: t("status"),
                   cell: (config) => <ResourceStatus value={config.status} />,
                 },
                 {
                   id: "test",
-                  header: "Last test",
+                  header: t("lastTest"),
                   cell: (config) =>
                     config.last_test_status == null ? (
                       "—"
@@ -108,12 +109,16 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
             >
               <SpecList
                 rows={[
-                  { id: "host", term: "Host", value: `${current.host}:${String(current.port)}` },
-                  { id: "tls", term: "TLS mode", value: current.tls_mode },
-                  { id: "sender", term: "Sender address", value: current.sender_address },
+                  { id: "host", term: t("host"), value: `${current.host}:${String(current.port)}` },
+                  {
+                    id: "tls",
+                    term: t("tlsMode"),
+                    value: current.tls_mode === "implicit_tls" ? t("implicitTls") : "STARTTLS",
+                  },
+                  { id: "sender", term: t("senderAddress"), value: current.sender_address },
                   {
                     id: "tested",
-                    term: "Last tested",
+                    term: t("lastTested"),
                     value: <Timestamp value={current.last_test_at} />,
                   },
                 ]}
@@ -126,14 +131,14 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                         setEdit(current);
                       }}
                     >
-                      Edit configuration
+                      {t("editConfiguration")}
                     </Button>
                     <Button
                       onClick={() => {
                         setTest(true);
                       }}
                     >
-                      Test email
+                      {t("testEmail")}
                     </Button>
                   </>
                 )}
@@ -142,10 +147,9 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                     disabled={current.last_test_status !== "succeeded"}
                     onClick={() => {
                       setDecision({
-                        title: "Activate SMTP configuration?",
-                        description:
-                          "Activation replaces the currently active configuration in this scope.",
-                        label: "Activate",
+                        title: "activateSmtpQuestion",
+                        description: "activateSmtpHelp",
+                        label: "activate",
                         action: async () => {
                           await smtpApi(api, projectId).change(current, "activate");
                           await queries.invalidateQueries({ queryKey: key });
@@ -153,17 +157,16 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                       });
                     }}
                   >
-                    Activate
+                    {t("activate")}
                   </Button>
                 )}
                 {current.status === "active" && (
                   <Button
                     onClick={() => {
                       setDecision({
-                        title: "Disable SMTP configuration?",
-                        label: "Disable",
-                        description:
-                          "Email delivery may stop if there is no fallback configuration.",
+                        title: "disableSmtpQuestion",
+                        label: "disable",
+                        description: "disableSmtpWarning",
                         action: async () => {
                           await smtpApi(api, projectId).change(current, "disable");
                           await queries.invalidateQueries({ queryKey: key });
@@ -171,7 +174,7 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                       });
                     }}
                   >
-                    Disable
+                    {t("disable")}
                   </Button>
                 )}
                 {current.status !== "active" && (
@@ -179,8 +182,8 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                     variant="danger"
                     onClick={() => {
                       setDecision({
-                        title: "Delete SMTP configuration?",
-                        label: "Delete configuration",
+                        title: "deleteSmtpQuestion",
+                        label: "deleteConfiguration",
                         destructive: true,
                         action: async () => {
                           await smtpApi(api, projectId).remove(current);
@@ -190,7 +193,7 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                       });
                     }}
                   >
-                    Delete
+                    {t("delete")}
                   </Button>
                 )}
               </div>

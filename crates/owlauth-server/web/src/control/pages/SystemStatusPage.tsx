@@ -1,10 +1,13 @@
+import { useControlT } from "../i18n";
 import { CopyValue, PageHeader, Section, SpecList } from "../../shared/ui";
-import { ControlRequestError, read } from "../api/client";
+import { read } from "../api/client";
+import { ControlRequestError } from "../api/errors";
 import { keys, useRead } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
 import { Resource, ResourceStatus } from "../components/Resources";
 
 export function SystemStatusPage() {
+  const t = useControlT();
   const { system } = useUnlocked();
   const descriptor = useRead(keys.deployment("descriptor"), (api, signal) =>
     read(api.GET("/.well-known/owlauth", { signal })),
@@ -23,29 +26,29 @@ export function SystemStatusPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Deployment"
-        title="System Status"
-        description="Inspect the current Control service and its reported readiness."
+        eyebrow={t("deployment")}
+        title={t("systemStatus")}
+        description={t("systemStatusHelp")}
       />
-      <Section title="Deployment">
+      <Section title={t("deployment")}>
         <SpecList
           rows={[
             {
               id: "deployment",
-              term: "Deployment ID",
+              term: t("deploymentId"),
               value: <CopyValue value={system.deployment_id} />,
             },
-            { id: "version", term: "API version", value: system.api_version },
-            { id: "capabilities", term: "Capabilities", value: system.capabilities.join(", ") },
+            { id: "version", term: t("apiVersion"), value: system.api_version },
+            { id: "capabilities", term: t("capabilities"), value: system.capabilities.join(", ") },
           ]}
         />
       </Section>
-      <Section title="Service probes">
+      <Section title={t("serviceProbes")}>
         <SpecList
           rows={[
             {
               id: "health",
-              term: "Liveness",
+              term: t("liveness"),
               value: (
                 <Resource request={health}>
                   {health.data && <ResourceStatus value={health.data.status} />}
@@ -54,7 +57,7 @@ export function SystemStatusPage() {
             },
             {
               id: "ready",
-              term: "Readiness",
+              term: t("readiness"),
               value: (
                 <Resource request={readiness}>
                   {readiness.data && <ResourceStatus value={readiness.data} />}
@@ -64,21 +67,21 @@ export function SystemStatusPage() {
           ]}
         />
       </Section>
-      <Section title="Service discovery">
+      <Section title={t("serviceDiscovery")}>
         <Resource request={descriptor}>
           {descriptor.data && (
             <SpecList
               rows={[
-                { id: "product", term: "Product", value: descriptor.data.product },
-                { id: "schema", term: "Discovery schema", value: descriptor.data.schema_version },
+                { id: "product", term: t("product"), value: descriptor.data.product },
+                { id: "schema", term: t("discoverySchema"), value: descriptor.data.schema_version },
                 {
                   id: "base",
-                  term: "API base",
+                  term: t("apiBase"),
                   value: <CopyValue value={descriptor.data.api_base_url} />,
                 },
                 {
                   id: "mcp",
-                  term: "MCP endpoint",
+                  term: t("mcpEndpoint"),
                   value:
                     descriptor.data.mcp_url == null ? (
                       "—"

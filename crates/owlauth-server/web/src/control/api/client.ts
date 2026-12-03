@@ -3,6 +3,8 @@ import createClient from "openapi-fetch";
 import type { components, paths } from "../../generated/control-openapi";
 import { assertSameOriginPlaneUrl, readConfiguredBase } from "../../shared/configured-base";
 
+import { ControlRequestError } from "./errors";
+
 export type Schema<Name extends keyof components["schemas"]> = components["schemas"][Name];
 export type ControlApi = ReturnType<typeof createClient<paths>>;
 
@@ -16,8 +18,6 @@ interface ClientOptions {
   readonly fetcher?: (request: Request) => Promise<Response>;
   readonly signal?: AbortSignal;
 }
-
-export const verificationFailure = "The API key could not be verified.";
 
 export function createControlClient(
   operatorKey: string,
@@ -87,12 +87,12 @@ export async function verifyControlKey(operatorKey: string, options: ClientOptio
       !Array.isArray(system.capabilities) ||
       !system.capabilities.every((capability) => typeof capability === "string")
     ) {
-      throw new Error(verificationFailure);
+      throw new ControlRequestError(401);
     }
     return { session, system };
   } catch {
     session.dispose();
-    throw new Error(verificationFailure);
+    throw new ControlRequestError(401);
   }
 }
 
@@ -100,50 +100,6 @@ interface Result<T = unknown> {
   readonly response: Response;
   readonly data?: T | undefined;
   readonly error?: unknown;
-}
-
-function problemCode(body: unknown): string | undefined {
-  if (typeof body !== "object" || body === null || !("code" in body)) return undefined;
-  return typeof body.code === "string" && /^[a-z0-9_]{1,64}$/u.test(body.code)
-    ? body.code
-    : undefined;
-}
-
-export class ControlRequestError extends Error {
-  readonly code: string | undefined;
-  readonly status: number;
-
-  constructor(status: number, problem?: unknown) {
-    const code = problemCode(problem);
-    super(status === 401 ? verificationFailure : errorMessage(status, code));
-    this.name = "ControlRequestError";
-    this.code = code;
-    this.status = status;
-  }
-}
-
-function errorMessage(status: number, code?: string): string {
-  if (code === "one_time_inputs_changed")
-    return "The previous one-time request may have succeeded. Restore the previous inputs to retry that exact request, or close and check the resource list before starting another request.";
-  if (code === "not_replayable" || code === "idempotency_not_replayable")
-    return "The request conflicts with the current state. If the operation succeeded earlier, the one-time value cannot be shown again. Check the resource list before issuing another request.";
-  if (code === "operation_in_progress")
-    return "The previous request is still in progress. Refresh before submitting again.";
-  if (status === 409)
-    return "The request conflicts with the current state. Refresh the resource and review the change before trying again.";
-  if (status === 404) return "This resource was not found or is no longer available.";
-  if (status === 400 || status === 422)
-    return "The server rejected the request. Review the fields and try again.";
-  if (status === 403)
-    return "This operation is unavailable for the current deployment or resource.";
-  if (status === 429) return "Too many requests. Wait before trying again.";
-  return "The Control request could not be completed.";
-}
-
-export function describeError(error: unknown): string {
-  return error instanceof ControlRequestError
-    ? error.message
-    : "The Control request could not be completed. Check connectivity and the current resource state before retrying a change.";
 }
 
 export async function read<T>(pending: Promise<Result<T>>): Promise<T> {

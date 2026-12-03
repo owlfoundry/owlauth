@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { formText } from "../components/formText";
 import { Search } from "lucide-react";
 import { useState } from "react";
@@ -25,6 +26,7 @@ import { CommandError, useCommand } from "../components/Command";
 import { LoadMore, NoRows, Resource, ResourceStatus } from "../components/Resources";
 
 export function ProjectsPage() {
+  const t = useControlT();
   const projects = useProjects();
   const [search, setSearch] = useState("");
   const [inactive, setInactive] = useState(false);
@@ -40,9 +42,9 @@ export function ProjectsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Deployment"
-        title="Projects"
-        description="Manage isolated authentication projects."
+        eyebrow={t("deployment")}
+        title={t("projects")}
+        description={t("projectsHelp")}
         actions={
           <Button
             variant="primary"
@@ -50,7 +52,7 @@ export function ProjectsPage() {
               setCreate(true);
             }}
           >
-            Create Project
+            {t("createProject")}
           </Button>
         }
       />
@@ -63,9 +65,9 @@ export function ProjectsPage() {
           />
           <Input
             type="search"
-            aria-label="Search loaded projects"
+            aria-label={t("searchProjects")}
             value={search}
-            placeholder="Search loaded projects"
+            placeholder={t("filterProjects")}
             className="pl-9"
             onChange={(event) => {
               setSearch(event.target.value);
@@ -79,21 +81,21 @@ export function ProjectsPage() {
               setInactive(event.target.checked);
             }}
           />{" "}
-          Show inactive
+          {t("showInactive")}
         </label>
       </div>
       <Resource request={projects}>
         {visible.length === 0 ? (
-          <NoRows label="matching projects" />
+          <NoRows label={t("matchProjectRows")} />
         ) : (
           <DataTable<Schema<"Project">>
-            label="Projects"
+            label={t("projects")}
             rowKey={(project) => project.id}
             rows={visible}
             columns={[
               {
                 id: "name",
-                header: "Project",
+                header: t("project"),
                 rowHeader: true,
                 cell: (entry) =>
                   entry.status === "deleting" ? (
@@ -109,24 +111,24 @@ export function ProjectsPage() {
               },
               {
                 id: "public",
-                header: "Public ID",
+                header: t("publicId"),
                 cell: (entry) => (
                   <CopyValue
                     value={entry.public_id}
                     displayValue={truncateId(entry.public_id)}
-                    label={`Copy public ID for ${entry.name}`}
+                    label={t("copyNamedPublicId", { name: entry.name })}
                   />
                 ),
               },
-              { id: "owner", header: "Belongs to", cell: (entry) => entry.belongs_to ?? "—" },
+              { id: "owner", header: t("belongsTo"), cell: (entry) => entry.belongs_to ?? "—" },
               {
                 id: "status",
-                header: "Status",
+                header: t("status"),
                 cell: (entry) => <ResourceStatus value={entry.status} />,
               },
               {
                 id: "updated",
-                header: "Updated",
+                header: t("updated"),
                 cell: (entry) => <Timestamp value={entry.updated_at} />,
               },
             ]}
@@ -146,11 +148,12 @@ export function ProjectsPage() {
 }
 
 function CreateProject({ onClose }: { readonly onClose: () => void }) {
+  const t = useControlT();
   const { api, queries } = useUnlocked();
   const navigate = useNavigate();
   const command = useCommand();
   return (
-    <ModalDialog open title="Create Project" dismissible={!command.busy} onClose={onClose}>
+    <ModalDialog open title={t("createProject")} dismissible={!command.busy} onClose={onClose}>
       <form
         className="grid gap-4"
         onSubmit={(event) => {
@@ -169,22 +172,22 @@ function CreateProject({ onClose }: { readonly onClose: () => void }) {
             await queries.invalidateQueries({ queryKey: keys.projects });
             onClose();
             await navigate(projectUrl(project.id));
-          }, "Project created");
+          }, "projectCreated");
         }}
       >
-        <Field label="Name">
+        <Field label={t("name")}>
           {(props) => <Input {...props} name="name" required autoComplete="off" maxLength={128} />}
         </Field>
-        <Field label="Belongs to" optional>
+        <Field label={t("belongsTo")} optional>
           {(props) => <Input {...props} name="owner" autoComplete="off" maxLength={128} />}
         </Field>
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" busy={command.busy}>
-            Create Project
+            {t("createProject")}
           </Button>
         </div>
       </form>

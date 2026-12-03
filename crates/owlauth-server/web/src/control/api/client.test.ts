@@ -1,3 +1,4 @@
+import { ControlRequestError, controlErrorKey } from "./errors";
 import { vi } from "vitest";
 
 import {
@@ -52,7 +53,7 @@ it("intercepts a 401 before returning it even without the result helper, and rev
   const session = createControlClient("operator-test", { fetcher, onUnauthorized });
   await expect(session.api.GET("/v1/system")).rejects.toMatchObject({
     status: 401,
-    message: "The API key could not be verified.",
+    name: "ControlRequestError",
   });
   expect(onUnauthorized).toHaveBeenCalledOnce();
   await expect(session.api.GET("/v1/system")).rejects.toMatchObject({ name: "AbortError" });
@@ -73,7 +74,7 @@ it("keeps probes anonymous and hides malformed error bodies and server-supplied 
   ).resolves.toEqual({ status: "ok" });
   await expect(read(api.GET("/v1/system"))).rejects.toMatchObject({
     status: 422,
-    message: "The server rejected the request. Review the fields and try again.",
+    message: "Control request failed",
   });
 });
 
@@ -99,17 +100,40 @@ it("sends a reusable attempt key and describes a one-time conflict without promi
         body: { name },
       }),
     );
-  await expect(submit("job")).rejects.toThrow("one-time value cannot be shown again");
-  await expect(submit("changed")).rejects.toThrow("Restore the previous inputs");
+  await expect(submit("job")).rejects.toMatchObject({
+    status: 409,
+    code: "idempotency_not_replayable",
+  });
+  await expect(submit("changed")).rejects.toMatchObject({
+    status: 409,
+    code: "one_time_inputs_changed",
+  });
   expect(fetcher).toHaveBeenCalledOnce();
-  await expect(submit("job")).rejects.toThrow("one-time value cannot be shown again");
+  await expect(submit("job")).rejects.toMatchObject({
+    status: 409,
+    code: "idempotency_not_replayable",
+  });
   expect(seen[0]).toMatch(/^console_/u);
   expect(seen[0]).toBe(seen[1]);
 });
 
 it("denies an unrecognized system envelope with no diagnostic metadata", async () => {
   const fetcher = () => Promise.resolve(Response.json({ ...system, capabilities: [42] }));
-  await expect(verifyControlKey("operator-test", { fetcher })).rejects.toThrow(
-    "The API key could not be verified.",
+  await expect(verifyControlKey("operator-test", { fetcher })).rejects.toMatchObject({
+    status: 401,
+    name: "ControlRequestError",
+  });
+});
+
+it("maps public codes and HTTP fallbacks without rendering untrusted problem details", () => {
+  expect(controlErrorKey(new ControlRequestError(409, { code: "one_time_inputs_changed" }))).toBe(
+    "oneTimeInputsChanged",
   );
+  expect(
+    controlErrorKey(new ControlRequestError(422, { code: "bad shape", detail: "secret" })),
+  ).toBe("requestRejected");
+  expect(controlErrorKey(new ControlRequestError(429, { code: "future_code" }))).toBe(
+    "tooManyRequests",
+  );
+  expect(controlErrorKey(new TypeError("secret"))).toBe("requestConnectivity");
 });

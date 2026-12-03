@@ -1,3 +1,4 @@
+import { useControlT } from "../../i18n";
 import { ProviderIcon } from "../../../shared/brand/ProviderIcon";
 import { Section, Switch } from "../../../shared/ui";
 import { read, write } from "../../api/client";
@@ -15,6 +16,7 @@ export function ApplicationAuthentication({
   readonly projectId: string;
   readonly applicationId: string;
 }) {
+  const t = useControlT();
   const { api, queries, system } = useUnlocked();
   const params = appParams(projectId, applicationId);
   const baseKey = keys.resource(projectId, "application", applicationId);
@@ -47,16 +49,13 @@ export function ApplicationAuthentication({
   return (
     <div className="grid gap-6">
       {providersEnabled && (
-        <Section
-          title="Provider assignments"
-          description="Assignment allows this application to offer the provider when the provider is active."
-        >
+        <Section title={t("providerAssignments")} description={t("providerAssignmentHelp")}>
           <Resource request={providers}>
             <Resource request={assignments}>
               {providers.items.length === 0 ? (
-                <NoRows label="providers" />
+                <NoRows label={t("providerRows")} />
               ) : (
-                <ul className="divide-y divide-owl-border border-y border-owl-border">
+                <ul className="-mx-5 -my-5 divide-y divide-owl-border">
                   {providers.items.map((provider) => {
                     const assigned =
                       assignments.data?.items.some(({ provider_id: id }) => id === provider.id) ??
@@ -64,15 +63,22 @@ export function ApplicationAuthentication({
                     return (
                       <li
                         key={provider.id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3"
+                        className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-owl-surface-subtle/60"
                       >
-                        <span className="flex items-center gap-2">
+                        <span className="flex items-center gap-3">
                           <ProviderIcon provider={provider.kind} />
-                          {provider.display_name}
+                          <span className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-medium text-owl-ink">
+                              {provider.display_name}
+                            </span>
+                            <code className="font-mono text-xs text-owl-subtle">
+                              {provider.key}
+                            </code>
+                          </span>
                           <ResourceStatus value={provider.status} />
                         </span>
                         <Switch
-                          aria-label={`Assign ${provider.display_name}`}
+                          aria-label={t("assignProvider", { provider: provider.display_name })}
                           checked={assigned}
                           disabled={providerCommand.busy}
                           onCheckedChange={(enabled) => {
@@ -93,11 +99,11 @@ export function ApplicationAuthentication({
                                   queryKey: baseKey,
                                 });
                               },
-                              enabled ? "Provider assigned" : "Provider unassigned",
+                              enabled ? "providerAssigned" : "providerUnassigned",
                             );
                           }}
                         >
-                          {assigned ? "Assigned" : "Not assigned"}
+                          {assigned ? t("assigned") : t("notAssigned")}
                         </Switch>
                       </li>
                     );
@@ -111,10 +117,7 @@ export function ApplicationAuthentication({
         </Section>
       )}
       {emailEnabled && (
-        <Section
-          title="Passwordless Email"
-          description="Assign email to this application. Project policy and SMTP readiness determine whether users can sign in."
-        >
+        <Section title={t("passwordlessEmail")} description={t("emailAssignmentHelp")}>
           <Resource request={email}>
             {email.data && (
               <div className="grid gap-3">
@@ -132,10 +135,10 @@ export function ApplicationAuthentication({
                         }),
                       );
                       await queries.invalidateQueries({ queryKey: baseKey });
-                    }, "Email assignment saved");
+                    }, "emailAssignmentSaved");
                   }}
                 >
-                  Allow passwordless email
+                  {t("allowPasswordlessEmail")}
                 </Switch>
                 {email.data.enabled && <SmtpReadiness projectId={projectId} />}
                 <CommandError error={emailCommand.error} />

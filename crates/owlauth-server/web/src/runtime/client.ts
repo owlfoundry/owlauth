@@ -5,6 +5,8 @@ import { assertSameOriginPlaneUrl, readConfiguredBase } from "../shared/configur
 import { isBoundedText, isRecord, isUuid } from "./bootstrap";
 import type { MagicBootstrap } from "./bootstrap";
 
+import { RuntimeRequestError } from "./errors";
+
 type Schemas = components["schemas"];
 
 let client: ReturnType<typeof createClient<paths>> | undefined;
@@ -27,21 +29,12 @@ export function runtimeClient() {
   return client;
 }
 
-class RuntimeRequestError extends Error {
-  constructor(
-    readonly status: number,
-    readonly details: Schemas["RuntimeError"] | null,
-  ) {
-    super(details?.message ?? "Runtime request failed");
-  }
-}
-
-function runtimeError(value: unknown): Schemas["RuntimeError"] | null {
-  if (!isRecord(value)) return null;
+function runtimeErrorCode(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
   const { code, message, request_id } = value;
   return isBoundedText(code, 64) && isBoundedText(message, 512) && isBoundedText(request_id, 128)
-    ? { code, message, request_id }
-    : null;
+    ? code
+    : undefined;
 }
 
 export function checkedReply<T>(reply: { data?: T; error?: unknown; response: Response }): T {
@@ -49,16 +42,8 @@ export function checkedReply<T>(reply: { data?: T; error?: unknown; response: Re
   const mediaType = reply.response.headers.get("Content-Type")?.split(";", 1)[0]?.toLowerCase();
   throw new RuntimeRequestError(
     reply.response.status,
-    mediaType === "application/json" ? runtimeError(reply.error) : null,
+    mediaType === "application/json" ? runtimeErrorCode(reply.error) : undefined,
   );
-}
-
-export function requestMessage(error: unknown, fallback: string): string {
-  return error instanceof RuntimeRequestError ? (error.details?.message ?? fallback) : fallback;
-}
-
-export function hasHttpStatus(error: unknown, ...statuses: number[]): boolean {
-  return error instanceof RuntimeRequestError && statuses.includes(error.status);
 }
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);

@@ -1,3 +1,4 @@
+import { useSharedT } from "../i18n";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 
@@ -10,9 +11,10 @@ interface CopyButtonProps {
 
 function ClipboardControl({
   value,
-  label = "Copy value",
+  label,
   onFailure,
 }: CopyButtonProps & { readonly onFailure?: () => void }) {
+  const t = useSharedT();
   const [state, setState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
 
   async function copy() {
@@ -33,7 +35,7 @@ function ClipboardControl({
         iconOnly
         variant="quiet"
         size="sm"
-        aria-label={label}
+        aria-label={label ?? t("copyValue")}
         busy={state === "copying"}
         onClick={() => {
           void copy();
@@ -42,13 +44,11 @@ function ClipboardControl({
         <Icon size={16} aria-hidden="true" />
       </Button>
       <span className="sr-only" role="status">
-        {state === "copied" ? "Copied to clipboard." : ""}
+        {state === "copied" ? t("copied") : ""}
       </span>
       {state === "failed" && (
         <span className="text-xs text-owl-danger" role="alert">
-          {onFailure === undefined
-            ? "Copy failed."
-            : "Copy failed. Select and copy the value manually."}
+          {onFailure === undefined ? t("copyFailed") : t("copyFailedManual")}
         </span>
       )}
     </span>

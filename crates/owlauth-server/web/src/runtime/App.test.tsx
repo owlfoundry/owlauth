@@ -95,7 +95,11 @@ test("lists email first and keeps server provider order; POSTs the selected prov
   const destination = "https://identity.test/authorize?state=abc";
   json({ url: destination });
   showLogin();
-  expect(screen.getAllByRole("button").map((element) => element.textContent)).toEqual([
+  expect(
+    within(screen.getByRole("region", { name: "Sign in to Example App" }))
+      .getAllByRole("button")
+      .map((element) => element.textContent),
+  ).toEqual([
     "Continue with email",
     "Continue with Work Account",
     "Continue with GitHub",
@@ -127,7 +131,7 @@ test.each([{ status: "consumed" } as const, { expires_at: "2000-01-01T00:00:00Z"
     const heading = screen.getByRole("heading", { level: 1 });
     expect(heading).toHaveFocus();
     expect(heading.parentElement).toHaveAttribute("aria-live", "polite");
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region")).queryByRole("button")).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   },
 );
@@ -138,7 +142,7 @@ test.each([
 ] as const)("shows a fixed %s terminal without retrying or navigating", (code, title) => {
   render(<App bootstrap={{ flow: "error", code }} />);
   expect(screen.getByRole("heading", { name: title })).toHaveFocus();
-  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(within(screen.getByRole("region")).queryByRole("button")).not.toBeInTheDocument();
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
   expect(fetchMock).not.toHaveBeenCalled();
   expect(replace).not.toHaveBeenCalled();
@@ -279,7 +283,7 @@ test("magic handoff waits for explicit confirmation even with StrictMode, then s
 test("a page opened without a transfer token cannot submit a magic proof", () => {
   render(<App bootstrap={{ flow: "email-magic", data: { ...magic, transferToken: null } }} />);
   expect(screen.getByRole("heading", { name: "This email link is incomplete" })).toHaveFocus();
-  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(within(screen.getByRole("region")).queryByRole("button")).not.toBeInTheDocument();
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
@@ -413,4 +417,55 @@ test("proves both mutation slots independently, then confirms proof readiness wi
   expect(screen.getByText(/Identity ownership hasn’t changed yet/)).toBeInTheDocument();
   await request(4, `${apiRoot}/identity-mutations/${id}/confirm`, { csrf: project.csrf });
   expect(replace).not.toHaveBeenCalled();
+});
+
+test("switches locale on an OTP step without clearing its code, challenge, or active error", async () => {
+  json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
+  json({ code: "unauthorized", message: "private proof information", request_id: "sample" }, 401);
+  showLogin();
+  click("Continue with email");
+  text("Email address", "owl@example.test");
+  click("Send verification code");
+  await screen.findByRole("heading", { name: "Enter your verification code" });
+  text("Verification code", "123456");
+  click("Verify code");
+  expect(await screen.findByRole("alert")).toHaveTextContent("That code is invalid or expired");
+
+  click("中文");
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(document.title).toBe("OwlAuth 托管认证");
+  expect(screen.getByLabelText("验证码")).toHaveValue("123456");
+  expect(screen.getByRole("alert")).toHaveTextContent("验证码无效或已过期");
+  expect(screen.getByRole("button", { name: /重新发送验证码/u })).toBeDisabled();
+  expect(screen.queryByText(/private proof information/u)).not.toBeInTheDocument();
+
+  click("EN");
+  expect(document.documentElement.lang).toBe("en");
+  expect(document.title).toBe("OwlAuth Hosted Authentication");
+  expect(screen.getByLabelText("Verification code")).toHaveValue("123456");
+  expect(screen.getByRole("alert")).toHaveTextContent("That code is invalid or expired");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test("a stale identity mutation sends the user to the original sender for a new link", async () => {
+  const mutation: MutationBootstrap = {
+    ...project,
+    intent_id: id,
+    kind: "link",
+    status: "pending",
+    expires_at: activeUntil(),
+    providers: [],
+    email_proof_modes: [],
+    slots: [{ id: secondSlot, purpose: "new_identity", verified: true }],
+  };
+  json({ code: "unauthorized", message: "private diagnostic", request_id: "sample" }, 401);
+  render(<App bootstrap={{ flow: "identity-mutation", data: mutation }} />);
+  click("Confirm proof ready");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Ask the person who sent the request for a new link",
+  );
+  click("中文");
+  expect(screen.getByRole("alert")).toHaveTextContent("请联系请求发送方获取新链接");
+  expect(screen.queryByText(/private diagnostic/u)).not.toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });

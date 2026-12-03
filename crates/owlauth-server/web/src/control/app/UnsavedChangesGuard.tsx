@@ -1,3 +1,4 @@
+import { useControlT } from "../i18n";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useBlocker } from "react-router";
@@ -8,6 +9,7 @@ type Register = (id: symbol, dirty: boolean) => void;
 const Context = createContext<Register>(() => undefined);
 
 export function UnsavedChangesGuard({ children }: { readonly children: ReactNode }) {
+  const t = useControlT();
   const [dirty, setDirty] = useState<ReadonlySet<symbol>>(new Set());
   const register = useCallback<Register>((id, value) => {
     setDirty((previous) => {
@@ -36,9 +38,9 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
       {blocker.state === "blocked" && (
         <ConfirmDialog
           open
-          title="Discard unsaved changes?"
-          description="Changes on this page have not been saved."
-          confirmLabel="Discard changes"
+          title={t("discardChangesTitle")}
+          description={t("discardChangesDescription")}
+          confirmLabel={t("discardChanges")}
           destructive
           onConfirm={blocker.proceed}
           onClose={blocker.reset}
