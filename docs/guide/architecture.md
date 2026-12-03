@@ -1,34 +1,48 @@
 # Architecture
 
-OwlAuth serves three API surfaces on two listeners. PostgreSQL is the shared durable authority. A deployment can run both listeners in one process or run Auth and Control separately.
+OwlAuth serves three HTTP API surfaces and two embedded browser applications across two listeners backed by PostgreSQL 17. A deployment can run both listeners in one process (`OWLAUTH_MODE=all`) or split Auth and Control into separate processes sharing the same database.
 
 | Surface | Listener | Credential | Responsibility |
 | --- | --- | --- | --- |
-| Runtime | Auth | Publishable Application binding for login; operation-specific proof, cookie, or session credential thereafter | Sign-in, user identity proof, sessions, current user, Project JWKS |
-| Server API | Auth | Project server key | Backend identity reads and live access-token introspection |
-| Control | Control | Deployment operator key | Project, Application, provider, user, key, SMTP, and webhook administration |
+| Runtime API & Hosted UI (`/auth/`) | Auth | Application publishable key for login start; transaction cookies, CSRF, or session tokens thereafter | Sign-in, email proof, browser logout, identity proof, sessions, current user, Project JWKS |
+| Server API | Auth | Project server key | Backend identity reads, email lookup, and live access-token introspection |
+| Control API & Console (`/console/`) | Control | Deployment operator key | Project, Application, provider, user, key, SMTP, and webhook administration |
 
 ```mermaid
 flowchart LR
-    App[Application or browser] --> Runtime[Runtime API]
-    Backend[Application backend] --> Server[Server API]
-    Operator[Operator or automation] --> Control[Control API]
-    Runtime --> PG[(PostgreSQL)]
+    Browser[User browser / App] --> Auth["Auth listener"]
+    Backend[Application backend] --> Auth
+    Operator[Operator / CLI / MCP] --> Control["Control listener"]
+    Auth --> Runtime["Runtime API + Hosted UI (/auth/)"]
+    Auth --> Server["Server API"]
+    Control --> Admin["Control API + Console (/console/)"]
+    Runtime --> PG[(PostgreSQL 17)]
     Server --> PG
-    Control --> PG
-    Runtime --> Providers[Upstream identity providers]
+    Admin --> PG
+    Runtime --> Providers[Upstream OIDC / GitHub / SMTP]
 ```
 
-Runtime and Server API share Auth availability at the listener level, but use separate routers, credentials, response policies, and pools. Auth readiness checks both pools; Control readiness checks its own. Put the Control listener on an operator network. Co-locating the listeners does not make their keys interchangeable.
+Runtime and Server API share the Auth listener while maintaining separate routers, credentials, response policies, and PostgreSQL pools. Auth `/ready` checks both pools; Control `/ready` checks its own. Put Control on an operator-only network.
 
-## Project and Application
+## Project and Application model
 
-A Project is the isolation boundary for identities, signing keys, and sessions. Its Applications share the Project user directory but configure their own allowed origins, redirect URIs, provider assignments, email assignment, and user projections. Control uses resource IDs for administration; the Runtime SDK uses the Project and Application public IDs and an Application publishable key.
+A **Project** is the isolation boundary for user directories, Ed25519 signing keys, providers, and sessions. Related **Applications** inside a Project share that user directory while each defining its own allowed origins, redirect URIs, assigned sign-in methods, user projection fields, and webhook endpoints.
 
-OwlAuth acts as an OAuth/OIDC client to upstream providers. Downstream Applications use the OwlAuth login and session protocol, not generic OAuth discovery. An Application owns its own authorization decisions.
+- Control and Server API paths take internal resource UUIDs (`project_id`, `application_id`).
+- Runtime APIs, SDKs, and JWT `aud`/`app_id` claims use public IDs (`owl_prj_...`, `owl_app_...`) and publishable keys (`owl_pk_...`).
+- OwlAuth acts as an OAuth/OIDC client to upstream providers; downstream Applications integrate through OwlAuth's PKCE handoff protocol.
+- Applications own product authorization (memberships, roles, billing, and resource access).
 
-## Integration boundaries
+## OpenAPI contracts and embedded web assets
 
-The [Runtime SDKs](sdks.md) implement the Application protocol. Backends use the separate Server API OpenAPI contract. Operators use Control through the embedded Control Console (`/console/`), direct HTTP, the CLI, or [remote MCP](agent-integrations.md). `make openapi` exports one contract for each surface into `target/openapi/`.
+The server binary can export all three OpenAPI 3.1 contracts directly without a source checkout:
 
-`owlauth-server` embeds two isolated browser applications compiled against their respective OpenAPI contracts: the Hosted Auth UI on Auth (`/auth/`) for login, email proof, browser logout, and identity mutation ceremonies, and the Control Console on Control (`/console/`) for operator administration. Neither browser surface imports the Server API contract or persists privileged credentials in browser storage.
+```sh
+owlauth-server --openapi runtime > runtime.json
+owlauth-server --openapi server > server.json
+owlauth-server --openapi control > control.json
+```
+
+From a source checkout, `make openapi` exports all three contracts into `target/openapi/`.
+
+The [Hosted Auth UI and Control Console](web-surfaces.md) are compiled independently against their respective Runtime and Control OpenAPI contracts, fingerprinted, verified by SHA-256 at build and startup, and embedded into `owlauth-server`. The [Runtime SDKs](sdks.md) implement the Application protocol; backends call the Server API directly using `server.json`; operators manage deployments via `/console/`, the [CLI, or remote MCP](agent-integrations.md).

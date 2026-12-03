@@ -1,46 +1,64 @@
 # Deployment
 
-Run OwlAuth against PostgreSQL 17. Begin with a fresh database and the v1 baseline; an existing v0 database is not an upgrade source. Use a reviewed artifact for the v1 code you intend to deploy. From the corresponding source checkout, `make build` produces the release `owlauth-server` and `owlauth` binaries.
+OwlAuth runs as a single Rust binary backed by PostgreSQL 17. Prebuilt container images (`ghcr.io/owlfoundry/owlauth`) target `linux/amd64`; build locally from `Dockerfile` for ARM64 or custom targets. Always pin an explicit release tag (such as `ghcr.io/owlfoundry/owlauth:0.5.0`) in production.
 
-## Configure listeners and storage
+## Quickstart vs production Compose
 
-| Setting | Purpose |
-| --- | --- |
-| `OWLAUTH_MODE` | `all` (default), `auth`, or `control` |
-| `OWLAUTH_AUTH_LISTEN`, `OWLAUTH_CONTROL_LISTEN` | Local bind addresses (defaults `127.0.0.1:8080` and `127.0.0.1:8081`) |
-| `OWLAUTH_AUTH_URL`, `OWLAUTH_CONTROL_URL` | Client-facing URLs; use HTTPS outside loopback |
-| `OWLAUTH_DEPLOYMENT_ID` | Stable non-secret identity for custody and Control discovery |
-| `OWLAUTH_DATABASE_URL` | Common PostgreSQL URL fallback |
-| `OWLAUTH_RUNTIME_DATABASE_URL`, `OWLAUTH_SERVER_DATABASE_URL`, `OWLAUTH_CONTROL_DATABASE_URL` | Individual serving-role connections |
-| `OWLAUTH_RUNTIME_POOL_SIZE`, `OWLAUTH_SERVER_POOL_SIZE`, `OWLAUTH_CONTROL_POOL_SIZE` | Maximum connections per serving pool (`20`, `10`, `10`) |
-| `OWLAUTH_MIGRATION_MODE`, `OWLAUTH_MIGRATION_DATABASE_URL` | `auto` to apply the baseline with a schema owner; `verify` (default) to validate it on startup |
+The repository root [`compose.yml`](https://github.com/owlfoundry/owlauth/blob/main/compose.yml) runs PostgreSQL 17 and `owlauth-server` in `all` mode on loopback ports (`127.0.0.1:8080` and `127.0.0.1:8081`) with `OWLAUTH_MIGRATION_MODE=auto` for rapid evaluation.
 
-All configured pools must use the same PostgreSQL host, port, and database. Use a separate role per serving pool and a separate schema owner for migration. Serving roles need to read `public._sqlx_migrations`. When splitting processes, point both at the same durable database and use the same deployment ID and compatible key rings. Plan total PostgreSQL connections across all process replicas.
+The published container image defaults to `OWLAUTH_MODE=auth` listening on `0.0.0.0:8080` with a built-in `/health` probe on port `8080`. When running `control` mode or a custom port, set `OWLAUTH_CONTROL_LISTEN=0.0.0.0:8081` (or your chosen bind address) and configure your container/orchestrator health check to probe `/health` and `/ready` on the active listener port.
 
-Reverse-proxy Auth for Application access and restrict Control ingress to operators. Configure separate TLS endpoints. Both listeners expose `/health` and `/ready`; Auth readiness checks Runtime and Server API pools, and Control checks its own. Publish only the origins clients are meant to use, and register the provider callback URIs returned by Control.
-
-## Supply protected configuration
+## Listeners, URLs, and storage
 
 | Setting | Purpose |
 | --- | --- |
-| `OWLAUTH_RUNTIME_ROOT_KEYS` | Runtime envelope and digest protection |
-| `OWLAUTH_CUSTODY_ROOT_KEYS` | Local software custody protection |
+| `OWLAUTH_MODE` | `all` (binary default), `auth` (image default), or `control` |
+| `OWLAUTH_AUTH_LISTEN`, `OWLAUTH_CONTROL_LISTEN` | Local socket bind addresses (`127.0.0.1:8080` and `127.0.0.1:8081` by default; use `0.0.0.0:...` inside containers) |
+| `OWLAUTH_AUTH_URL`, `OWLAUTH_CONTROL_URL` | Canonical external origin URLs (`https://...` outside loopback, root path `/` only) |
+| `OWLAUTH_DEPLOYMENT_ID` | Stable deployment identity bound to key custody and Control discovery |
+| `OWLAUTH_DATABASE_URL` | Shared PostgreSQL URL fallback |
+| `OWLAUTH_RUNTIME_DATABASE_URL`, `OWLAUTH_SERVER_DATABASE_URL`, `OWLAUTH_CONTROL_DATABASE_URL` | Dedicated least-privilege serving-role connections |
+| `OWLAUTH_RUNTIME_POOL_SIZE`, `OWLAUTH_SERVER_POOL_SIZE`, `OWLAUTH_CONTROL_POOL_SIZE` | Per-pool connection limits (defaults `20`, `10`, `10`) |
+| `OWLAUTH_MIGRATION_MODE`, `OWLAUTH_MIGRATION_DATABASE_URL` | `auto` applies baseline migrations with a schema owner; `verify` (default) validates applied history on startup |
+
+All configured pools must target the same PostgreSQL host, port, and database. For production:
+
+- Provision a fresh PostgreSQL 17 database for the v1 schema baseline.
+- Use separate database roles per serving pool (`runtime`, `server`, `control`) with `verify` mode, and a separate schema owner role for `auto` migrations. Serving roles require `SELECT` on `public._sqlx_migrations`.
+- Enforce PostgreSQL TLS (`sslmode=verify-full` with CA certificate) and size connection pools across replicas.
+- Terminate HTTPS at a reverse proxy in front of Auth (`OWLAUTH_AUTH_URL`) and restrict Control (`OWLAUTH_CONTROL_URL`) to an operator network or VPN. Preserve the configured `Host` header when proxying Control (required for remote MCP admission).
+- Both listeners expose `/health` and `/ready`; Auth readiness verifies both the Runtime and Server API pools, and Control verifies its own pool.
+
+## Keys and protected configuration
+
+| Setting | Purpose |
+| --- | --- |
+| `OWLAUTH_RUNTIME_ROOT_KEYS` | Runtime envelope encryption and digest protection |
+| `OWLAUTH_CUSTODY_ROOT_KEYS` | Local software key-custody envelope protection |
 | `OWLAUTH_SERVER_KEY_DIGEST_KEYS` | Project server-key credential digests |
-| `OWLAUTH_CONTROL_API_KEY` | Required when Control runs; `owl_ctrl_v1_` plus a 32-byte unpadded base64url secret |
-| `OWLAUTH_CONTROL_MCP_ENABLED` | `false` by default; enables remote MCP on Control |
-| `OWLAUTH_EGRESS_CA_FILE` | Optional PEM CA bundle for outbound TLS |
-| `OWLAUTH_ALLOW_HTTP_LOOPBACK_PROVIDERS` | `false` by default; permits loopback HTTP in the upstream transport for development; Control still requires HTTPS for registered provider issuers |
+| `OWLAUTH_CONTROL_API_KEY` | Required when Control runs: `owl_ctrl_v1_` + 32-byte unpadded base64url secret |
+| `OWLAUTH_CONTROL_MCP_ENABLED` | `false` by default; enables Streamable HTTP MCP on Control |
+| `OWLAUTH_EGRESS_CA_FILE` | Optional PEM CA bundle for outbound HTTPS/SMTP verification |
+| `OWLAUTH_ALLOW_HTTP_LOOPBACK_PROVIDERS` | `false` by default; permits loopback HTTP in the upstream transport for local provider testing |
 
-Generate independent 32-byte random keys. Each ring is comma-separated `version:base64url` with unpadded values and the active writer first. Distribute a new version for reads before switching writes; retain old versions while stored data still references them. Keep operational secrets in a secret manager. The repository's `.env.example` contains public local test values.
+Generate four independent 32-byte keys (never reuse key material across trust domains):
 
-## Retention and recovery
+```sh
+key() { openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+echo "OWLAUTH_RUNTIME_ROOT_KEYS=1:$(key)"
+echo "OWLAUTH_CUSTODY_ROOT_KEYS=1:$(key)"
+echo "OWLAUTH_SERVER_KEY_DIGEST_KEYS=1:$(key)"
+echo "OWLAUTH_CONTROL_API_KEY=owl_ctrl_v1_$(key)"
+```
 
-Schedule bounded pruning with a database role that can delete eligible rows. The command takes the first configured URL from `OWLAUTH_CONTROL_DATABASE_URL`, `OWLAUTH_RUNTIME_DATABASE_URL`, and `OWLAUTH_DATABASE_URL`, in that order. It verifies the existing schema and emits a JSON report.
+Each key ring accepts comma-separated `version:base64url` entries with the active writer first. To rotate a ring, deploy the new key as a reader first, promote it to first position on the next rollout, and retain older versions while stored records still reference them. Store all secrets in a secret manager and back up both PostgreSQL and matching key rings together.
+
+## Scheduled maintenance pruning
+
+Run bounded pruning on a schedule using a database role with `DELETE` privileges on expired rows:
 
 ```sh
 owlauth-server maintenance prune --batch-size 1000
 ```
 
-The default batch size is 1,000 per class; accepted sizes are 1–10,000. Run the command repeatedly on a schedule to clear expired proof, session, delivery, and idempotency state. It is not a full data deletion command or an audit retention policy.
-
-Back up PostgreSQL and preserve the matching deployment identity and key material. Validate recovery, TLS, egress rules, pool saturation, and delivery backlog before exposing the service. See [Security](security.md).
+The command reads the first set URL from `OWLAUTH_CONTROL_DATABASE_URL`, `OWLAUTH_RUNTIME_DATABASE_URL`, and `OWLAUTH_DATABASE_URL`, verifies schema history, clears expired proof, session, delivery, and idempotency records (accepted batch sizes `1`–`10000`), and prints a JSON report. See [Security](security.md) for credential and network boundaries.

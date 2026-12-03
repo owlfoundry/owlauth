@@ -1,21 +1,32 @@
 # Security
 
-## Keep credentials on their own surfaces
+## Credential boundaries
 
-- Runtime publishable keys identify an Application. They are public and cannot authorize Server API or Control calls. Treat PKCE verifiers, handoff codes, session tokens, and proof URLs as secrets.
-- A Project server key grants backend reads and introspection within its Project. Store it in a backend secret store. Capture it when created and revoke it when retired or exposed.
-- The Control operator key has deployment-wide authority, including over remote MCP if enabled. Keep it out of user browsers, source code, logs, and model contexts that do not require that authority.
+- **Publishable keys (`owl_pk_...`):** Identify an Application when starting Runtime login flows. Protect PKCE verifiers, handoff codes, session tokens, and hosted proof URLs as secrets.
+- **Project server keys (`owl_sk_v1_...`):** Authorize backend Server API reads and live token introspection within one Project. Store them in a backend secret manager, capture them once on creation, and revoke them on rotation or exposure.
+- **Control operator key (`owl_ctrl_v1_...`):** Grants deployment-wide Control authority across HTTP, CLI, Control Console, and optional remote MCP. Keep it out of end-user application browsers, source repositories, logs, and untrusted prompts. In the official [Control Console](web-surfaces.md) on the Control origin, operators supply it interactively into page memory only; locking, reloading, or leaving the page wipes it immediately.
 
-Register exact Application origins and redirects. Bind the pending login transaction to the browser/application session, validate the full callback and state, and exchange the one-use handoff with its matching PKCE verifier. Clear sensitive parameters before rendering resources that could receive them. Serialize refresh and replace both returned tokens atomically. After an ambiguous handoff or refresh, reauthenticate instead of blindly replaying it.
+## Application sign-in hygiene
 
-## Verify tokens at the trust boundary
+- Register exact Application allowed origins and redirect URIs.
+- Bind each pending login transaction (`state` and PKCE verifier) to the initiating browser session, verify the full callback URL, and consume the pending record once when exchanging `handoff_code`.
+- Strip callback query parameters before rendering pages that could leak them via referrer headers.
+- Serialize token refresh calls and atomically replace both access and refresh tokens. On an ambiguous handoff or refresh failure, reauthenticate cleanly.
 
-Use the Project's JWKS and a vetted JWT verifier. Pin EdDSA, match `kid`, verify signature, issuer, audience and time claims, and check `app_id` for the expected Application. The issuer is the Auth URL followed by `/projects/{project_public_id}`; the audience is the Project public ID. Key discovery uses `/projects/{project_public_id}/.well-known/jwks.json` on Auth.
+## Verify access tokens at the trust boundary
 
-Offline verification cannot see a newly revoked session or disabled user until the JWT expires. Use Project-key introspection when the request needs the current session decision. A valid token establishes identity; your application still decides whether that identity may perform the action.
+Verify JWTs with a vetted library against `/projects/{project_public_id}/.well-known/jwks.json` on Auth:
 
-## Operate the deployment
+- Pin the algorithm to `EdDSA` and match `kid`.
+- Verify signature, `exp`/`nbf`, `iss` (`{OWLAUTH_AUTH_URL}/projects/{project_public_id}`), and `aud` (`project_public_id`).
+- Check `app_id` when restricting a route to a specific Application.
 
-Use HTTPS, restrict Control ingress, separate PostgreSQL roles, and limit outbound traffic to intended provider, SMTP, and webhook destinations. Keep database backups and the compatible key material required to restore them. Exercise restore and verify that clients are using the intended deployment before resuming traffic.
+Offline JWT verification remains valid until token expiration. Call `POST /v1/projects/{project_id}/tokens/introspect` with a Project server key whenever an endpoint requires immediate revocation or user-disablement checks.
 
-OwlAuth is Beta. Report suspected vulnerabilities through [GitHub private vulnerability reporting](https://github.com/owlfoundry/owlauth/security/advisories/new), without real credentials or user data.
+## Operational hardening
+
+- Terminate HTTPS in front of Auth and isolate Control behind an operator VPN or private ingress.
+- Use dedicated PostgreSQL serving roles with `OWLAUTH_MIGRATION_MODE=verify` and restrict outbound provider/SMTP/webhook destinations via Project egress policies.
+- Back up PostgreSQL together with the matching `OWLAUTH_DEPLOYMENT_ID` and root key rings, and periodically test restore.
+
+Report suspected vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/owlfoundry/owlauth/security/advisories/new).

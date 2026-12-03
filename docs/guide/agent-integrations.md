@@ -1,25 +1,49 @@
 # CLI and agent integrations
 
-Use the `owlauth` CLI for direct operator workflows and scripts. Use remote MCP only when an agent needs deployment-wide Control authority. Applications use the [Runtime SDKs](sdks.md), and customer backends use the [Server API](architecture.md).
+Choose the operator surface that fits the task:
 
-## CLI: pin the deployment before sending a key
+- **Control Console (`/console/`):** Interactive browser workflows and sensitive one-time secret creation (see [Hosted UI & Control Console](web-surfaces.md)).
+- **`owlauth` CLI:** Scripted administration, CI automation, and terminal workflows with discovery pinning.
+- **Remote Control MCP:** Optional Streamable HTTP endpoint for agents that require deployment-wide Control authority.
+
+## Install the CLI
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/owlfoundry/owlauth/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/owlfoundry/owlauth/main/scripts/install.ps1 | iex
+```
+
+Or build from source with `cargo install owlauth-cli`. See the [CLI README](https://github.com/owlfoundry/owlauth/blob/main/crates/owlauth-cli/README.md) for checksum verification, version pinning, and self-update details.
+
+## Pin a deployment and run commands
+
+Preview discovery first, verify the deployment identity, then pin with `--yes`:
 
 ```sh
 owlauth profile add production --endpoint https://control.example.com
 owlauth profile add production --endpoint https://control.example.com --yes
-# Inject OWLAUTH_CONTROL_API_KEY from your secret manager.
+# Supply OWLAUTH_CONTROL_API_KEY via your secret manager or environment.
 owlauth --profile production system
 owlauth --profile production project list --limit 25
 ```
 
-Review the discovery preview before confirming. A profile stores the deployment pin and credential variable name, not the key. Use `--credential-env NAME` to select a different variable. Each remote call checks the pin before reading or sending the key. Use `profile rebind` only for an intentional deployment identity change. HTTP is allowed only on loopback.
+Profiles store only the pinned deployment identity and credential environment variable name (`OWLAUTH_CONTROL_API_KEY` by default, override with `--credential-env NAME`). Every remote call checks the pin before reading or sending the key.
 
-The CLI writes one JSON value to stdout and diagnostics to stderr. Lists accept `--cursor` and `--limit`; revision-checked updates take `--expected-revision`. Use `--client-secret-env NAME` or `--client-secret-stdin` for provider secrets and `--password-env NAME` or `--password-stdin` for SMTP passwords. Use `--help` on the actual subcommand to check its flags.
-
-Capture one-time results directly into an approved secret workflow. Use `--idempotency-key` for eligible mutations, including server-key creation, webhook creation and secret rotation, and identity mutation intent creation. Replaying an accepted request does not disclose its original one-time result.
+- Output is one JSON object on stdout with diagnostics on stderr.
+- Paginated lists accept `--cursor` and `--limit`; revision-checked updates take `--expected-revision`.
+- Pass secrets via `--client-secret-env NAME` / `--client-secret-stdin` (providers) or `--password-env NAME` / `--password-stdin` (SMTP).
+- Pass `--idempotency-key` on eligible mutations (server-key creation, webhook creation/rotation, identity mutation creation).
+- Run `owlauth <group> <command> --help` for exact flags on any operation.
 
 ## Remote Control MCP
 
-Set `OWLAUTH_CONTROL_MCP_ENABLED=true` on Control, then read `GET /.well-known/owlauth` to obtain `mcp_url` (normally `/mcp` on Control). Configure the client for Streamable HTTP, with `Authorization: Bearer` and the Control operator key supplied through secure client configuration. It is not a local `stdio` process. The OwlAuth plugin supplies guidance, not an MCP transport or credentials.
+Enable MCP on Control with `OWLAUTH_CONTROL_MCP_ENABLED=true`, then read `GET /.well-known/owlauth` to discover `mcp_url` (`/mcp` on Control). Configure your MCP client for **Streamable HTTP** with `Authorization: Bearer <OWLAUTH_CONTROL_API_KEY>` (Control MCP runs remotely on the Control listener, not as a local `stdio` process).
 
-MCP adapts the Control operation inventory and enforces the same authorization, revision, and idempotency rules. Tool calls may contain secrets and successful calls may return credentials once. Keep such operations in direct operator workflows when the agent does not need to see those values. Seek explicit operator approval before changing deployments or making destructive changes.
+MCP exposes the reviewed Control operation catalog with the same authorization, revision, and idempotency rules. Keep secret-bearing operations (provider secrets, SMTP passwords, server keys, webhook secrets) in the Control Console or direct CLI workflows when an agent does not need raw secret values in context.

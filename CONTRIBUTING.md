@@ -1,5 +1,17 @@
 # Contributing to OwlAuth
 
+## First contribution
+
+From a fresh checkout with Rust, Node.js, `pnpm`, `uv`, Docker, and Docker Compose:
+
+```sh
+make install
+cp .env.example .env
+make dev
+```
+
+Auth listens on `http://localhost:8080` (`/auth/`) and Control listens on `http://localhost:8081` (`/console/`). Run `make check` and `make test` before opening a pull request, and `make dev-down` when finished.
+
 ## Repository boundaries
 
 Read the [v1 specification](spec/README.md) and focused tests before changing a contract. The two listeners share PostgreSQL but separate consumer authority: Runtime owns public login and sessions; Server API owns Project-key backend reads; Control owns deployment-operator actions. Keep the CLI as an HTTP adapter for Control and each SDK as a standalone Runtime client. Edit public schemas in [`owlauth-types`](crates/owlauth-types/) and generate the OpenAPI exports.

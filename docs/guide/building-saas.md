@@ -1,36 +1,46 @@
 # Building a SaaS with OwlAuth
 
-Use one Project when related Applications should share sign-in identities. Use separate Projects when identity or token trust must be isolated. Keep organization memberships, roles, billing, entitlements, and resource authorization in your application database.
+Group related Applications under one Project when they share a user directory; create separate Projects when identity or token trust should be isolated. Store organization memberships, roles, billing, and resource permissions in your application database keyed by OwlAuth's Project ID and verified `sub`.
 
-## Bind a user to your domain
+## 1. Bind a user to your domain
 
-1. Complete the [Runtime login](sdks.md) and verify the resulting access token in your backend.
-2. Use the Project and verified `sub` as your durable user reference. Check `app_id` for routes restricted to an Application.
-3. Resolve product membership locally before granting access. Do not use email, a display name, or a matching provider account name as a substitute for membership.
+1. Complete the [Runtime login](sdks.md) flow and verify the access token against the Project's JWKS (see [Security](security.md)).
+2. Key your local user record by `(project_public_id, sub)`. Check `app_id` on routes restricted to one Application.
+3. Authorize every request against your local membership and role records.
 
-## Read identity state from a backend
+## 2. Read identity state with the Server API
 
-The Server API is served by Auth, with a separate Project server key. Use the resource IDs in Server API paths; the Runtime public IDs are used in the login client and JWT audience/application claim. Generate `server.json` with `make openapi` for DTO and route details.
+Provision a Project server key in the [Control Console](web-surfaces.md) (**Security → Server Keys**) or via CLI (`owlauth server-key create`), store the one-time credential in your backend secret manager, and call the Server API on the Auth listener.
 
-| Method and path (relative to `/v1/projects/{project_id}`) | Purpose |
+Server API paths and `expected_application_id` use **internal resource UUIDs** (`project_id`, `application_id`), whereas Runtime SDKs and JWT claims use public IDs (`owl_prj_...`, `owl_app_...`). Export the full OpenAPI contract with `owlauth-server --openapi server`.
+
+| Method and path (under `/v1/projects/{project_id}`) | Purpose |
 | --- | --- |
-| `GET /users` | Paginated directory |
-| `POST /users/lookup` | Resolve a verified passwordless email identity (`email` in the JSON body) |
-| `GET /users/{user_id}` | Current user status and revision, including a merge target for a tombstone |
-| `GET /applications/{application_id}/users/{user_id}` | Current Application-scoped projection |
-| `POST /tokens/introspect` | Check the live access-token decision; accepts `token` and optionally `expected_application_id` |
+| `GET /users` | Paginated Project user directory |
+| `POST /users/lookup` | Resolve a verified email identity (`{"email": "..."}`) |
+| `GET /users/{user_id}` | Current user status, revision, and merge target if merged |
+| `GET /applications/{application_id}/users/{user_id}` | Current Application-scoped user projection |
+| `POST /tokens/introspect` | Live access-token check (`token` and optional `expected_application_id` UUID) |
 
 ```sh
 curl -fsS -H "Authorization: Bearer $PROJECT_SERVER_KEY" \
   "$AUTH_URL/v1/projects/$PROJECT_ID/users/$USER_ID"
 ```
 
-Inject the server key into the backend through your secret store; avoid invoking this example on a shared host where command arguments can be inspected. Keep the Control key out of backend application configuration.
+## 3. Sync projections with signed webhooks
 
-## Mirror application projections
+Configure projection fields on each Application, then register a webhook endpoint under **Applications → Your App → Webhooks** in the Control Console (or via `owlauth webhook create`), capture the one-time signing secret, run a test delivery, and activate it.
 
-Applications select projection fields. Treat projections as display data, not entitlement data. Register a webhook endpoint in Control, run a test delivery, then activate it. Consume `user.projection.created`, `user.projection.updated`, and `user.projection.disabled` as applicable. Use Server API reads to rehydrate current state when needed.
+Subscribed events:
 
-Authenticate the exact request body before parsing it. The `owlauth-webhook-id` header is the event ID; `owlauth-webhook-timestamp` is Unix time in seconds. For each candidate signature in the comma-separated `owlauth-webhook-signature` header, compare `v1=` plus the unpadded base64url HMAC-SHA256 of `timestamp.event_id.raw_body` against your expected value in constant time. Decode the provisioned base64url secret to bytes before using it as the HMAC key. During rotation both secrets can sign the same event. Reject timestamps outside your accepted delivery window.
+- `user.projection.created`
+- `user.projection.updated`
+- `user.projection.disabled`
 
-Deliveries can repeat and may arrive out of order. Deduplicate by event ID; apply projection revisions monotonically for each Project, Application, and user. Acknowledge only after durable processing. Keep identity linkage, merges, and disablement separate from automatic product permission changes.
+Verify every delivery against the raw request body before parsing JSON:
+
+- `owlauth-webhook-id`: event ID (use for idempotency deduplication).
+- `owlauth-webhook-timestamp`: Unix timestamp in seconds (reject deliveries outside your tolerance window).
+- `owlauth-webhook-signature`: comma-separated candidates formatted as `v1=<unpadded-base64url-hmac-sha256>`.
+
+Compute HMAC-SHA256 using the decoded base64url webhook secret bytes over `"{timestamp}.{event_id}.{raw_body}"` and compare in constant time against each `v1=` signature candidate (two active secrets may sign during secret rotation). Apply projection updates monotonically by revision and rehydrate via `GET /applications/{application_id}/users/{user_id}` whenever needed.

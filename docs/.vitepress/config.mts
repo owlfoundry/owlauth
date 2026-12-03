@@ -3,14 +3,14 @@ import { defineConfig } from "vitepress";
 export default defineConfig({
   title: "OwlAuth",
   description:
-    "Self-hostable, project-scoped authentication and identity infrastructure",
+    "Self-hosted, project-scoped authentication and identity infrastructure backed by PostgreSQL",
   cleanUrls: true,
   sitemap: {
     hostname: "https://owlauth-docs.owlfoundry.org",
   },
   head: [
     ["link", { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }],
-    ["meta", { name: "theme-color", content: "#7c3aed" }],
+    ["meta", { name: "theme-color", content: "#0f766e" }],
   ],
   markdown: {
     config(markdown) {
@@ -37,26 +37,43 @@ export default defineConfig({
     logo: "/favicon.svg",
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
+      { text: "UI & Console", link: "/guide/web-surfaces" },
       { text: "Deployment", link: "/guide/deployment" },
-      { text: "Architecture", link: "/guide/architecture" },
       { text: "SDKs", link: "/guide/sdks" },
-      { text: "CLI & agents", link: "/guide/agent-integrations" },
+      { text: "CLI & MCP", link: "/guide/agent-integrations" },
     ],
     sidebar: [
       {
-        text: "OwlAuth guide",
+        text: "Start",
         items: [
           { text: "Getting started", link: "/guide/getting-started" },
           { text: "Deployment", link: "/guide/deployment" },
+        ],
+      },
+      {
+        text: "Product",
+        items: [
+          {
+            text: "Hosted UI & Control Console",
+            link: "/guide/web-surfaces",
+          },
           { text: "Architecture", link: "/guide/architecture" },
-          { text: "SDKs", link: "/guide/sdks" },
+        ],
+      },
+      {
+        text: "Integrate",
+        items: [
+          { text: "Runtime SDKs", link: "/guide/sdks" },
           { text: "Building a SaaS", link: "/guide/building-saas" },
           {
             text: "CLI & agent integrations",
             link: "/guide/agent-integrations",
           },
-          { text: "Security", link: "/guide/security" },
         ],
+      },
+      {
+        text: "Operate",
+        items: [{ text: "Security", link: "/guide/security" }],
       },
     ],
     socialLinks: [

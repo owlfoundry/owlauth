@@ -1,56 +1,73 @@
 # Getting started
 
-Start the backend, discover Control, and create the Project and Application used by a Runtime integration. You can manage Projects and Applications either through the embedded Control Console at `http://localhost:8081/console/` (unlocked with `OWLAUTH_CONTROL_API_KEY`) or via the CLI walkthrough below.
+Start OwlAuth with PostgreSQL 17, create a Project and Application in the Control Console, and complete a full sign-in round trip.
 
-## Run locally
+## 1. Start OwlAuth and PostgreSQL
 
-From a source checkout with Rust, Node.js, `pnpm`, `uv`, Docker, and Docker Compose:
+Use the repository's [`compose.yml`](https://github.com/owlfoundry/owlauth/blob/main/compose.yml) to launch PostgreSQL 17 alongside `owlauth-server` in `all` mode (Auth on `:8080`, Control on `:8081`). Generate four independent 32-byte random keys once into `.env.quickstart`:
 
 ```sh
-make install
-cp .env.example .env
-make dev
+key() { openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+cat > .env.quickstart <<EOF
+POSTGRES_PASSWORD=$(key)
+OWLAUTH_DEPLOYMENT_ID=local-quickstart
+OWLAUTH_RUNTIME_ROOT_KEYS=1:$(key)
+OWLAUTH_CUSTODY_ROOT_KEYS=1:$(key)
+OWLAUTH_SERVER_KEY_DIGEST_KEYS=1:$(key)
+OWLAUTH_CONTROL_API_KEY=owl_ctrl_v1_$(key)
+EOF
+
+docker compose --env-file .env.quickstart up -d
 ```
 
-If you already have a root `.env`, check it against `.env.example` instead of overwriting it. The example credentials are public and suitable only for disposable local databases.
-
-Check both listeners from another terminal:
+Verify both listeners report ready:
 
 ```sh
 curl -fsS http://127.0.0.1:8080/ready
 curl -fsS http://127.0.0.1:8081/ready
-curl -fsS http://localhost:8081/.well-known/owlauth
 ```
 
-## Configure an Application with Control
+For building and running from source instead of Docker, use `make install`, `cp .env.example .env`, and `make dev` (see [CONTRIBUTING.md](https://github.com/owlfoundry/owlauth/blob/main/CONTRIBUTING.md)).
 
-Build the CLI with `cargo build --locked --package owlauth-cli` if needed, and put `target/debug/owlauth` on `PATH`. Load the local key and pin the discovered Control identity. Run the first profile command and review its output before confirming.
+## 2. Create a Project and Application in Control Console
+
+1. Open **`http://localhost:8081/console/`** and paste `OWLAUTH_CONTROL_API_KEY` from `.env.quickstart` to unlock.
+2. Click **Create Project**, give it a name (for example `Acme`), and open it.
+3. Open **Applications → Create Application** with:
+   - **Allowed origins:** `http://localhost:3000`
+   - **Redirect URIs:** `http://localhost:3000/auth/callback`
+   - **Projection fields:** `display_name`, `verified_email`
+4. Copy the Project **Public ID** (`owl_prj_...`), Application **Public ID** (`owl_app_...`), and **Publishable Key** (`owl_pk_...`).
+5. Enable a sign-in method for the Application:
+   - **Upstream provider (GitHub or OIDC):** Go to **Authentication → Providers**, add a provider, register the displayed callback URI (`http://localhost:8080/projects/<project_public_id>/auth/callback/<provider_key>`) with your IdP, then assign it under **Applications → Your App → Authentication**.
+   - **Passwordless email:** Go to **Authentication → Passwordless Email**, configure and test an active SMTP server, enable the Project email policy (OTP and/or magic link), and enable email under **Applications → Your App → Authentication**.
+
+### Prefer the CLI?
+
+Install `owlauth` (see [CLI & agent integrations](agent-integrations.md)), pin the local Control endpoint, and create the same resources from the terminal:
 
 ```sh
-set -a
-. ./.env
-set +a
+set -a && . ./.env.quickstart && set +a
 owlauth profile add local --endpoint http://localhost:8081
 owlauth profile add local --endpoint http://localhost:8081 --yes
-owlauth --profile local system
-owlauth --profile local project create --name Example
-```
-
-Set `PROJECT_ID` to the returned `id`. Use `public_id` later for Runtime, not for the Control command below.
-
-```sh
-owlauth --profile local application create "$PROJECT_ID" --name Example \
+owlauth --profile local project create --name Acme
+owlauth --profile local application create "$PROJECT_ID" \
+  --name Web \
   --allowed-origins http://localhost:3000 \
   --redirect-uris http://localhost:3000/auth/callback
 ```
 
-Set `PROJECT_PUBLIC_ID` and `APPLICATION_PUBLIC_ID` to the two `public_id` values. Use one of the returned `publishable_keys` to configure the [Runtime SDK](sdks.md). Confirm that the Auth listener can read the Application configuration:
+Use internal UUIDs (`id`) for Control commands and public IDs (`owl_prj_...`, `owl_app_...`) for Runtime SDKs.
+
+## 3. Run your first sign-in flow
+
+Verify Auth serves the public Application configuration:
 
 ```sh
 curl -fsS --get --data-urlencode "application_id=$APPLICATION_PUBLIC_ID" \
   "http://localhost:8080/v1/projects/$PROJECT_PUBLIC_ID/auth/config"
 ```
 
-A newly created Application has no assigned upstream provider. Configure a Project provider in Control, register its returned `callback_uri` with the upstream provider, and assign it to the Application. For passwordless email, configure and activate SMTP, then enable the Project email policy and Application email assignment. Use `owlauth --help` and command-specific `--help` for flags, or export the Control contract with `make openapi`.
+Then initiate a login with a [Runtime SDK](sdks.md) (enable `allowInsecureHttp` for loopback HTTP during local development). Calling `startLogin` returns a `hosted_url` on `http://localhost:8080/auth/interactions/...`. Redirect the user's browser there to sign in via the [Hosted Auth UI](web-surfaces.md); OwlAuth redirects back to `http://localhost:3000/auth/callback` with `handoff_code` and `state`, which your callback handler exchanges via `completeLogin` for access and refresh tokens and reads the signed-in user with `currentUser`.
 
-Stop `make dev` with Ctrl-C, then run `make dev-down` to stop PostgreSQL. `make dev-reset` deletes local PostgreSQL data.
+Stop the quickstart stack with `docker compose --env-file .env.quickstart down` (add `-v` to wipe the local PostgreSQL volume).

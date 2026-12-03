@@ -1,12 +1,12 @@
 # Runtime SDKs
 
-The official TypeScript, Python, and Rust clients implement Project Runtime. Each client is bound to one Auth URL, Project public ID, Application public ID, and publishable key. Use separate HTTP clients for the backend-only Server API and Control.
+The official TypeScript, Python, and Rust clients implement the OwlAuth Project Runtime protocol. Each client is bound to an Auth origin, a Project public ID (`owl_prj_...`), an Application public ID (`owl_app_...`), and a publishable key (`owl_pk_...`).
 
-Starting a login returns a `hosted_url` served by the embedded Hosted Auth UI (`/auth/`) on the Auth listener, where the user completes sign-in before returning to your registered callback URI.
+Starting a login returns a `hosted_url` served by the [Hosted Auth UI](web-surfaces.md) (`/auth/`). Send the user's browser there; after authentication, OwlAuth redirects back to your registered callback URI with `handoff_code` and `state` so your callback handler can exchange them for session tokens.
 
 ## TypeScript
 
-`@owlauth/client` is the Beta, pre-1.0 client for OwlAuth Project Auth. It uses Web Fetch and Web Crypto, with no runtime dependencies. Use a secure browser context or Node.js 20+.
+`@owlauth/client` is an ESM-only client for browsers and Node.js 20+ using Web Fetch and Web Crypto with zero runtime dependencies.
 
 ```sh
 pnpm add @owlauth/client
@@ -17,65 +17,105 @@ import { Client } from "@owlauth/client";
 
 const client = new Client({
   baseUrl: "https://auth.example.com",
-  projectPublicId: "prj_example",
-  applicationId: "app_example",
-  publishableKey: "pk_example",
+  projectPublicId: "owl_prj_example",
+  applicationId: "owl_app_example",
+  publishableKey: "owl_pk_example",
+  // For local loopback HTTP only (e.g. http://localhost:8080):
+  // allowInsecureHttp: true,
 });
 
-const pending = await client.startLogin("https://app.example.com/auth/callback");
-// Keep pending transaction state protected on the application side.
-// Send the browser to pending.hosted_url.
+// Step 1: start login and store `pending` in your session before redirecting
+export async function beginLogin(savePending: (p: unknown) => Promise<void>) {
+  const pending = await client.startLogin("https://app.example.com/auth/callback");
+  await savePending(pending);
+  return pending.hosted_url;
+}
 
-// On return, load the pending record for this browser, then consume it once.
-const tokens = await client.completeLogin(callbackUrl, pending);
-const user = await client.currentUser(tokens.access_token);
+// Step 2: on callback, load and consume `pending` once, then exchange the handoff
+export async function finishLogin(
+  callbackUrl: string,
+  consumePending: () => Promise<Awaited<ReturnType<Client["startLogin"]>>>,
+) {
+  const pending = await consumePending();
+  const tokens = await client.completeLogin(callbackUrl, pending);
+  const user = await client.currentUser(tokens.access_token);
+  return { tokens, user };
+}
 ```
 
 ## Python
 
-`owlauth-client` is the Beta, pre-1.0 client for OwlAuth Project Auth. It supports Python 3.11+ and uses only the standard library at runtime.
+`owlauth-client` supports Python 3.11+ using only the Python standard library at runtime.
 
 ```sh
 pip install owlauth-client
 ```
 
 ```python
-from owlauth import Client
+from owlauth import Client, PendingLogin
 
-client = Client("https://auth.example.com", "prj_example", "app_example", "pk_example")
-pending = client.start_login("https://app.example.com/auth/callback")
-# Keep pending transaction state protected on the application side.
-# Send the browser to pending.hosted_url.
+client = Client(
+    "https://auth.example.com",
+    "owl_prj_example",
+    "owl_app_example",
+    "owl_pk_example",
+    # For local loopback HTTP only (e.g. http://localhost:8080):
+    # allow_insecure_http=True,
+)
 
-# On return, load the pending record for this browser, then consume it once.
-tokens = client.complete_login(callback_url, pending)
-user = client.current_user(tokens.access_token)
+
+# Step 1: start login and store `pending` in your session before redirecting
+def begin_login(save_pending) -> str:
+    pending = client.start_login("https://app.example.com/auth/callback")
+    save_pending(pending)
+    return pending.hosted_url
+
+
+# Step 2: on callback, load and consume `pending` once, then exchange the handoff
+def finish_login(callback_url: str, consume_pending):
+    pending: PendingLogin = consume_pending()
+    tokens = client.complete_login(callback_url, pending)
+    user = client.current_user(tokens.access_token)
+    return tokens, user
 ```
 
 ## Rust
 
-`owlauth-client` is the asynchronous Beta, pre-1.0 client for OwlAuth Project Auth. It uses Tokio and reqwest and can be built independently of the OwlAuth server.
+`owlauth-client` is an async client built on Tokio and `reqwest` with no server-crate dependency.
 
 ```sh
 cargo add owlauth-client
 ```
 
 ```rust
-use owlauth_client::{Client, ClientConfig};
+use owlauth_client::{Client, ClientConfig, PendingLogin};
 
-let client = Client::new(ClientConfig::new(
-    "https://auth.example.com",
-    "prj_example",
-    "app_example",
-    "pk_example",
-))?;
-let pending = client.start_login("https://app.example.com/auth/callback").await?;
-// Keep pending transaction state protected on the application side.
-// Send the browser to pending.hosted_url.
+fn build_client() -> Result<Client, owlauth_client::Error> {
+    let config = ClientConfig::new(
+        "https://auth.example.com",
+        "owl_prj_example",
+        "owl_app_example",
+        "owl_pk_example",
+    );
+    // For local loopback HTTP only (e.g. http://localhost:8080):
+    // let config = config.allow_insecure_http();
+    Client::new(config)
+}
 
-// On return, load the pending record for this browser, then consume it once.
-let tokens = client.complete_login(callback_url, &pending).await?;
-let user = client.current_user(&tokens.access_token).await?;
+async fn begin_login(client: &Client) -> Result<PendingLogin, owlauth_client::Error> {
+    // Store the returned PendingLogin in your session and redirect the browser to pending.hosted_url.
+    client.start_login("https://app.example.com/auth/callback").await
+}
+
+async fn finish_login(
+    client: &Client,
+    callback_url: &str,
+    pending: &PendingLogin,
+) -> Result<(), owlauth_client::Error> {
+    let tokens = client.complete_login(callback_url, pending).await?;
+    let _user = client.current_user(&tokens.access_token).await?;
+    Ok(())
+}
 ```
 
 ## Session lifecycle
@@ -85,10 +125,10 @@ let user = client.current_user(&tokens.access_token).await?;
 | Public Application configuration | `getConfig()` | `get_config()` |
 | Project JWKS | `getJwks()` | `get_jwks()` |
 | Separate callback validation and exchange | `validateCallback()`, `exchangeHandoff()` | `validate_callback()`, `exchange_handoff()` |
-| Rotate session tokens | `refresh(refreshToken)` | `refresh(refresh_token)` (borrow the string in Rust) |
-| Revoke the Application session | `logout(accessToken)` | `logout(access_token)` (borrow in Rust) |
-| Prepare hosted browser logout | `prepareBrowserLogout(accessToken, redirectUri)` | `prepare_browser_logout(access_token, redirect_uri)` (borrow in Rust) |
+| Rotate session tokens | `refresh(refreshToken)` | `refresh(refresh_token)` |
+| Revoke the Application session | `logout(accessToken)` | `logout(access_token)` |
+| Prepare hosted browser logout | `prepareBrowserLogout(accessToken, redirectUri)` | `prepare_browser_logout(access_token, redirect_uri)` |
 
-Use the full callback URL to bind origin and path; a query-only callback leaves that binding to your application. For browser logout, prepare with a live access token and navigate to the returned `hosted_url`. The SDK has no cookie jar, background refresh, token persistence, or JWT verifier.
+Pass the full callback URL to `completeLogin` / `validateCallback` so origin, path, and `state` are all verified together. For browser logout, call `prepareBrowserLogout` with a live access token **before** revoking the Application session, then navigate the browser to the returned `hosted_url` to confirm ending the shared Project browser session.
 
-The clients default to a 10-second timeout and a 1 MiB response cap. They refuse API redirects, send no cookies, and do not retry automatically. Use HTTPS except when explicitly enabling HTTP for loopback development. A retryable error describes the failure, not permission to replay a possibly consumed handoff or rotated refresh. See [Security](security.md) for application responsibilities.
+Each client defaults to a 10-second timeout, a 1 MiB response cap, zero automatic retries, no cookie jar, and redirect refusal on API requests. After an ambiguous network error during handoff exchange or refresh, reauthenticate cleanly instead of replaying a possibly consumed token. See [Security](security.md) for backend JWT verification.

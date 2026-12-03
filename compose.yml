@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-owlauth}
+      POSTGRES_USER: ${POSTGRES_USER:-owlauth}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.quickstart}
+    volumes:
+      - owlauth-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-owlauth} -d $${POSTGRES_DB:-owlauth}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  owlauth:
+    image: ${OWLAUTH_IMAGE:-ghcr.io/owlfoundry/owlauth:dev}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
+    environment:
+      OWLAUTH_MODE: all
+      OWLAUTH_AUTH_LISTEN: 0.0.0.0:8080
+      OWLAUTH_CONTROL_LISTEN: 0.0.0.0:8081
+      OWLAUTH_AUTH_URL: ${OWLAUTH_AUTH_URL:-http://localhost:8080}
+      OWLAUTH_CONTROL_URL: ${OWLAUTH_CONTROL_URL:-http://localhost:8081}
+      OWLAUTH_DEPLOYMENT_ID: ${OWLAUTH_DEPLOYMENT_ID:-local-quickstart}
+      OWLAUTH_DATABASE_URL: postgresql://${POSTGRES_USER:-owlauth}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.quickstart}@postgres:5432/${POSTGRES_DB:-owlauth}
+      OWLAUTH_MIGRATION_MODE: ${OWLAUTH_MIGRATION_MODE:-auto}
+      OWLAUTH_RUNTIME_ROOT_KEYS: ${OWLAUTH_RUNTIME_ROOT_KEYS:?set OWLAUTH_RUNTIME_ROOT_KEYS in .env.quickstart}
+      OWLAUTH_CUSTODY_ROOT_KEYS: ${OWLAUTH_CUSTODY_ROOT_KEYS:?set OWLAUTH_CUSTODY_ROOT_KEYS in .env.quickstart}
+      OWLAUTH_SERVER_KEY_DIGEST_KEYS: ${OWLAUTH_SERVER_KEY_DIGEST_KEYS:?set OWLAUTH_SERVER_KEY_DIGEST_KEYS in .env.quickstart}
+      OWLAUTH_CONTROL_API_KEY: ${OWLAUTH_CONTROL_API_KEY:?set OWLAUTH_CONTROL_API_KEY in .env.quickstart}
+
+volumes:
+  owlauth-postgres-data:

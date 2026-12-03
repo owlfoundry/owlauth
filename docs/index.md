@@ -3,21 +3,27 @@ layout: home
 hero:
   name: OwlAuth
   text: Self-hosted authentication for applications
-  tagline: Project-scoped sign-in, sessions, and identity data backed by PostgreSQL.
+  tagline: Project-scoped sign-in, embedded UI and admin console, sessions, and identity data backed by PostgreSQL.
+  image:
+    src: /favicon.svg
+    alt: OwlAuth
   actions:
     - theme: brand
       text: Get started
       link: /guide/getting-started
     - theme: alt
-      text: Read the architecture
+      text: Explore UI & Console
+      link: /guide/web-surfaces
+    - theme: alt
+      text: Architecture
       link: /guide/architecture
 features:
   - title: Project Auth
-    details: Share a user directory across related applications. Configure upstream OIDC, GitHub, or passwordless email.
-  - title: Backend identity reads
-    details: Use a Project server key for current user records, application projections, and token introspection.
-  - title: Self-hosted Control
-    details: Operate deployments through the embedded Control Console, HTTP API, CLI, or optional remote MCP endpoint.
+    details: Share one user directory across related Applications with isolated Ed25519 signing keys, sessions, and OIDC, GitHub, or passwordless email sign-in.
+  - title: Embedded UI & Control Console
+    details: Serve the Hosted Auth UI (/auth/) and Control Console (/console/) directly from the Rust server binary under a strict no-inline CSP.
+  - title: Backend Server API & Webhooks
+    details: Query current user records, Application projections, and live token introspection with Project server keys, and consume signed webhook events.
+  - title: SDKs, CLI & Remote MCP
+    details: Integrate Applications with TypeScript, Python, or Rust Runtime SDKs, and automate administration through the discovery-pinned CLI or remote MCP.
 ---
-
-The v1 backend, embedded Hosted Auth UI (`/auth/`), Control Console (`/console/`), Control CLI, and TypeScript, Python, and Rust Runtime SDKs are implemented. OwlAuth remains Beta; the v1 designation describes this architecture, not a stable package or production support promise.
