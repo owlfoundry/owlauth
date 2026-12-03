@@ -317,7 +317,7 @@ export const zhCN = {
   copyPublicId: "复制公开 ID",
   internalUuid: "内部 UUID",
   copyInternalId: "复制内部 ID",
-  belongsTo: "所属项目",
+  belongsTo: "归属",
   updated: "更新时间",
   projectSettingsHelp: "管理项目信息、会话有效期和项目生命周期。",
   projectMetadata: "项目信息",

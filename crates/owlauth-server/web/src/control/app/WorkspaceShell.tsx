@@ -70,7 +70,7 @@ function Navigation({
           </span>
         </header>
       )}
-      <nav aria-label={t("console")} className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
+      <nav aria-label={t("console")} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
         <div className="grid gap-0.5">
           <p className="owl-marker-label px-2 pb-1">{t("deployment")}</p>
           <NavItem to="/" end icon={FolderKanban} onNavigate={onNavigate}>
@@ -151,7 +151,7 @@ function ProjectNavigation({
   const navigate = useNavigate();
   const listed = projects.items.filter(({ status }) => status !== "deleting");
   return (
-    <div className="grid gap-4 border-t border-owl-border pt-4">
+    <div className="grid gap-3 border-t border-owl-border pt-3">
       <div className="grid gap-2">
         <Select
           aria-label={t("switchProject")}
@@ -219,7 +219,7 @@ function ProjectNavigation({
                 icon={projectNavIcons[item.path]}
                 onNavigate={onNavigate}
               >
-                {item.labelKey}
+                {t(item.labelKey)}
               </NavItem>
             ))}
           </div>

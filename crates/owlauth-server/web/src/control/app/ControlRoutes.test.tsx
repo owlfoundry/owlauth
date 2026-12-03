@@ -547,6 +547,7 @@ it("switches an open destructive decision and its existing toast without resetti
     return undefined;
   });
   submitKey();
+  expect(await screen.findByRole("link", { name: "Passwordless Email" })).toBeInTheDocument();
   fireEvent.change(await screen.findByLabelText(/Belongs to/u), { target: { value: "Platform" } });
   fireEvent.click(screen.getByRole("button", { name: "Save metadata" }));
   expect(await screen.findByText("Project metadata saved")).toBeInTheDocument();
@@ -557,6 +558,7 @@ it("switches an open destructive decision and its existing toast without resetti
   expect(entry.getByRole("button", { name: "Delete Project" })).toBeDisabled();
 
   fireEvent.click(entry.getByRole("button", { name: "中文" }));
+  expect(screen.getByRole("link", { name: "无密码邮件" })).toBeInTheDocument();
   expect(screen.getByRole("dialog", { name: "永久删除项目？" })).toBe(decision);
   expect(entry.getByText(/删除无法撤销/u)).toBeInTheDocument();
   expect(entry.getByRole("button", { name: "删除项目" })).toBeDisabled();
