@@ -21,7 +21,7 @@ Verify JWTs with a vetted library against `/projects/{project_public_id}/.well-k
 - Verify signature, `exp`/`nbf`, `iss` (`{OWLAUTH_AUTH_URL}/projects/{project_public_id}`), and `aud` (`project_public_id`).
 - Check `app_id` when restricting a route to a specific Application.
 
-Offline JWT verification remains valid until token expiration. Call `POST /v1/projects/{project_id}/tokens/introspect` with a Project server key whenever an endpoint requires immediate revocation or user-disablement checks.
+Offline JWKS verification checks token validity through `exp` without consulting live session or user status. For endpoints that need immediate session revocation and user-disablement checks, call `POST /v1/projects/{project_id}/tokens/introspect` with a Project server key.
 
 ## Operational hardening
 

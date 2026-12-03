@@ -22,11 +22,11 @@ flowchart LR
     Runtime --> Providers[Upstream OIDC / GitHub / SMTP]
 ```
 
-Runtime and Server API share the Auth listener while maintaining separate routers, credentials, response policies, and PostgreSQL pools. Auth `/ready` checks both pools; Control `/ready` checks its own. Put Control on an operator-only network.
+The Auth listener routes requests to Runtime and Server API. Each uses its own router, credentials, response policies, and PostgreSQL pool. Auth `/ready` checks both pools; Control `/ready` checks its own. Put Control on an operator-only network.
 
 ## Project and Application model
 
-A **Project** is the isolation boundary for user directories, Ed25519 signing keys, providers, and sessions. Related **Applications** inside a Project share that user directory while each defining its own allowed origins, redirect URIs, assigned sign-in methods, user projection fields, and webhook endpoints.
+A **Project** is the isolation boundary for user directories, Ed25519 signing keys, providers, and sessions. Related **Applications** in a Project share its user directory. Each Application defines its own allowed origins, redirect URIs, sign-in methods, user projection fields, and webhook endpoints.
 
 - Control and Server API paths take internal resource UUIDs (`project_id`, `application_id`).
 - Runtime APIs, SDKs, and JWT `aud`/`app_id` claims use public IDs (`owl_prj_...`, `owl_app_...`) and publishable keys (`owl_pk_...`).
@@ -35,7 +35,7 @@ A **Project** is the isolation boundary for user directories, Ed25519 signing ke
 
 ## OpenAPI contracts and embedded web assets
 
-The server binary can export all three OpenAPI 3.1 contracts directly without a source checkout:
+Export all three OpenAPI 3.1 contracts from the installed server binary:
 
 ```sh
 owlauth-server --openapi runtime > runtime.json

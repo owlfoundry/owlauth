@@ -1,19 +1,19 @@
 # Building a SaaS with OwlAuth
 
-OwlAuth owns **authentication and Project-scoped identity** (proving who a user is and keeping their verified profile and session state durable). Your application owns **authorization and product state** (waitlists, invite eligibility, organizations, memberships, roles, billing, and resource permissions).
+OwlAuth verifies user identities and stores Project-scoped profiles and sessions. Your application manages product access and state: waitlists, invite eligibility, organizations, memberships, roles, billing, and resource permissions.
 
-Group related Applications under one **Project** when they share a user directory and signing trust; create separate **Projects** when identity directories or token audiences must stay completely isolated.
+Use one **Project** for Applications that share a user directory and signing trust. Use separate **Projects** to isolate user directories or token audiences.
 
 ## 1. Bind a user to your domain
 
 1. Complete the [Runtime login](sdks.md) flow and verify the access token against the Project's JWKS (see [Security](security.md)).
 2. Key your local user record by `(project_public_id, sub)`. Check `app_id` on routes restricted to one Application.
-3. For browser web apps, prefer a **backend-for-frontend (BFF)** pattern: keep `pkce_verifier`, `access_token`, and `refresh_token` on your backend behind your own `HttpOnly; Secure; SameSite=Lax` cookie instead of exposing refresh tokens to browser storage. For native, desktop, or CLI clients, use an OS keychain, serialize refresh calls, and replace both tokens atomically.
-4. Authorize every request against your local account status, membership, and role records — never treat a valid JWT alone as product authorization.
+3. For web apps, use a **backend-for-frontend (BFF)** to store `pkce_verifier`, `access_token`, and `refresh_token` on the backend. Give the browser an application session cookie with `HttpOnly; Secure; SameSite=Lax`. For native, desktop, or CLI clients, use an OS keychain, serialize refresh calls, and replace both tokens atomically.
+4. Authorize each product request against your application's account status, membership, and role records.
 
 ## 2. Invite-only access, waitlists, and team invitations
 
-OwlAuth creates a Project user record on first verified sign-in (OIDC, GitHub, or passwordless email). To restrict product access to invited users without coupling OwlAuth to your invite or organization model, gate access in your application layer with an explicit account status (`waitlisted` vs `active`):
+OwlAuth creates a Project user record on the first verified sign-in through OIDC, GitHub, or passwordless email. For invite-only access, track a local account status (`waitlisted` or `active`) and let your application decide when to activate the account:
 
 ```mermaid
 sequenceDiagram
@@ -42,28 +42,28 @@ sequenceDiagram
 
 Key invariants to enforce in your application:
 
-- **Guard every product route on local status, not just JWT validity:** A waitlisted user still holds a valid OwlAuth access token. Your authorization middleware must require `status == "active"` (or the relevant workspace membership) and allow `waitlisted` users only on waitlist status, `/me`, and invite-redemption endpoints.
-- **Consume invites atomically:** Redeem invites inside one database transaction (`WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()`) so concurrent clicks cannot reuse a single-use invite.
-- **Pin email-bound invites to `verified_email`:** When an invite targets a specific address, compare against `projection.verified_email` returned by `/users/me` or the Server API before consuming the invite.
-- **Upgrade waitlisted users in place:** When an operator approves a waitlisted user or an already signed-in waitlisted user later opens an invite link, attach membership and flip their existing `(project_public_id, sub)` record to `active` — no re-registration is required.
+- **Gate every product route on local access:** OwlAuth issues valid access tokens to waitlisted users. Require `status == "active"` or the relevant workspace membership on product routes. Give `waitlisted` users access only to waitlist status, `/me`, and invite-redemption endpoints.
+- **Consume invites atomically:** In one database transaction, consume the invite (`WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()`) and activate the account and membership. The guarded update allows just one concurrent redemption to succeed.
+- **Match email-bound invites to `verified_email`:** Before consuming an invite for a specific address, match it against `projection.verified_email` from `/users/me` or the Server API.
+- **Activate waitlisted accounts in place:** When an operator approves a waitlisted user or a signed-in waitlisted user redeems an invite, attach the membership and set the existing `(project_public_id, sub)` record to `active`.
 - **Rate-limit public sign-in entrypoints:** If passwordless email sign-in is enabled alongside a public waitlist, apply IP rate limiting at your reverse proxy or login-start handler to protect SMTP quota.
 
 ## 3. Common application patterns
 
 ### Multi-tenant B2B workspaces and RBAC
 
-Store `organizations` and `memberships(project_public_id, user_id, org_id, role)` in your application database under one shared OwlAuth Project. One authenticated user can belong to multiple workspaces with different roles per workspace, and inviting either an existing user or a brand-new user follows the exact same invite redemption flow above. Use `POST /v1/projects/{project_id}/users/lookup` when an admin wants to check whether an email already belongs to a verified user in the Project.
+Store `organizations` and `memberships(project_public_id, user_id, org_id, role)` in your application database under one shared OwlAuth Project. A user can belong to multiple workspaces and hold a different role in each. Use the same invite redemption flow for new and existing users. Use `POST /v1/projects/{project_id}/users/lookup` when an admin wants to check whether an email already belongs to a verified user in the Project.
 
 ### Multi-app suite with shared SSO
 
-Register each surface (for example web app, admin portal, and desktop/CLI companion) as its own **Application** inside the same **Project**. Each Application keeps independent `allowed_origins`, `redirect_uris`, enabled sign-in methods, projection fields, and webhook endpoints while sharing one user directory and explicit Project browser-session reuse:
+Register each surface (for example web app, admin portal, and desktop/CLI companion) as its own **Application** inside the same **Project**. The Applications share a user directory and support explicit Project browser-session reuse. Configure `allowed_origins`, `redirect_uris`, enabled sign-in methods, projection fields, and webhook endpoints for each Application:
 
 - Pin `app_id` in JWT verification (or pass `expected_application_id` to token introspection) so tokens issued for one Application cannot be replayed against another Application's backend.
 - Use `POST /sessions/logout` to end only the current Application's session, and `POST /browser-logout/prepare` when the user asks to sign out of the shared Project browser session as well.
 
 ### High-risk actions and instant revocation
 
-Offline JWKS verification is fast for ordinary requests, but an access token remains verifiable until its `exp` timestamp. For high-risk endpoints (billing changes, API key creation, role escalation, workspace deletion), call `POST /v1/projects/{project_id}/tokens/introspect` with `expected_application_id` so disabled users and revoked sessions are rejected immediately. Pair this with `user.projection.disabled` webhooks to drop local BFF sessions as soon as a user is disabled.
+Use offline JWKS verification for ordinary requests: it avoids a network call per request and cannot see session revocations before a token reaches `exp`. For high-risk endpoints (billing changes, API key creation, role escalation, and workspace deletion), call `POST /v1/projects/{project_id}/tokens/introspect` with `expected_application_id` to check live user and session status. Drop local BFF sessions when a `user.projection.disabled` webhook arrives.
 
 ### Account linking and merges
 
@@ -75,7 +75,7 @@ On a `merge`, OwlAuth disables the merged-away user (`user.projection.disabled`)
 
 Provision a Project server key in the [Control Console](web-surfaces.md) (**Security → Server Keys**) or via CLI (`owlauth server-key create`), store the one-time credential in your backend secret manager, and call the Server API on the Auth listener.
 
-Server API paths and `expected_application_id` use **internal resource UUIDs** (`project_id`, `application_id`), whereas Runtime SDKs and JWT claims use public IDs (`owl_prj_...`, `owl_app_...`). Export the full OpenAPI contract with `owlauth-server --openapi server`.
+Use **internal resource UUIDs** (`project_id`, `application_id`) in Server API paths. Runtime SDKs and JWT claims use **public IDs** (`owl_prj_...`, `owl_app_...`). Introspection accepts either form of Application ID in `expected_application_id`. Export the full OpenAPI contract with `owlauth-server --openapi server`.
 
 | Method and path (under `/v1/projects/{project_id}`) | Purpose |
 | --- | --- |
@@ -83,7 +83,7 @@ Server API paths and `expected_application_id` use **internal resource UUIDs** (
 | `POST /users/lookup` | Resolve a verified email identity (`{"email": "..."}`) |
 | `GET /users/{user_id}` | Current user status, revision, and merge target if merged |
 | `GET /applications/{application_id}/users/{user_id}` | Current Application-scoped user projection |
-| `POST /tokens/introspect` | Live access-token check (`token` and optional `expected_application_id` UUID) |
+| `POST /tokens/introspect` | Live access-token check (`token` and optional `expected_application_id`) |
 
 ```sh
 curl -fsS -H "Authorization: Bearer $PROJECT_SERVER_KEY" \

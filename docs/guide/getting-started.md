@@ -4,7 +4,7 @@ Start OwlAuth with PostgreSQL 17, create a Project and Application in the Contro
 
 ## 1. Start OwlAuth and PostgreSQL
 
-Use the repository's [`compose.yml`](https://github.com/owlfoundry/owlauth/blob/main/compose.yml) to launch PostgreSQL 17 alongside `owlauth-server` in `all` mode (Auth on `:8080`, Control on `:8081`). Generate four independent 32-byte random keys once into `.env.quickstart`:
+Run the commands below from a repository checkout. The repository's [`compose.yml`](https://github.com/owlfoundry/owlauth/blob/main/compose.yml) starts PostgreSQL 17 and `owlauth-server` in `all` mode (Auth on `:8080`, Control on `:8081`). Generate a database password and four independent 32-byte random keys in `.env.quickstart` on first setup:
 
 ```sh
 key() { openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -27,7 +27,7 @@ curl -fsS http://127.0.0.1:8080/ready
 curl -fsS http://127.0.0.1:8081/ready
 ```
 
-For building and running from source instead of Docker, use `make install`, `cp .env.example .env`, and `make dev` (see [CONTRIBUTING.md](https://github.com/owlfoundry/owlauth/blob/main/CONTRIBUTING.md)).
+To build and run the server from source, use `make install`, `cp .env.example .env`, and `make dev` (see [CONTRIBUTING.md](https://github.com/owlfoundry/owlauth/blob/main/CONTRIBUTING.md)).
 
 ## 2. Create a Project and Application in Control Console
 
@@ -42,7 +42,7 @@ For building and running from source instead of Docker, use `make install`, `cp 
    - **Upstream provider (GitHub or OIDC):** Go to **Authentication → Providers**, add a provider, register the displayed callback URI (`http://localhost:8080/projects/<project_public_id>/auth/callback/<provider_key>`) with your IdP, then assign it under **Applications → Your App → Authentication**.
    - **Passwordless email:** Go to **Authentication → Passwordless Email**, configure and test an active SMTP server, enable the Project email policy (OTP and/or magic link), and enable email under **Applications → Your App → Authentication**.
 
-### Prefer the CLI?
+### Create resources from the CLI
 
 Install `owlauth` (see [CLI & agent integrations](agent-integrations.md)), pin the local Control endpoint, and create the same resources from the terminal:
 
@@ -68,6 +68,8 @@ curl -fsS --get --data-urlencode "application_id=$APPLICATION_PUBLIC_ID" \
   "http://localhost:8080/v1/projects/$PROJECT_PUBLIC_ID/auth/config"
 ```
 
-Then initiate a login with a [Runtime SDK](sdks.md) (enable `allowInsecureHttp` for loopback HTTP during local development). Calling `startLogin` returns a `hosted_url` on `http://localhost:8080/auth/interactions/...`. Redirect the user's browser there to sign in via the [Hosted Auth UI](web-surfaces.md); OwlAuth redirects back to `http://localhost:3000/auth/callback` with `handoff_code` and `state`, which your callback handler exchanges via `completeLogin` for access and refresh tokens and reads the signed-in user with `currentUser`.
+1. Start a login with a [Runtime SDK](sdks.md). Enable `allowInsecureHttp` for local loopback HTTP in TypeScript; the SDK guide shows the Python and Rust equivalents.
+2. Redirect the user's browser to the `hosted_url` from `startLogin` (`http://localhost:8080/auth/interactions/...`), where the [Hosted Auth UI](web-surfaces.md) handles sign-in.
+3. OwlAuth redirects back to `http://localhost:3000/auth/callback` with `handoff_code` and `state`. In your callback handler, pass the full URL and the pending login to `completeLogin` for access and refresh tokens, then call `currentUser` to read the signed-in user.
 
 Stop the quickstart stack with `docker compose --env-file .env.quickstart down` (add `-v` to wipe the local PostgreSQL volume).

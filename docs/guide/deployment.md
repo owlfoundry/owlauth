@@ -1,8 +1,8 @@
 # Deployment
 
-OwlAuth runs as a single Rust binary backed by PostgreSQL 17. Prebuilt container images (`ghcr.io/owlfoundry/owlauth`) target `linux/amd64`; build locally from `Dockerfile` for ARM64 or custom targets. Always pin an explicit release tag (such as `ghcr.io/owlfoundry/owlauth:0.5.0`) in production.
+OwlAuth runs as a single Rust binary backed by PostgreSQL 17. Prebuilt container images (`ghcr.io/owlfoundry/owlauth`) target `linux/amd64`; build locally from `Dockerfile` for ARM64 or custom targets. Pin a release tag (such as `ghcr.io/owlfoundry/owlauth:0.4.0`) in production.
 
-## Quickstart vs production Compose
+## Container modes and health checks
 
 The repository root [`compose.yml`](https://github.com/owlfoundry/owlauth/blob/main/compose.yml) runs PostgreSQL 17 and `owlauth-server` in `all` mode on loopback ports (`127.0.0.1:8080` and `127.0.0.1:8081`) with `OWLAUTH_MIGRATION_MODE=auto` for rapid evaluation.
 
@@ -41,7 +41,7 @@ All configured pools must target the same PostgreSQL host, port, and database. F
 | `OWLAUTH_EGRESS_CA_FILE` | Optional PEM CA bundle for outbound HTTPS/SMTP verification |
 | `OWLAUTH_ALLOW_HTTP_LOOPBACK_PROVIDERS` | `false` by default; permits loopback HTTP in the upstream transport for local provider testing |
 
-Generate four independent 32-byte keys (never reuse key material across trust domains):
+Generate a separate 32-byte key for each trust domain:
 
 ```sh
 key() { openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='; }

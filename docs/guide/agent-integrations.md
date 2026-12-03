@@ -20,7 +20,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/owlfoundry/owlauth/main/scripts/install.ps1 | iex
 ```
 
-Or build from source with `cargo install owlauth-cli`. See the [CLI README](https://github.com/owlfoundry/owlauth/blob/main/crates/owlauth-cli/README.md) for checksum verification, version pinning, and self-update details.
+To build locally from crates.io, run `cargo install owlauth-cli`. See the [CLI README](https://github.com/owlfoundry/owlauth/blob/main/crates/owlauth-cli/README.md) for checksum verification, version pinning, and self-update details.
 
 ## Pin a deployment and run commands
 
@@ -36,7 +36,7 @@ owlauth --profile production project list --limit 25
 
 Profiles store only the pinned deployment identity and credential environment variable name (`OWLAUTH_CONTROL_API_KEY` by default, override with `--credential-env NAME`). Every remote call checks the pin before reading or sending the key.
 
-- Output is one JSON object on stdout with diagnostics on stderr.
+- Successful commands write one JSON value to stdout. Diagnostics go to stderr.
 - Paginated lists accept `--cursor` and `--limit`; revision-checked updates take `--expected-revision`.
 - Pass secrets via `--client-secret-env NAME` / `--client-secret-stdin` (providers) or `--password-env NAME` / `--password-stdin` (SMTP).
 - Pass `--idempotency-key` on eligible mutations (server-key creation, webhook creation/rotation, identity mutation creation).
@@ -44,6 +44,6 @@ Profiles store only the pinned deployment identity and credential environment va
 
 ## Remote Control MCP
 
-Enable MCP on Control with `OWLAUTH_CONTROL_MCP_ENABLED=true`, then read `GET /.well-known/owlauth` to discover `mcp_url` (`/mcp` on Control). Configure your MCP client for **Streamable HTTP** with `Authorization: Bearer <OWLAUTH_CONTROL_API_KEY>` (Control MCP runs remotely on the Control listener, not as a local `stdio` process).
+Enable MCP on Control with `OWLAUTH_CONTROL_MCP_ENABLED=true`, then read `GET /.well-known/owlauth` to discover `mcp_url` (`/mcp` on Control). Connect your MCP client to that URL using **Streamable HTTP** and `Authorization: Bearer <OWLAUTH_CONTROL_API_KEY>`.
 
-MCP exposes the reviewed Control operation catalog with the same authorization, revision, and idempotency rules. Keep secret-bearing operations (provider secrets, SMTP passwords, server keys, webhook secrets) in the Control Console or direct CLI workflows when an agent does not need raw secret values in context.
+MCP exposes the reviewed Control operation catalog with the same authorization, revision, and idempotency rules. Handle raw provider secrets, SMTP passwords, server keys, and webhook secrets through the Control Console or direct CLI workflows. Limit agent access to the secret values required for its task.

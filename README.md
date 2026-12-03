@@ -14,6 +14,8 @@
   <a href="https://owlauth-docs.owlfoundry.org"><img src="https://img.shields.io/badge/docs-owlauth--docs.owlfoundry.org-0f766e.svg" alt="Documentation" /></a>
 </p>
 
+<p align="center"><a href="https://owlauth-docs.owlfoundry.org/zh/">简体中文文档</a></p>
+
 OwlAuth ships as a single Rust binary backed by PostgreSQL 17. One deployment manages multiple isolated Projects, each with its own shared user directory, Ed25519 signing keys, upstream OIDC/GitHub providers, passwordless email (OTP and magic links), signed webhooks, and embedded browser surfaces for sign-in and administration.
 
 ## Preview
@@ -21,7 +23,7 @@ OwlAuth ships as a single Rust binary backed by PostgreSQL 17. One deployment ma
 <table>
   <tr>
     <td width="62%">
-      <img src="docs/public/images/control-console.png" alt="OwlAuth Control Console managing Project Applications and sign-in methods" />
+      <img src="docs/public/images/control-console.png" alt="OwlAuth Control Console Project workspace" />
       <p align="center"><sub><strong>Control Console</strong> (<code>/console/</code>) — Projects, Applications, providers, SMTP, keys, users, and webhooks</sub></p>
     </td>
     <td width="38%">
@@ -33,61 +35,16 @@ OwlAuth ships as a single Rust binary backed by PostgreSQL 17. One deployment ma
 
 ## Features
 
-- **Project-scoped identity:** Share one user directory across related Applications while keeping signing keys, sessions, and providers isolated per Project.
-- **Embedded web surfaces:** Serves the Hosted Auth UI (`/auth/`) on Auth and the Control Console (`/console/`) on Control directly from the server binary under a strict no-inline CSP.
+- **Project-scoped identity:** Share a user directory across related Applications. Each Project has its own signing keys, sessions, and providers.
+- **Embedded web surfaces:** Serve the Hosted Auth UI (`/auth/`) on Auth and the Control Console (`/console/`) on Control directly from the server binary under a strict no-inline CSP.
 - **Upstream providers & passwordless email:** Connect GitHub, OIDC providers, and SMTP-backed email verification (one-time codes and explicit magic-link confirmation).
 - **Official Runtime SDKs:** Zero-dependency TypeScript (`@owlauth/client`), standard-library Python (`owlauth-client`), and async Rust (`owlauth-client`).
-- **Backend Server API & webhooks:** Read current user records, Application projections, and live token introspection with Project server keys; subscribe to signed `user.projection.*` webhook deliveries.
+- **Backend Server API & webhooks:** Read current user records and Application projections, and check tokens live with a Project server key. Subscribe to signed `user.projection.*` webhook deliveries.
 - **Operator CLI & remote MCP:** Administer deployments from the `owlauth` CLI with discovery pinning, or enable optional Streamable HTTP MCP on Control.
 
 ## Quickstart
 
-Start OwlAuth and PostgreSQL 17 with [`compose.yml`](compose.yml). Generate four distinct random keys once into `.env.quickstart` (keep this file persistent across restarts):
-
-```sh
-key() { openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-cat > .env.quickstart <<EOF
-POSTGRES_PASSWORD=$(key)
-OWLAUTH_DEPLOYMENT_ID=local-quickstart
-OWLAUTH_RUNTIME_ROOT_KEYS=1:$(key)
-OWLAUTH_CUSTODY_ROOT_KEYS=1:$(key)
-OWLAUTH_SERVER_KEY_DIGEST_KEYS=1:$(key)
-OWLAUTH_CONTROL_API_KEY=owl_ctrl_v1_$(key)
-EOF
-
-docker compose --env-file .env.quickstart up -d
-```
-
-Verify both listeners are ready:
-
-```sh
-curl -fsS http://127.0.0.1:8080/ready
-curl -fsS http://127.0.0.1:8081/ready
-```
-
-Open **`http://localhost:8081/console/`** and unlock the Control Console with `OWLAUTH_CONTROL_API_KEY` from `.env.quickstart` to create your first Project, Application, and sign-in method. Pin `OWLAUTH_IMAGE=ghcr.io/owlfoundry/owlauth:<version>` to a released tag for production deployments.
-
-For building from source or running the local development environment, see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Architecture
-
-OwlAuth separates public Runtime traffic, backend Server API reads, and deployment-wide Control administration across two listeners backed by PostgreSQL:
-
-```mermaid
-flowchart LR
-    Browser[User browser / App] --> Auth["Auth listener (:8080)"]
-    Backend[Application backend] --> Auth
-    Operator[Operator / CLI / MCP] --> Control["Control listener (:8081)"]
-    Auth --> Runtime["Runtime API + Hosted UI (/auth/)"]
-    Auth --> Server["Server API (Project server key)"]
-    Control --> Admin["Control API + Console (/console/)"]
-    Runtime --> PG[(PostgreSQL 17)]
-    Server --> PG
-    Admin --> PG
-    Runtime --> Providers[Upstream OIDC / GitHub / SMTP]
-```
-
-Applications handle product authorization (organizations, roles, billing, and resource access) using the Project user ID (`sub`) and verified claims issued by OwlAuth.
+Launch PostgreSQL 17 and OwlAuth with [`compose.yml`](compose.yml), unlock the Control Console at `/console/`, and complete a verified sign-in by following the **[Getting started guide](docs/guide/getting-started.md)** ([online docs](https://owlauth-docs.owlfoundry.org/guide/getting-started)).
 
 ## SDKs & CLI
 
@@ -111,7 +68,7 @@ Applications handle product authorization (organizations, roles, billing, and re
 
 ## Status & Contributing
 
-OwlAuth is currently in **Beta** (`v1` architecture on a fresh PostgreSQL baseline). See [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, `make` targets, commit conventions, and release rules, [spec/README.md](spec/README.md) for v1 architectural invariants, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+OwlAuth is in **Beta**. Install the v1 schema in a fresh PostgreSQL database. See [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, commit conventions, and release rules, [spec/README.md](spec/README.md) for architectural invariants, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## License
 

@@ -1,6 +1,6 @@
 # OwlAuth v1 Control CLI
 
-`owlauth` administers a self-hosted OwlAuth deployment through its Control HTTP API. It needs the **Control operator API key**, not a Project server key or a Runtime credential.
+`owlauth` administers a self-hosted OwlAuth deployment through its Control HTTP API. Authenticate with the deployment's **Control operator API key**.
 
 ## Install
 
@@ -9,7 +9,7 @@ Use a `cli-v…` tag from the [OwlAuth releases](https://github.com/owlfoundry/o
 **macOS and Linux** (x86-64 and ARM64; Linux builds require glibc):
 
 ```sh
-tag=cli-v0.5.0
+tag=cli-v0.4.0
 curl -fsSLO "https://github.com/owlfoundry/owlauth/releases/download/$tag/install.sh"
 OWLAUTH_VERSION="$tag" sh ./install.sh
 ```
@@ -19,7 +19,7 @@ The installer defaults to `$HOME/.local/bin`. Add it to your current shell's PAT
 **Windows** (x86-64, PowerShell):
 
 ```powershell
-$tag = 'cli-v0.5.0'
+$tag = 'cli-v0.4.0'
 Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/owlfoundry/owlauth/releases/download/$tag/install.ps1" -OutFile install.ps1
 $env:OWLAUTH_VERSION = $tag
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
@@ -30,7 +30,7 @@ Add `$HOME\.local\bin` to PATH if the installer prompts you to do so. Both insta
 **Cargo** (build from crates.io on a supported Rust toolchain):
 
 ```sh
-cargo install owlauth-cli --locked --version 0.5.0
+cargo install owlauth-cli --locked --version 0.4.0
 ```
 
 Run `owlauth --version` to verify the install.
@@ -63,7 +63,7 @@ Paginated commands take `--cursor` (the previous response's `next_cursor`) and `
 
 Mutations accept `--idempotency-key`. The server applies it only to eligible operations. Use a stable key when creating a server key, creating a webhook, rotating a webhook secret, or creating an identity mutation intent: values returned once cannot be recovered by replay, and a retry without the same key can create another resource or rotate another secret. Capture these successful responses directly into an approved secret-handling workflow.
 
-Use `--client-secret-env NAME` or `--client-secret-stdin` for providers, and `--password-env NAME` or `--password-stdin` for SMTP. Pass the variable **name**, not its value. Stdin is read through EOF and removes one final LF or CRLF.
+Use `--client-secret-env NAME` or `--client-secret-stdin` for providers, and `--password-env NAME` or `--password-stdin` for SMTP. For environment-based input, pass the variable **name**. Stdin is read through EOF and removes one final LF or CRLF.
 
 Successful commands emit one JSON value on stdout (`null` for no content); diagnostics and Control problems go to stderr. Webhook event commands show metadata without user projection payloads.
 

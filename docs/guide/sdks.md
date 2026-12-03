@@ -2,7 +2,7 @@
 
 The official TypeScript, Python, and Rust clients implement the OwlAuth Project Runtime protocol. Each client is bound to an Auth origin, a Project public ID (`owl_prj_...`), an Application public ID (`owl_app_...`), and a publishable key (`owl_pk_...`).
 
-Starting a login returns a `hosted_url` served by the [Hosted Auth UI](web-surfaces.md) (`/auth/`). Send the user's browser there; after authentication, OwlAuth redirects back to your registered callback URI with `handoff_code` and `state` so your callback handler can exchange them for session tokens.
+Start a login and redirect the user's browser to the returned `hosted_url` on the [Hosted Auth UI](web-surfaces.md) (`/auth/`). After sign-in, OwlAuth redirects to your registered callback URI with `handoff_code` and `state`. The SDK validates the callback and exchanges the handoff code for session tokens.
 
 ## TypeScript
 
@@ -129,6 +129,8 @@ async fn finish_login(
 | Revoke the Application session | `logout(accessToken)` | `logout(access_token)` |
 | Prepare hosted browser logout | `prepareBrowserLogout(accessToken, redirectUri)` | `prepare_browser_logout(access_token, redirect_uri)` |
 
-Pass the full callback URL to `completeLogin` / `validateCallback` so origin, path, and `state` are all verified together. For browser logout, keep the Application session active, call `prepareBrowserLogout` with a live access token, and navigate the browser to the returned `hosted_url` to confirm ending the shared Project browser session. Confirming browser logout also revokes the associated Application session, so clear local session state after redirect return instead of calling `logout` again.
+Pass the full callback URL to `completeLogin` or `validateCallback` to verify its origin, path, and `state` together.
 
-Each client defaults to a 10-second timeout, a 1 MiB response cap, zero automatic retries, no cookie jar, and redirect refusal on API requests. After an ambiguous network error during handoff exchange or refresh, reauthenticate cleanly instead of replaying a possibly consumed token. See [Security](security.md) for backend JWT verification.
+To end the shared Project browser session, call `prepareBrowserLogout` with a live access token while the Application session is active. Send the browser to the returned `hosted_url` to confirm logout. Confirmation ends the Project browser session and revokes the associated Application session. Clear local session state when the browser returns.
+
+All three clients use a 10-second timeout and a 1 MiB response cap by default. API requests reject redirects; the clients maintain no cookie jar and make no automatic retries. Start a new sign-in if a network failure leaves the result of a handoff exchange or refresh unknown: the server may have consumed the code or token. See [Security](security.md) for backend JWT verification.
