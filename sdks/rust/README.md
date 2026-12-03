@@ -1,31 +1,59 @@
 # OwlAuth Runtime SDK for Rust
 
-`owlauth-client` is the asynchronous Beta, pre-1.0 client for OwlAuth Project Auth. It uses Tokio and reqwest and can be built independently of the OwlAuth server.
+`owlauth-client` is the Beta, asynchronous client for OwlAuth Project Auth. Run it on Tokio; it uses reqwest for HTTP.
 
 ```sh
 cargo add owlauth-client
+cargo add tokio --features macros,rt-multi-thread
 ```
+
+## Start login
+
+Replace the example IDs and key with your Project and Application values. Use your Application's registered callback URL. Construct the client once and run the handlers on your application's Tokio runtime (for example, a binary with `#[tokio::main]`).
 
 ```rust
-use owlauth_client::{Client, ClientConfig};
+use owlauth_client::{Client, ClientConfig, OwlAuthError, PendingLogin, SessionTokens};
 
-let client = Client::new(ClientConfig::new(
-    "https://auth.example.com",
-    "prj_example",
-    "app_example",
-    "pk_example",
-))?;
-let pending = client.start_login("https://app.example.com/auth/callback").await?;
-// Keep pending transaction state protected on the application side.
-// Send the browser to pending.hosted_url.
+fn new_client() -> Result<Client, OwlAuthError> {
+    Client::new(ClientConfig::new(
+        "https://auth.example.com",
+        "owl_prj_example",
+        "owl_app_example",
+        "owl_pk_example",
+    ))
+}
 
-// On return, load the pending record for this browser, then consume it once.
-let tokens = client.complete_login(callback_url, &pending).await?;
-let user = client.current_user(&tokens.access_token).await?;
+async fn start_login(client: &Client) -> Result<PendingLogin, OwlAuthError> {
+    client.start_login("https://app.example.com/auth/callback").await
+}
 ```
 
-`get_config()` fetches public provider and email login configuration; `get_jwks()` fetches signing keys. Use `validate_callback()` and `exchange_handoff()` if the application handles those steps separately. Prefer the full callback URL; query-only input leaves origin/path checking to the application.
+Store the returned pending record securely for that browser before redirecting it to `pending.hosted_url`.
 
-`refresh(&refresh_token)` returns a new access/refresh pair. Replace both tokens together and serialize refresh requests in the application. `logout(&access_token)` revokes the application session. To clear the hosted browser session, call `prepare_browser_logout(&access_token, redirect_uri)` with a live access token and navigate to the returned `hosted_url`.
+## Handle callback
 
-The SDK sends no cookies, follows no API redirects, caps responses at 1 MiB, and does not persist credentials. Change `ClientConfig::timeout` to override the 10-second timeout, enable `allow_insecure_http` only for loopback development, or use `Client::with_transport` to inject a transport. `OwlAuthError` carries `code`, `status`, `message`, `request_id`, and `retryable`; `retryable` does not mean a handoff or refresh is safe to resend. Sensitive values are omitted from `Debug`, but explicit Serde serialization of pending state and session tokens includes them.
+Pass the full incoming callback URL and the pending record held for that browser. Consume that record once, validate the callback, and exchange the handoff. Store the returned tokens in your application session before using `current_user(&access_token)`.
+
+```rust
+async fn handle_callback(
+    client: &Client,
+    callback_url: &str,
+    pending: PendingLogin,
+) -> Result<SessionTokens, OwlAuthError> {
+    client.complete_login(callback_url, &pending).await
+}
+```
+
+`complete_login()` validates and exchanges in one call. Use the exported `validate_callback()` helper and `client.exchange_handoff()` to handle those steps separately. If you pass only a query string, your application must verify the callback origin and path.
+
+## Sessions and transport
+
+Use `get_config()` for public sign-in configuration and `get_jwks()` for signing keys. Serialize refresh requests and replace both tokens returned by `refresh(&refresh_token)` together.
+
+`logout(&access_token)` revokes the Application session. For hosted browser logout, use `prepare_browser_logout(&access_token, redirect_uri)` with a registered redirect URI while the Application session is active. Send the same browser to `hosted_url` and let the user confirm. Keep the Application session active through confirmation; confirmed browser logout invalidates its linked sessions. Clear your local session on return.
+
+Requests default to 10 seconds (`ClientConfig::timeout`) and a 1 MiB response limit. The SDK follows no redirects and sends no cookies. Set `config.allow_insecure_http = true` with a loopback base such as `http://127.0.0.1:8080` for local development. Use `Client::with_transport` to inject a transport.
+
+`OwlAuthError` exposes `code`, `status`, `message`, `request_id`, and `retryable`. Check the outcome before retrying an ambiguous handoff or refresh. `Debug` hides sensitive fields; Serde serialization includes them, so protect the serialized data.
+
+See the [Runtime SDK guide](https://owlauth-docs.owlfoundry.org/guide/sdks).

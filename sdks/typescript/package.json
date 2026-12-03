@@ -2,6 +2,7 @@
   "name": "@owlauth/client",
   "version": "0.0.0-dev",
   "description": "TypeScript Project Auth client for OwlAuth",
+  "keywords": ["owlauth", "authentication", "identity", "oidc", "pkce", "sdk"],
   "license": "BSD-3-Clause",
   "author": "OwlFoundry",
   "repository": {

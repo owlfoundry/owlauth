@@ -1,32 +1,52 @@
 # OwlAuth Runtime SDK for TypeScript
 
-`@owlauth/client` is the Beta, pre-1.0 client for OwlAuth Project Auth. It uses Web Fetch and Web Crypto, with no runtime dependencies. Use a secure browser context or Node.js 20+.
+`@owlauth/client` is the Beta, ESM-only client for OwlAuth Project Auth. Use it in a secure browser context or on Node.js 20+. It uses Web Fetch and Web Crypto with no runtime dependencies.
 
 ```sh
 pnpm add @owlauth/client
 ```
 
+## Start login
+
+Replace the example IDs and key with your Project and Application values. Use your Application's registered callback URL.
+
 ```typescript
-import { Client } from "@owlauth/client";
+import { Client, type PendingLogin } from "@owlauth/client";
 
 const client = new Client({
   baseUrl: "https://auth.example.com",
-  projectPublicId: "prj_example",
-  applicationId: "app_example",
-  publishableKey: "pk_example",
+  projectPublicId: "owl_prj_example",
+  applicationId: "owl_app_example",
+  publishableKey: "owl_pk_example",
 });
 
-const pending = await client.startLogin("https://app.example.com/auth/callback");
-// Keep pending transaction state protected on the application side.
-// Send the browser to pending.hosted_url.
-
-// On return, load the pending record for this browser, then consume it once.
-const tokens = await client.completeLogin(callbackUrl, pending);
-const user = await client.currentUser(tokens.access_token);
+export async function startLogin(): Promise<PendingLogin> {
+  return client.startLogin("https://app.example.com/auth/callback");
+}
 ```
 
-Use `getConfig()` for public provider and email login configuration and `getJwks()` for signing keys. `validateCallback()` and `exchangeHandoff()` are available if the application handles those steps separately. Prefer the full callback URL; query-only input leaves origin/path checking to the application.
+Store the returned pending record securely for that browser before redirecting it to `pending.hosted_url`.
 
-`refresh(refreshToken)` returns a new access/refresh pair. Replace both tokens together and serialize refresh requests in the application. `logout(accessToken)` revokes the application session. To clear the hosted browser session, call `prepareBrowserLogout(accessToken, redirectUri)` with a live access token and navigate to the returned `hosted_url`.
+## Handle callback
 
-The SDK sends no cookies, does not follow API redirects, caps responses at 1 MiB, and does not persist credentials. Set `timeoutMs` to override the 10-second timeout, `fetch` to inject a transport, or `allowInsecureHttp: true` for loopback development. An `OwlAuthError` exposes `code`, `status`, `message`, `requestId`, and `retryable`; `retryable` does not mean a handoff or refresh is safe to resend. Pending login and session token objects omit credentials from ordinary inspection; `JSON.stringify()` intentionally includes them, so handle the resulting JSON as a secret.
+Pass the full incoming callback URL and the pending record held for that browser. Consume that record once, validate the callback, and exchange the handoff. Store the returned tokens in your application session before using `currentUser(accessToken)`.
+
+```typescript
+export async function handleCallback(callbackUrl: string, pending: PendingLogin) {
+  return client.completeLogin(callbackUrl, pending);
+}
+```
+
+`completeLogin()` validates and exchanges in one call. Use the exported `validateCallback()` helper and `client.exchangeHandoff()` to handle those steps separately. If you pass only a query string, your application must verify the callback origin and path.
+
+## Sessions and transport
+
+Use `getConfig()` for public sign-in configuration and `getJwks()` for signing keys. Serialize refresh requests and replace both tokens returned by `refresh(refreshToken)` together.
+
+`logout(accessToken)` revokes the Application session. For hosted browser logout, use `prepareBrowserLogout(accessToken, redirectUri)` with a registered redirect URI while the Application session is active. Send the same browser to `hosted_url` and let the user confirm. Keep the Application session active through confirmation; confirmed browser logout invalidates its linked sessions. Clear your local session on return.
+
+Requests default to 10 seconds (`timeoutMs`) and a 1 MiB response limit. The SDK follows no redirects and sends no cookies. Set `allowInsecureHttp: true` with a loopback base such as `http://127.0.0.1:8080` for local development. Pass `fetch` to inject a transport.
+
+`OwlAuthError` exposes `code`, `status`, `message`, `requestId`, and `retryable`. Check the outcome before retrying an ambiguous handoff or refresh. Ordinary inspection redacts credentials; `JSON.stringify()` includes them, so protect the serialized data.
+
+See the [Runtime SDK guide](https://owlauth-docs.owlfoundry.org/guide/sdks).

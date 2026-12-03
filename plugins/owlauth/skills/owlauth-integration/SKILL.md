@@ -5,7 +5,7 @@ description: Integrate OwlAuth v1 using the Runtime SDKs, Project-key Server API
 
 # OwlAuth v1 integration
 
-Identify the surface before choosing an endpoint or credential. OwlAuth is Beta. The v1 backend, embedded Hosted Auth UI (`/auth/`), Control Console (`/console/`), Control CLI, and three Runtime SDKs are implemented. Do not advertise a production support commitment.
+Choose the surface before choosing an endpoint or credential. OwlAuth v1 is Beta. It includes the Hosted Auth UI (`/auth/`), Control Console (`/console/`), Control CLI, and three Runtime SDKs.
 
 | Request | Surface | Authority |
 | --- | --- | --- |
@@ -15,9 +15,9 @@ Identify the surface before choosing an endpoint or credential. OwlAuth is Beta.
 
 ## Runtime integration
 
-Use `@owlauth/client` for TypeScript, `owlauth-client` with `from owlauth import Client` for Python, or `owlauth-client` with `owlauth_client::Client` for Rust. Read [the examples](references/sdk-examples.md). Inspect the package README and `sdks/spec/README.md` in a source checkout. Use exact allowed origins and registered redirects with the public Project and Application IDs. Downstream Applications use OwlAuth handoff, not a generic OAuth/OIDC client flow.
+Use `@owlauth/client` (ESM) for TypeScript, `owlauth-client` with `from owlauth import Client` for Python, or `owlauth-client` with `owlauth_client::Client` for Rust. Follow the two-step [login examples](references/sdk-examples.md) and the [Runtime SDK guide](https://owlauth-docs.owlfoundry.org/guide/sdks). Configure exact allowed origins and registered redirects, then start the OwlAuth handoff flow with the Project public ID (`owl_prj_…`), Application public ID (`owl_app_…`), and publishable key (`owl_pk_…`).
 
-The Application owns navigation, pending-state and session storage, refresh serialization, callback cleanup, backend token verification, and product authorization. Validate the full callback URL and state before exchanging the handoff with the matching PKCE verifier. Never blindly retry an ambiguous handoff or refresh.
+The Application owns navigation, pending-state and session storage, refresh serialization, callback cleanup, backend token verification, and product authorization. Validate the full callback URL and state before exchanging the handoff with the matching PKCE verifier. Check the outcome before retrying an ambiguous handoff or refresh. For hosted browser logout, prepare with an active access token and keep the Application session active until the same browser confirms. Clear the local session on return. The examples include the explicit HTTP loopback options for local development.
 
 ## Backend and operator integration
 

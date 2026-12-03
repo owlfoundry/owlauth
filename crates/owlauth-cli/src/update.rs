@@ -161,21 +161,40 @@ fn current_executable_directory() -> Result<PathBuf, UpdateError> {
 
 #[cfg(not(windows))]
 fn run_installer(version: &Version, install_dir: &Path) -> Result<(), UpdateError> {
-    let mut child = installer_command("sh", version, install_dir)
+    let output = run_shell_installer(version, install_dir, INSTALLER_SH)?;
+    // Installation succeeded; a failed diagnostic write must not hide the result.
+    let mut stderr = std::io::stderr().lock();
+    let _ = stderr.write_all(&output.stdout);
+    let _ = stderr.write_all(&output.stderr);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_shell_installer(
+    version: &Version,
+    install_dir: &Path,
+    script: &str,
+) -> Result<std::process::Output, UpdateError> {
+    let mut child = Command::new("sh")
+        .env("OWLAUTH_VERSION", version.to_string())
+        .env("OWLAUTH_INSTALL_DIR", install_dir)
+        .env("OWLAUTH_NO_MODIFY_PATH", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(UpdateError::InstallerStart)?;
     child
         .stdin
         .take()
         .expect("installer stdin is piped")
-        .write_all(INSTALLER_SH.as_bytes())
+        .write_all(script.as_bytes())
         .map_err(UpdateError::InstallerInput)?;
     let output = child
         .wait_with_output()
         .map_err(UpdateError::InstallerStart)?;
     if output.status.success() {
-        eprint!("{}", String::from_utf8_lossy(&output.stdout));
-        Ok(())
+        Ok(output)
     } else {
         Err(UpdateError::InstallerFailed {
             status: output.status.to_string(),
@@ -260,16 +279,6 @@ fn powershell_file_command(script_file: &Path) -> Command {
     command
 }
 
-#[cfg(not(windows))]
-fn installer_command(program: &str, version: &Version, install_dir: &Path) -> Command {
-    let mut command = Command::new(program);
-    command
-        .env("OWLAUTH_VERSION", version.to_string())
-        .env("OWLAUTH_INSTALL_DIR", install_dir)
-        .stdin(Stdio::piped());
-    command
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,10 +315,42 @@ mod tests {
             release("cli-v0.0.2", false, false),
             release("cli-v0.0.4", true, false),
             release("cli-v0.0.3-rc.1", false, true),
+            release("cli-v0.0.5-rc.1", false, false),
             release("cli-v0.0.3", false, false),
         ];
 
         assert_eq!(select_latest_stable(&releases), Some(Version::new(0, 0, 3)));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_installer_captures_progress_and_errors_without_editing_path() {
+        let version = Version::parse("0.5.1-rc.1").unwrap();
+        let install_dir = Path::new("unused");
+        let output = run_shell_installer(
+            &version,
+            install_dir,
+            r#"set -eu
+[ "$OWLAUTH_NO_MODIFY_PATH" = 1 ]
+[ "$OWLAUTH_VERSION" = 0.5.1-rc.1 ]
+printf 'installer progress\n'
+printf 'installer warning\n' >&2
+"#,
+        )
+        .unwrap();
+        // Both subprocess streams are captured, leaving stdout for the JSON result.
+        assert_eq!(output.stdout, b"installer progress\n");
+        assert_eq!(output.stderr, b"installer warning\n");
+
+        let error = run_shell_installer(
+            &version,
+            install_dir,
+            "printf 'checksum mismatch\\n' >&2\nexit 1\n",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, UpdateError::InstallerFailed { stderr, .. } if stderr == "checksum mismatch")
+        );
     }
 
     #[cfg(windows)]

@@ -13,8 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "OwlFoundry" }]
 keywords = ["authentication", "identity", "project-auth", "client"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
-    "License :: OSI Approved :: BSD License",
+    "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",

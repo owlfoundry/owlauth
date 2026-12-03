@@ -10,7 +10,9 @@ function Resolve-Version {
         return $RequestedVersion -replace '^cli-v', '' -replace '^v', ''
     }
     $releases = Invoke-RestMethod -Headers @{ "User-Agent" = "owlauth-installer" } -Uri "https://api.github.com/repos/$Repository/releases?per_page=100"
-    $release = $releases | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^cli-v(.+)$' } | Select-Object -First 1
+    $release = $releases | Where-Object {
+        -not $_.draft -and -not $_.prerelease -and $_.tag_name -cmatch '^cli-v[0-9]+\.[0-9]+\.[0-9]+(\+.+)?$'
+    } | Select-Object -First 1
     if (-not $release) { throw "could not resolve the latest stable CLI release" }
     return $release.tag_name.Substring(5)
 }

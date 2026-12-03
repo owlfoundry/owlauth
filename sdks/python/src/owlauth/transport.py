@@ -21,7 +21,11 @@ class Response:
 
 
 class Transport(Protocol):
-    """Perform one request without following redirects; return a bounded body."""
+    """Enforce the request deadline (`timeout` seconds) through the body read.
+
+    Perform one request without redirects or cookies. Limit response reads to
+    1 MiB and raise `TimeoutError` if the request exceeds its deadline.
+    """
 
     def __call__(
         self,

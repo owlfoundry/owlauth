@@ -49,8 +49,12 @@ resolve_version() {
     return
   fi
   value="$(fetch_stdout "https://api.github.com/repos/$REPO/releases?per_page=100" | awk '
+    function stable_cli(tag, parts) {
+      split(tag, parts, /\+/)
+      return parts[1] ~ /^cli-v[0-9]+\.[0-9]+\.[0-9]+$/
+    }
     /"url": "https:\/\/api.github.com\/repos\// && /\/releases\/[0-9]+",/ {
-      if (seen && tag ~ /^cli-v/ && draft == "false" && prerelease == "false") {
+      if (seen && stable_cli(tag) && draft == "false" && prerelease == "false") {
         sub(/^cli-v/, "", tag)
         print tag
         emitted = 1
@@ -75,7 +79,7 @@ resolve_version() {
       sub(/,.*/, "", prerelease)
     }
     END {
-      if (!emitted && seen && tag ~ /^cli-v/ && draft == "false" && prerelease == "false") {
+      if (!emitted && seen && stable_cli(tag) && draft == "false" && prerelease == "false") {
         sub(/^cli-v/, "", tag)
         print tag
       }

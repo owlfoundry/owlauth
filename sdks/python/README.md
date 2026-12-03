@@ -1,26 +1,51 @@
 # OwlAuth Runtime SDK for Python
 
-`owlauth-client` is the Beta, pre-1.0 client for OwlAuth Project Auth. It supports Python 3.11+ and uses only the standard library at runtime.
+`owlauth-client` is the Beta client for OwlAuth Project Auth. It supports Python 3.11+ and uses the standard library at runtime.
 
 ```sh
 pip install owlauth-client
 ```
 
+## Start login
+
+Replace the example IDs and key with your Project and Application values. Use your Application's registered callback URL.
+
 ```python
-from owlauth import Client
+from owlauth import Client, PendingLogin, SessionTokens
 
-client = Client("https://auth.example.com", "prj_example", "app_example", "pk_example")
-pending = client.start_login("https://app.example.com/auth/callback")
-# Keep pending transaction state protected on the application side.
-# Send the browser to pending.hosted_url.
+client = Client(
+    "https://auth.example.com",
+    "owl_prj_example",
+    "owl_app_example",
+    "owl_pk_example",
+)
 
-# On return, load the pending record for this browser, then consume it once.
-tokens = client.complete_login(callback_url, pending)
-user = client.current_user(tokens.access_token)
+
+def start_login() -> PendingLogin:
+    return client.start_login("https://app.example.com/auth/callback")
 ```
 
-`get_config()` fetches public provider and email login configuration; `get_jwks()` fetches signing keys. Use `validate_callback()` and `exchange_handoff()` if the application handles those steps separately. Prefer the full callback URL; query-only input leaves origin/path checking to the application.
+Store the returned pending record securely for that browser before redirecting it to `pending.hosted_url`.
 
-`refresh(refresh_token)` returns a new access/refresh pair. Replace both tokens together and serialize refresh requests in the application. `logout(access_token)` revokes the application session. To clear the hosted browser session, call `prepare_browser_logout(access_token, redirect_uri)` with a live access token and navigate to the returned `hosted_url`.
+## Handle callback
 
-The SDK sends no cookies, follows no API redirects, caps responses at 1 MiB, and does not persist credentials. Set `timeout` in seconds (default 10), inject a callable `transport` for tests, or pass `allow_insecure_http=True` for loopback development. `OwlAuthError` exposes `code`, `status`, `message`, `request_id`, and `retryable`; `retryable` does not mean a handoff or refresh is safe to resend. Sensitive dataclass fields are hidden from `repr()`. `dataclasses.asdict()` explicitly includes them; treat the result as secret data.
+Pass the full incoming callback URL and the pending record held for that browser. Consume that record once, validate the callback, and exchange the handoff. Store the returned tokens in your application session before using `current_user(access_token)`.
+
+```python
+def handle_callback(callback_url: str, pending: PendingLogin) -> SessionTokens:
+    return client.complete_login(callback_url, pending)
+```
+
+`complete_login()` validates and exchanges in one call. Use the exported `validate_callback()` helper and `client.exchange_handoff()` to handle those steps separately. If you pass only a query string, your application must verify the callback origin and path.
+
+## Sessions and transport
+
+Use `get_config()` for public sign-in configuration and `get_jwks()` for signing keys. Serialize refresh requests and replace both tokens returned by `refresh(refresh_token)` together.
+
+`logout(access_token)` revokes the Application session. For hosted browser logout, use `prepare_browser_logout(access_token, redirect_uri)` with a registered redirect URI while the Application session is active. Send the same browser to `hosted_url` and let the user confirm. Keep the Application session active through confirmation; confirmed browser logout invalidates its linked sessions. Clear your local session on return.
+
+Requests default to 10 seconds (`timeout`) and a 1 MiB response limit. The SDK follows no redirects and sends no cookies. Set `allow_insecure_http=True` with a loopback base such as `http://127.0.0.1:8080` for local development. An injected `transport` must enforce the request deadline and response limit without redirects or cookies.
+
+`OwlAuthError` exposes `code`, `status`, `message`, `request_id`, and `retryable`. Check the outcome before retrying an ambiguous handoff or refresh. `repr()` hides sensitive dataclass fields; `dataclasses.asdict()` includes them, so protect the serialized data.
+
+See the [Runtime SDK guide](https://owlauth-docs.owlfoundry.org/guide/sdks).
