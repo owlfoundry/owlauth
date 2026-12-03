@@ -35,6 +35,12 @@ interface Values {
   readonly scopes: string;
 }
 
+const providerDefaults = {
+  oidc: { issuer: "", scopes: "openid\nprofile\nemail" },
+  // This is form data sent to Control, not a browser request target.
+  github: { issuer: new URL("https:github.com").origin, scopes: "read:user\nuser:email" },
+};
+
 export function ProviderEditor({ projectId, provider, onClose }: Props) {
   const { api, queries } = useUnlocked();
   const [attempt] = useState(() => new IdempotencyAttempt());
@@ -44,14 +50,20 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
   const secret = useRef<HTMLInputElement>(null);
   const command = useCommand();
   const preflight = useCommand();
-  const { register, handleSubmit, getValues } = useForm<Values>({
+  const { register, handleSubmit, getValues, setValue } = useForm<Values>({
     defaultValues: {
       displayName: provider?.display_name ?? "",
       kind: provider?.kind ?? "oidc",
-      issuer: provider?.issuer ?? "",
+      issuer: provider?.issuer ?? providerDefaults.oidc.issuer,
       key: provider?.key ?? "",
       clientId: provider?.client_id ?? "",
-      scopes: provider?.scopes.join("\n") ?? "openid\nprofile\nemail",
+      scopes: provider?.scopes.join("\n") ?? providerDefaults.oidc.scopes,
+    },
+  });
+  const kindField = register("kind");
+  const issuerField = register("issuer", {
+    onChange: () => {
+      setPreflightResult(null);
     },
   });
   const clear = () => {
@@ -127,7 +139,22 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
         </Field>
         <Field label="Provider kind">
           {(field) => (
-            <Select {...field} {...register("kind")} disabled={provider !== undefined}>
+            <Select
+              {...field}
+              {...kindField}
+              disabled={provider !== undefined || preflight.busy}
+              onChange={(event) => {
+                const kind = event.currentTarget.value === "github" ? "github" : "oidc";
+                const previous = providerDefaults[getValues("kind")];
+                for (const fieldName of ["issuer", "scopes"] as const) {
+                  if (getValues(fieldName) === previous[fieldName]) {
+                    setValue(fieldName, providerDefaults[kind][fieldName]);
+                  }
+                }
+                setPreflightResult(null);
+                void kindField.onChange(event);
+              }}
+            >
               <option value="oidc">OpenID Connect</option>
               <option value="github">GitHub</option>
             </Select>
@@ -137,10 +164,10 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
           {(field) => (
             <Input
               {...field}
-              {...register("issuer")}
+              {...issuerField}
               type="url"
               required
-              readOnly={provider !== undefined}
+              readOnly={provider !== undefined || preflight.busy}
             />
           )}
         </Field>
@@ -148,12 +175,16 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
           <Button variant="secondary" size="sm" busy={preflight.busy} onClick={check}>
             Preflight check
           </Button>
+          <p className="mt-1 text-sm text-owl-muted">
+            Checks issuer discovery and egress policy for OpenID Connect, or endpoint egress for
+            GitHub. It does not validate client credentials.
+          </p>
         </div>
         {preflightResult !== null && (
           <InlineAlert tone={preflightResult.allowed ? "success" : "warning"}>
             {preflightResult.allowed
-              ? "The provider destination is allowed by the current egress policy."
-              : "The provider destination is blocked by the current egress policy."}{" "}
+              ? "The issuer and egress checks passed."
+              : "The issuer or egress checks did not pass."}{" "}
             Issuer: <code>{preflightResult.issuer}</code>
           </InlineAlert>
         )}

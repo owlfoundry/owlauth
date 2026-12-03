@@ -1,5 +1,5 @@
 import { LoaderCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { ProviderIcon } from "../../shared/brand/ProviderIcon";
 
@@ -9,16 +9,19 @@ export function MethodButton({
   busy = false,
   disabled = false,
   onClick,
+  ref,
 }: {
   readonly provider: "github" | "oidc" | "email";
   readonly children: ReactNode;
   readonly busy?: boolean;
   readonly disabled?: boolean;
   readonly onClick: () => void;
+  readonly ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
       type="button"
+      ref={ref}
       className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-md border border-owl-border-strong bg-owl-surface px-4 py-2 text-left text-sm font-semibold hover:bg-owl-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
       disabled={disabled || busy}
       aria-busy={busy || undefined}

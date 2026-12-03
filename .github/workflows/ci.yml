@@ -34,12 +34,23 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Run workspace and PostgreSQL 17 integration tests
         run: cargo test --workspace --locked
-      - name: Export and verify OpenAPI contracts
+      - name: Export Server API OpenAPI contract
         run: |
           mkdir -p target/openapi
-          cargo run --quiet --locked --package owlauth-types --bin export-openapi -- runtime target/openapi/runtime.json
           cargo run --quiet --locked --package owlauth-types --bin export-openapi -- server target/openapi/server.json
-          cargo run --quiet --locked --package owlauth-types --bin export-openapi -- control target/openapi/control.json
+      - name: Set up Node.js for hosted web assets
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install locked hosted web dependencies
+        run: |
+          npm install --global pnpm@11.20.0
+          pnpm --filter @owlauth/server-web install --frozen-lockfile
+      - name: Verify hosted web contracts and embedded assets
+        run: |
+          pnpm --filter @owlauth/server-web run build
+          git status --short --untracked-files=all -- crates/owlauth-server/web/src/generated crates/owlauth-server/web/dist
+          test -z "$(git status --porcelain --untracked-files=all -- crates/owlauth-server/web/src/generated crates/owlauth-server/web/dist)"
       - name: Check package manifests
         shell: bash
         run: |

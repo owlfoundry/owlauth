@@ -102,7 +102,9 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           archive="owlauth-cli-${VERSION}-${TARGET}.tar.gz"
-          tar -czf "$archive" -C "target/$TARGET/release" owlauth
+          mkdir archive-root
+          cp "target/$TARGET/release/owlauth" LICENSE archive-root/
+          tar -czf "$archive" -C archive-root owlauth LICENSE
       - name: Package Windows CLI
         if: runner.os == 'Windows'
         env:
@@ -111,7 +113,7 @@ jobs:
         run: |
           archive="owlauth-cli-${VERSION}-${TARGET}.zip"
           powershell -NoProfile -NonInteractive -Command \
-            "Compress-Archive -LiteralPath 'target/$TARGET/release/owlauth.exe' -DestinationPath '$archive'"
+            "Compress-Archive -LiteralPath 'target/$TARGET/release/owlauth.exe','LICENSE' -DestinationPath '$archive'"
       - name: Upload CLI artifact
         uses: actions/upload-artifact@v7
         with:
@@ -193,7 +195,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          gh release create "cli-v${VERSION}" artifacts/* \
+          flags=()
+          if [[ "${VERSION%%+*}" == *-* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "cli-v${VERSION}" artifacts/* "${flags[@]}" \
             --verify-tag \
             --notes-file release-metadata/release-notes.md \
             --title "OwlAuth CLI v${VERSION}"

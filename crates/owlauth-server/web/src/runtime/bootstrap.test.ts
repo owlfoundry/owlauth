@@ -52,6 +52,28 @@ test("consumes both metas immediately, accepts added keys, and leaves the config
   expect(consumeBootstrap()).toEqual({ flow: null });
 });
 
+test.each(["invalid", "unavailable"] as const)(
+  "error bootstrap wipes the fragment immediately and retains only the %s category",
+  (code) => {
+    const state = { from: "app" };
+    window.history.replaceState(state, "", `/auth/email/confirm/${id}?keep=1#${token}`);
+    const tags = bootstrapMeta("error", { code, project_name: "Private", transferToken: token });
+    expect(consumeBootstrap()).toEqual({ flow: "error", code });
+    expect(window.location.hash).toBe("");
+    expect(window.location.pathname).toBe(`/auth/email/confirm/${id}`);
+    expect(window.location.search).toBe("?keep=1");
+    expect(window.history.state).toEqual(state);
+    for (const tag of tags) expect(tag.isConnected).toBe(false);
+  },
+);
+
+test("an unrecognized hosted error category still wipes the fragment", () => {
+  window.history.replaceState(null, "", `/auth/#${token}`);
+  bootstrapMeta("error", { code: "private-upstream" });
+  expect(consumeBootstrap()).toEqual({ flow: "invalid" });
+  expect(window.location.hash).toBe("");
+});
+
 test.each([
   ["browser-logout", { ...identity, preparation_id: id, expires_at: expiresAt }],
   [

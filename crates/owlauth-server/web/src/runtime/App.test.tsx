@@ -132,11 +132,24 @@ test.each([{ status: "consumed" } as const, { expires_at: "2000-01-01T00:00:00Z"
   },
 );
 
+test.each([
+  ["invalid", "This request couldn’t be completed"],
+  ["unavailable", "Authentication is temporarily unavailable"],
+] as const)("shows a fixed %s terminal without retrying or navigating", (code, title) => {
+  render(<App bootstrap={{ flow: "error", code }} />);
+  expect(screen.getByRole("heading", { name: title })).toHaveFocus();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
 test("email entry can go back, validates inline, and preserves the address after a non-JSON error", async () => {
   fetchMock.mockResolvedValueOnce(new Response("PRIVATE UPSTREAM ERROR", { status: 502 }));
   showLogin();
   click("Continue with email");
   click("Back");
+  expect(screen.getByRole("button", { name: "Continue with email" })).toHaveFocus();
   click("Continue with email");
   expect(screen.getByRole("radio", { name: "Verification code" })).toBeChecked();
   text("Email address", "invalid");

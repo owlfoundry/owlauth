@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
 import { OwlAuthMark } from "../../shared/brand/OwlAuthMark";
-import { Button, CopyValue, Select, SideSheet, truncateId } from "../../shared/ui";
+import { Button, CopyValue, InlineAlert, Select, SideSheet, truncateId } from "../../shared/ui";
 import { read } from "../api/client";
 import { appParams, applicationPath } from "../api/paths";
 import { keys, useProject, useProjects, useRead } from "../api/queries";
@@ -273,18 +273,37 @@ function ProjectBreadcrumbs({
   );
 }
 
+function DisabledProjectBanner({ projectId }: { readonly projectId: string }) {
+  if (useProject(projectId).data?.status !== "disabled") return null;
+  return (
+    <InlineAlert
+      tone="warning"
+      actions={
+        <Link className="font-semibold underline" to={`${projectUrl(projectId)}/settings`}>
+          Project Settings
+        </Link>
+      }
+    >
+      This project is disabled. Users cannot sign in until it is re-enabled.
+    </InlineAlert>
+  );
+}
+
 export function WorkspaceShell() {
   const params = useMatches().at(-1)?.params;
   const projectId = params?.["projectId"];
   const applicationId = params?.["applicationId"];
   const userId = params?.["userId"];
-  const { pathname, key } = useLocation();
+  const { pathname, hash, key } = useLocation();
   const { lock } = useControlSession();
   const [drawerAt, setDrawerAt] = useState<string | null>(null);
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
     main.current?.querySelector("h1")?.focus();
   }, [pathname]);
+  useEffect(() => {
+    if (hash === "#project-smtp") main.current?.querySelector<HTMLElement>(hash)?.focus();
+  }, [hash, key]);
   const close = () => {
     setDrawerAt(null);
   };
@@ -331,6 +350,7 @@ export function WorkspaceShell() {
           className="mx-auto grid max-w-[84rem] content-start gap-6 px-5 py-6 lg:px-8 lg:py-7"
           tabIndex={-1}
         >
+          {projectId !== undefined && <DisabledProjectBanner projectId={projectId} />}
           <Outlet />
         </main>
       </div>

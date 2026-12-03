@@ -155,6 +155,32 @@ it("filters project rows, never links deleting projects, and creates into the pr
   expect(screen.getByRole("combobox", { name: "Switch project" })).toHaveValue("p4");
 });
 
+it("switches provider creation defaults without overwriting customized fields", async () => {
+  mount("/projects/p1/authentication/providers", (_request, url) => {
+    if (url.pathname === `${apiProject}/providers`) return Response.json({ items: [] });
+    return undefined;
+  });
+  submitKey();
+  fireEvent.click(await screen.findByRole("button", { name: "Create Provider" }));
+  const kind = screen.getByLabelText("Provider kind");
+  const issuer = screen.getByLabelText("Issuer URL");
+  const scopes = screen.getByLabelText("Scopes");
+  expect(kind).toHaveValue("oidc");
+  expect(issuer).toHaveValue("");
+  expect(scopes).toHaveValue("openid\nprofile\nemail");
+  fireEvent.change(kind, { target: { value: "github" } });
+  expect(issuer).toHaveValue("https://github.com");
+  expect(scopes).toHaveValue("read:user\nuser:email");
+  fireEvent.change(issuer, { target: { value: "https://issuer.example" } });
+  fireEvent.change(kind, { target: { value: "oidc" } });
+  expect(issuer).toHaveValue("https://issuer.example");
+  expect(scopes).toHaveValue("openid\nprofile\nemail");
+  fireEvent.change(scopes, { target: { value: "profile\ncustom" } });
+  fireEvent.change(kind, { target: { value: "github" } });
+  expect(issuer).toHaveValue("https://issuer.example");
+  expect(scopes).toHaveValue("profile\ncustom");
+});
+
 it("reads actual provider and email assignments, then writes and refetches each change", async () => {
   const app = {
     id: "a1",
@@ -179,13 +205,16 @@ it("reads actual provider and email assignments, then writes and refetches each 
     scopes: [],
   } satisfies Schema<"Provider">;
   let assigned = true;
+  let revision = app.configuration.revision;
+  const readRevisions: number[] = [];
   let email = { enabled: false, revision: 4 };
   const writes: string[] = [];
   const apiApplication = `${apiProject}/applications/${app.id}`;
   const { router } = mount(`${appPath}?tab=authentication`, async (request, url) => {
     switch (url.pathname) {
       case apiApplication:
-        return Response.json(app);
+        readRevisions.push(revision);
+        return Response.json({ ...app, configuration: { ...app.configuration, revision } });
       case `${apiProject}/providers`:
         return Response.json({ items: [provider] });
       case `${apiApplication}/providers`:
@@ -195,6 +224,7 @@ it("reads actual provider and email assignments, then writes and refetches each 
       case `${apiApplication}/providers/google`: {
         writes.push(request.method);
         assigned = request.method === "PUT";
+        revision += 1;
         return assigned
           ? Response.json({ application_id: app.id, provider_id: provider.id })
           : new Response(null, { status: 204 });
@@ -222,10 +252,12 @@ it("reads actual provider and email assignments, then writes and refetches each 
   fireEvent.click(assign);
   await waitFor(() => {
     expect(assign).not.toBeChecked();
+    expect(readRevisions).toContain(2);
   });
   fireEvent.click(assign);
   await waitFor(() => {
     expect(assign).toBeChecked();
+    expect(readRevisions).toContain(3);
   });
   const allowEmail = screen.getByRole("switch", { name: "Allow passwordless email" });
   expect(allowEmail).not.toBeChecked();
@@ -235,6 +267,49 @@ it("reads actual provider and email assignments, then writes and refetches each 
   });
   expect(writes).toEqual(["DELETE", "PUT", "EMAIL"]);
   expect(router.state.location.search).toBe("?tab=authentication");
+});
+
+it("validates enabled email locally and points a disabled project to Settings and SMTP", async () => {
+  const policy = { enabled: false, otp_enabled: false, magic_link_enabled: false, revision: 4 };
+  const save = vi.fn();
+  mount("/projects/p1/authentication/email", (request, url) => {
+    switch (url.pathname) {
+      case "/control/v1/system":
+        return Response.json({ ...system, capabilities: [...system.capabilities, "smtp"] });
+      case apiProject:
+        return Response.json({ ...project, status: "disabled" });
+      case `${apiProject}/email-policy`:
+        if (request.method === "PUT") save();
+        return Response.json(policy);
+      case `${apiProject}/smtp-configurations`:
+      case "/control/v1/smtp-configurations":
+        return Response.json({ items: [] });
+      default:
+        return undefined;
+    }
+  });
+  submitKey();
+  const settings = await screen.findByRole("link", { name: "Project Settings" });
+  expect(settings).toHaveAttribute("href", `${consolePath}/projects/p1/settings`);
+  expect(screen.getByText(/This project is disabled/u)).toBeVisible();
+
+  fireEvent.click(await screen.findByRole("switch", { name: "Enable passwordless email" }));
+  expect(screen.getByText("Choose at least one verification method before saving.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save email policy" })).toBeDisabled();
+  expect(save).not.toHaveBeenCalled();
+  expect(await screen.findByText(/no active SMTP configuration is available/u)).toBeVisible();
+  const emailPolicy = within(screen.getByRole("region", { name: "Project email policy" }));
+  const projectSmtp = emailPolicy.getByRole("button", { name: "Project SMTP" });
+  expect(emailPolicy.getByRole("link", { name: "Deployment SMTP" })).toHaveAttribute(
+    "href",
+    `${consolePath}/smtp`,
+  );
+  fireEvent.click(screen.getByRole("switch", { name: "Allow one-time codes" }));
+  expect(screen.getByRole("button", { name: "Save email policy" })).toBeEnabled();
+  fireEvent.click(projectSmtp);
+  await waitFor(() => {
+    expect(document.getElementById("project-smtp")).toHaveFocus();
+  });
 });
 
 it("reveals the Server Key once and clears even a retained DOM reference after acknowledgement", async () => {

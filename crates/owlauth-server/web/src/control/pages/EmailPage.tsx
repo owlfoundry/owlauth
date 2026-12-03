@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Button, PageHeader, Section, Switch } from "../../shared/ui";
+import { Button, InlineAlert, PageHeader, Section, Switch } from "../../shared/ui";
 import { read, write } from "../api/client";
 import type { Schema } from "../api/client";
 import { projectParams, projectPath } from "../api/paths";
@@ -11,6 +11,7 @@ import { useUnsavedChanges } from "../app/UnsavedChangesGuard";
 import { CommandError, useCommand } from "../components/Command";
 import { Resource } from "../components/Resources";
 import { SmtpConfigurationsPanel } from "../features/smtp/SmtpConfigurationsPanel";
+import { SmtpReadiness } from "../features/smtp/SmtpReadiness";
 
 const policyFields = [
   ["enabled", "Enable passwordless email"],
@@ -41,7 +42,9 @@ export function EmailPage() {
         )}
       </Resource>
       {system.capabilities.includes("smtp") && (
-        <SmtpConfigurationsPanel key={projectId} projectId={projectId} />
+        <div id="project-smtp" className="grid scroll-mt-20 gap-6" tabIndex={-1}>
+          <SmtpConfigurationsPanel key={projectId} projectId={projectId} />
+        </div>
       )}
     </>
   );
@@ -57,6 +60,7 @@ function PolicyEditor({
   const { api, queries } = useUnlocked();
   const [values, setValues] = useState(policy);
   const command = useCommand();
+  const missingMethod = values.enabled && !values.otp_enabled && !values.magic_link_enabled;
   const dirty = policyFields.some(([key]) => policy[key] !== values[key]);
   useUnsavedChanges(dirty);
   return (
@@ -68,6 +72,7 @@ function PolicyEditor({
         className="grid gap-3"
         onSubmit={(event) => {
           event.preventDefault();
+          if (missingMethod) return;
           void command.run(async () => {
             await write(
               api.PUT(`${projectPath}/email-policy`, {
@@ -97,9 +102,20 @@ function PolicyEditor({
             </Switch>
           </div>
         ))}
+        {missingMethod && (
+          <InlineAlert tone="warning">
+            Choose at least one verification method before saving.
+          </InlineAlert>
+        )}
+        {values.enabled && <SmtpReadiness projectId={projectId} onEmailPage />}
         <CommandError error={command.error} />
         <div>
-          <Button variant="primary" type="submit" disabled={!dirty} busy={command.busy}>
+          <Button
+            variant="primary"
+            type="submit"
+            disabled={!dirty || missingMethod}
+            busy={command.busy}
+          >
             Save email policy
           </Button>
         </div>

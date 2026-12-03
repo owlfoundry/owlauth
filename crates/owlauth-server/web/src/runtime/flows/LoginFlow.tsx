@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button, InlineAlert } from "../../shared/ui";
 import type { InteractionBootstrap } from "../bootstrap";
@@ -21,6 +21,14 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     session_reuse_available,
   } = data;
   const [step, setStep] = useState<"methods" | "email" | "leaving">("methods");
+  const emailButton = useRef<HTMLButtonElement>(null);
+  const returningToMethods = useRef(false);
+  useLayoutEffect(() => {
+    if (step === "methods" && returningToMethods.current) {
+      returningToMethods.current = false;
+      emailButton.current?.focus();
+    }
+  }, [step]);
   const [expired] = useState(() => Date.parse(data.expires_at) <= Date.now());
   const submission = useSubmission();
   const params = { path: { project_public_id, interaction: interaction_id } };
@@ -68,6 +76,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
           {hasEmail && (
             <MethodButton
               provider="email"
+              ref={emailButton}
               disabled={busy}
               onClick={() => {
                 submission.clearError();
@@ -148,6 +157,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
           modes={email_proof_modes}
           purpose="login"
           onBack={() => {
+            returningToMethods.current = true;
             setStep("methods");
           }}
           createChallenge={async (email, method) =>

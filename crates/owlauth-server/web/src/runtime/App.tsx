@@ -16,6 +16,18 @@ export function App({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
     case "email-magic":
     case "identity-mutation-magic":
       return <EmailMagicFlow data={bootstrap.data} />;
+    case "error":
+      return bootstrap.code === "unavailable" ? (
+        <TerminalView
+          title="Authentication is temporarily unavailable"
+          message="Return to the app and try again in a moment."
+        />
+      ) : (
+        <TerminalView
+          title="This request couldn’t be completed"
+          message="Return to the app to start again, or ask the person who sent the link for a new one."
+        />
+      );
     case "invalid":
       return (
         <TerminalView

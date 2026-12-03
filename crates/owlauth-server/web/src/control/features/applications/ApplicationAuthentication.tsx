@@ -6,6 +6,7 @@ import { cursorQuery, keys, usePages, useRead } from "../../api/queries";
 import { useUnlocked } from "../../app/ControlSessionProvider";
 import { CommandError, useCommand } from "../../components/Command";
 import { LoadMore, NoRows, Resource, ResourceStatus } from "../../components/Resources";
+import { SmtpReadiness } from "../smtp/SmtpReadiness";
 
 export function ApplicationAuthentication({
   projectId,
@@ -89,7 +90,7 @@ export function ApplicationAuthentication({
                                     api.DELETE(`${applicationPath}/providers/{provider_id}`, input),
                                   );
                                 await queries.invalidateQueries({
-                                  queryKey: [...baseKey, "providers"],
+                                  queryKey: baseKey,
                                 });
                               },
                               enabled ? "Provider assigned" : "Provider unassigned",
@@ -136,6 +137,7 @@ export function ApplicationAuthentication({
                 >
                   Allow passwordless email
                 </Switch>
+                {email.data.enabled && <SmtpReadiness projectId={projectId} />}
                 <CommandError error={emailCommand.error} />
               </div>
             )}

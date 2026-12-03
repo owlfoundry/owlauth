@@ -94,7 +94,10 @@ jobs:
             binary="owlauth-server.exe"
           fi
           archive="owlauth-server-${VERSION}-${host}.tar.gz"
-          tar -czf "$archive" -C target/release "$binary"
+          mkdir archive-root
+          cp "target/release/$binary" LICENSE archive-root/
+          cp -R crates/owlauth-server/third-party archive-root/
+          tar -czf "$archive" -C archive-root "$binary" LICENSE third-party
       - name: Upload server artifact
         uses: actions/upload-artifact@v7
         with:

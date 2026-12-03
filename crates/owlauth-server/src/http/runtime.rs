@@ -24,7 +24,10 @@ use std::sync::Arc;
 
 use axum::{
     Json,
-    extract::{FromRequestParts, Path, Query, Request},
+    extract::{
+        FromRequest, FromRequestParts, Path, Query, Request,
+        rejection::{PathRejection, QueryRejection},
+    },
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
@@ -35,7 +38,7 @@ use owlauth_types::runtime::{
     LoginStartRequest, MagicConfirmRequest, NavigationResponse, OtpVerifyRequest, RefreshRequest,
     SelectProviderRequest,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use crate::{
@@ -364,6 +367,25 @@ fn browser_cookies(
     }
 }
 
+struct RuntimeJson<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for RuntimeJson<T> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let (mut parts, body) = request.into_parts();
+        let Ok(meta) = Meta::from_request_parts(&mut parts, state).await;
+        Json::<T>::from_request(Request::from_parts(parts, body), state)
+            .await
+            .map(|Json(input)| Self(input))
+            .map_err(|rejection| {
+                let mut response = meta.reply::<Response>(Err(invalid("invalid JSON body")));
+                *response.status_mut() = rejection.status();
+                response
+            })
+    }
+}
+
 fn hosted_headers(response: &mut Response) {
     web_assets::document_headers(response.headers_mut());
 }
@@ -410,12 +432,38 @@ fn bootstrap_representation(
     meta: &Meta,
     flow: &str,
     dto: &impl Serialize,
-) -> Response {
+) -> Result<Response, AppError> {
     if accepts_html(&meta.headers) {
-        meta.reply(hosted_shell(runtime, flow, dto))
+        hosted_shell(runtime, flow, dto)
     } else {
-        Json(dto).into_response()
+        Ok(Json(dto).into_response())
     }
+}
+
+fn hosted_reply(runtime: &Runtime, meta: &Meta, result: Result<Response, AppError>) -> Response {
+    let failed = result.is_err();
+    let mut response = meta.reply(result);
+    if failed && meta.method == Method::GET && accepts_html(&meta.headers) {
+        let payload = if response.status().is_server_error() {
+            r#"{"code":"unavailable"}"#
+        } else {
+            r#"{"code":"invalid"}"#
+        };
+        // Keep the canonical status and headers, including WWW-Authenticate on 401.
+        let (_, body) = web_assets::shell(
+            Plane::Runtime,
+            runtime.origin.path(),
+            Some(("error", payload)),
+        )
+        .into_parts();
+        *response.body_mut() = body;
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+    }
+    negotiated_headers(&mut response);
+    response
 }
 
 fn negotiated_headers(response: &mut Response) {
@@ -434,8 +482,11 @@ async fn config(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path(project): Path<String>,
     meta: Meta,
-    Query(query): Query<AppQuery>,
+    query: Result<Query<AppQuery>, QueryRejection>,
 ) -> Response {
+    let Ok(Query(query)) = query else {
+        return meta.reply::<Response>(Err(invalid("invalid query")));
+    };
     meta.reply(
         runtime
             .public_config(&project, &query.application_id, meta.origin())
@@ -464,7 +515,7 @@ async fn start(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path(project): Path<String>,
     meta: Meta,
-    Json(input): Json<LoginStartRequest>,
+    RuntimeJson(input): RuntimeJson<LoginStartRequest>,
 ) -> Response {
     meta.reply(
         runtime
@@ -476,22 +527,27 @@ async fn start(
 
 async fn bootstrap(
     State(RuntimeState(runtime)): State<RuntimeState>,
-    Path(handle): Path<String>,
+    handle: Result<Path<String>, PathRejection>,
     meta: Meta,
 ) -> Response {
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
         meta.navigation()?;
+        let Path(handle) = handle.map_err(|_| invalid("invalid interaction path"))?;
         runtime
             .bootstrap(&handle, meta.cookie(INTERACTION), &browser)
             .await
     }
     .await;
-    let mut response = match result {
+    match result {
         Ok(boot) => {
             let id = &boot.dto.interaction_id;
             let project = &boot.dto.project_public_id;
-            let mut response = bootstrap_representation(&runtime, &meta, "interaction", &boot.dto);
+            let mut response = hosted_reply(
+                &runtime,
+                &meta,
+                bootstrap_representation(&runtime, &meta, "interaction", &boot.dto),
+            );
             browser_cookies(&mut response, &runtime, project, &browser, None);
             if let Some(binding) = boot.binding {
                 for path in [
@@ -505,23 +561,21 @@ async fn bootstrap(
             response
         }
         Err(error) => {
-            let mut resp = meta.reply::<Response>(Err(error));
+            let mut resp = hosted_reply(&runtime, &meta, Err(error));
             if matches!(browser, BrowserCookie::Retired) {
                 secure_cookie(&mut resp, &runtime, BROWSER, "", "/auth", 0);
                 secure_cookie(&mut resp, &runtime, BROWSER, "", "/", 0);
             }
             resp
         }
-    };
-    negotiated_headers(&mut response);
-    response
+    }
 }
 
 async fn select_provider(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path((project, RouteId(id))): Path<(String, RouteId)>,
     meta: Meta,
-    Json(input): Json<SelectProviderRequest>,
+    RuntimeJson(input): RuntimeJson<SelectProviderRequest>,
 ) -> Response {
     meta.reply(
         async {
@@ -539,7 +593,7 @@ async fn create_email(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path((project, RouteId(id))): Path<(String, RouteId)>,
     meta: Meta,
-    Json(input): Json<EmailChallengeRequest>,
+    RuntimeJson(input): RuntimeJson<EmailChallengeRequest>,
 ) -> Response {
     meta.reply(
         async {
@@ -557,7 +611,7 @@ async fn otp(
     State(state): State<RuntimeState>,
     Path((project, RouteId(id))): Path<(String, RouteId)>,
     meta: Meta,
-    Json(input): Json<OtpVerifyRequest>,
+    RuntimeJson(input): RuntimeJson<OtpVerifyRequest>,
 ) -> Response {
     login_email(
         &state.0,
@@ -575,7 +629,7 @@ async fn magic(
     State(state): State<RuntimeState>,
     Path((project, RouteId(id))): Path<(String, RouteId)>,
     meta: Meta,
-    Json(input): Json<MagicConfirmRequest>,
+    RuntimeJson(input): RuntimeJson<MagicConfirmRequest>,
 ) -> Response {
     login_email(
         &state.0,
@@ -627,7 +681,7 @@ async fn reuse(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path((project, RouteId(id))): Path<(String, RouteId)>,
     meta: Meta,
-    Json(input): Json<BrowserAction>,
+    RuntimeJson(input): RuntimeJson<BrowserAction>,
 ) -> Response {
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
@@ -647,13 +701,17 @@ struct CallbackQuery {
 
 async fn callback(
     State(RuntimeState(runtime)): State<RuntimeState>,
-    Path((project, provider)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
     meta: Meta,
-    Query(input): Query<CallbackQuery>,
+    input: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
+    let Ok(Path((project, provider))) = path else {
+        return hosted_reply(&runtime, &meta, Err(invalid("invalid callback path")));
+    };
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
         meta.navigation()?;
+        let Query(input) = input.map_err(|_| invalid("invalid callback query"))?;
         if input.error.is_some() {
             return Err(unauthorized());
         }
@@ -697,7 +755,11 @@ fn completion(
             response
         }
         Err(error) => {
-            let mut response = meta.reply::<Response>(Err(error));
+            let mut response = if redirect {
+                hosted_reply(runtime, meta, Err(error))
+            } else {
+                meta.reply::<Response>(Err(error))
+            };
             browser_cookies(&mut response, runtime, project, browser, None);
             response
         }
@@ -710,7 +772,7 @@ async fn exchange(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path(project): Path<String>,
     meta: Meta,
-    Json(input): Json<HandoffExchangeRequest>,
+    RuntimeJson(input): RuntimeJson<HandoffExchangeRequest>,
 ) -> Response {
     meta.reply(
         async {
@@ -727,7 +789,7 @@ async fn refresh(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path(project): Path<String>,
     meta: Meta,
-    Json(input): Json<RefreshRequest>,
+    RuntimeJson(input): RuntimeJson<RefreshRequest>,
 ) -> Response {
     meta.reply(
         async {
@@ -776,7 +838,7 @@ async fn prepare_logout(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path(project): Path<String>,
     meta: Meta,
-    Json(input): Json<BrowserLogoutPrepareRequest>,
+    RuntimeJson(input): RuntimeJson<BrowserLogoutPrepareRequest>,
 ) -> Response {
     meta.reply(
         async {
@@ -796,44 +858,48 @@ async fn prepare_logout(
 
 async fn bootstrap_logout(
     State(RuntimeState(runtime)): State<RuntimeState>,
-    Path(handle): Path<String>,
+    handle: Result<Path<String>, PathRejection>,
     meta: Meta,
 ) -> Response {
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
         meta.navigation()?;
+        let Path(handle) = handle.map_err(|_| invalid("invalid logout preparation path"))?;
         runtime
             .bootstrap_browser_logout(&handle, meta.cookie(LOGOUT), &browser)
             .await
     }
     .await;
-    let mut response = meta.reply(result.map(|(dto, binding)| {
-        let project = &dto.project_public_id;
-        let mut response = bootstrap_representation(&runtime, &meta, "browser-logout", &dto);
-        if let Some(binding) = binding {
-            secure_cookie(
-                &mut response,
-                &runtime,
-                LOGOUT,
-                &binding,
-                "/auth/browser-logout",
-                300,
-            );
-            secure_cookie(
-                &mut response,
-                &runtime,
-                LOGOUT,
-                &binding,
-                &format!("/v1/projects/{project}/auth/browser-logout"),
-                300,
-            );
-        }
-        response
-    }));
+    let mut response = hosted_reply(
+        &runtime,
+        &meta,
+        result.and_then(|(dto, binding)| {
+            let project = &dto.project_public_id;
+            let mut response = bootstrap_representation(&runtime, &meta, "browser-logout", &dto)?;
+            if let Some(binding) = binding {
+                secure_cookie(
+                    &mut response,
+                    &runtime,
+                    LOGOUT,
+                    &binding,
+                    "/auth/browser-logout",
+                    300,
+                );
+                secure_cookie(
+                    &mut response,
+                    &runtime,
+                    LOGOUT,
+                    &binding,
+                    &format!("/v1/projects/{project}/auth/browser-logout"),
+                    300,
+                );
+            }
+            Ok(response)
+        }),
+    );
     if matches!(browser, BrowserCookie::Retired) {
         secure_cookie(&mut response, &runtime, BROWSER, "", "/auth", 0);
     }
-    negotiated_headers(&mut response);
     response
 }
 
@@ -841,7 +907,7 @@ async fn confirm_logout(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path((project, RouteId(id))): Path<(String, RouteId)>,
     meta: Meta,
-    Json(input): Json<BrowserAction>,
+    RuntimeJson(input): RuntimeJson<BrowserAction>,
 ) -> Response {
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
@@ -867,34 +933,38 @@ async fn confirm_logout(
 
 async fn mutation_bootstrap(
     State(RuntimeState(runtime)): State<RuntimeState>,
-    Path(handle): Path<String>,
+    handle: Result<Path<String>, PathRejection>,
     meta: Meta,
 ) -> Response {
     let result = async {
         meta.navigation()?;
+        let Path(handle) = handle.map_err(|_| invalid("invalid identity mutation path"))?;
         runtime
             .bootstrap_mutation(&handle, meta.cookie(IDENTITY))
             .await
     }
     .await;
-    let mut response = meta.reply(result.map(|(dto, binding)| {
-        let mut response = bootstrap_representation(&runtime, &meta, "identity-mutation", &dto);
-        if let Some(binding) = binding {
-            for path in ["/auth/identity-mutations", "/v1/projects", "/projects"] {
-                secure_cookie(&mut response, &runtime, IDENTITY, &binding, path, 600);
+    hosted_reply(
+        &runtime,
+        &meta,
+        result.and_then(|(dto, binding)| {
+            let mut response =
+                bootstrap_representation(&runtime, &meta, "identity-mutation", &dto)?;
+            if let Some(binding) = binding {
+                for path in ["/auth/identity-mutations", "/v1/projects", "/projects"] {
+                    secure_cookie(&mut response, &runtime, IDENTITY, &binding, path, 600);
+                }
             }
-        }
-        response
-    }));
-    negotiated_headers(&mut response);
-    response
+            Ok(response)
+        }),
+    )
 }
 
 async fn mutation_provider(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
     meta: Meta,
-    Json(input): Json<SelectProviderRequest>,
+    RuntimeJson(input): RuntimeJson<SelectProviderRequest>,
 ) -> Response {
     meta.reply(
         async {
@@ -912,7 +982,7 @@ async fn mutation_email(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
     meta: Meta,
-    Json(input): Json<EmailChallengeRequest>,
+    RuntimeJson(input): RuntimeJson<EmailChallengeRequest>,
 ) -> Response {
     meta.reply(
         async {
@@ -930,7 +1000,7 @@ async fn mutation_otp(
     State(state): State<RuntimeState>,
     Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
     meta: Meta,
-    Json(input): Json<OtpVerifyRequest>,
+    RuntimeJson(input): RuntimeJson<OtpVerifyRequest>,
 ) -> Response {
     mutation_verify(
         &state.0,
@@ -948,7 +1018,7 @@ async fn mutation_magic(
     State(state): State<RuntimeState>,
     Path((project, RouteId(id), RouteId(slot))): Path<(String, RouteId, RouteId)>,
     meta: Meta,
-    Json(input): Json<MagicConfirmRequest>,
+    RuntimeJson(input): RuntimeJson<MagicConfirmRequest>,
 ) -> Response {
     mutation_verify(
         &state.0,
@@ -997,7 +1067,7 @@ async fn mutation_confirm(
     State(RuntimeState(runtime)): State<RuntimeState>,
     Path((project, RouteId(id))): Path<(String, RouteId)>,
     meta: Meta,
-    Json(input): Json<BrowserAction>,
+    RuntimeJson(input): RuntimeJson<BrowserAction>,
 ) -> Response {
     meta.reply(
         async {
@@ -1013,11 +1083,13 @@ async fn mutation_confirm(
 
 async fn magic_page<const MUTATION: bool>(
     State(RuntimeState(runtime)): State<RuntimeState>,
-    Path(RouteId(challenge)): Path<RouteId>,
+    challenge: Result<Path<RouteId>, PathRejection>,
     meta: Meta,
 ) -> Response {
     let result = async {
         meta.navigation()?;
+        let Path(RouteId(challenge)) =
+            challenge.map_err(|_| invalid("invalid challenge identifier"))?;
         let cookie = meta.cookie(if MUTATION { IDENTITY } else { INTERACTION });
         let (page, transfer) = runtime
             .magic_page(challenge, MUTATION, cookie, meta.cookie(EMAIL_TRANSFER))
@@ -1043,9 +1115,7 @@ async fn magic_page<const MUTATION: bool>(
         Ok::<_, AppError>(response)
     }
     .await;
-    let mut response = meta.reply(result);
-    hosted_headers(&mut response);
-    response
+    hosted_reply(&runtime, &meta, result)
 }
 
 fn uuid(value: &str) -> Result<Uuid, AppError> {
@@ -1194,12 +1264,16 @@ mod tests {
             .map(|value| value.to_str().unwrap())
     }
 
-    async fn start_and_bootstrap(router: &Router) -> (String, String, String) {
+    async fn start_login(router: &Router) -> Url {
         let started = request(router, Method::POST, "/v1/projects/prj_test/auth/login/start", None,
             Some(json!({"application_id":"app_test","publishable_key":"pk_test","redirect_uri":"https://app.example/cb",
                 "pkce_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest("v".repeat(43))),"state":"state"}))).await;
         assert_eq!(started.status(), StatusCode::CREATED);
-        let hosted = Url::parse(body(started).await["hosted_url"].as_str().unwrap()).unwrap();
+        Url::parse(body(started).await["hosted_url"].as_str().unwrap()).unwrap()
+    }
+
+    async fn start_and_bootstrap(router: &Router) -> (String, String, String) {
+        let hosted = start_login(router).await;
         let stale = format!("{BROWSER}=99.{}", "A".repeat(43));
         let head = request(router, Method::HEAD, hosted.path(), Some(&stale), None).await;
         assert_eq!(head.status(), StatusCode::BAD_REQUEST);
@@ -1542,8 +1616,186 @@ mod tests {
         }
     }
 
+    fn assert_hosted_error_headers(response: &Response, status: StatusCode) {
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()[header::VARY], "Accept");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+        assert!(!response.headers().contains_key(header::LOCATION));
+        if status == StatusCode::UNAUTHORIZED {
+            assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
+        }
+    }
+
+    async fn assert_runtime_error(
+        response: Response,
+        status: StatusCode,
+        code: &str,
+        message: &str,
+    ) {
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        let id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(Uuid::parse_str(&id).is_ok());
+        assert_eq!(
+            body(response).await,
+            json!({"code":code,"message":message,"request_id":id})
+        );
+    }
+
+    #[tokio::test]
+    async fn hosted_get_errors_negotiate_without_leaking_callback_input() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/unused")
+            .unwrap();
+        let router = runtime(&pool, keys("runtime", 1), ProviderRegistrations::new());
+        let retired = format!("{BROWSER}=99.{}", "A".repeat(43));
+        for (path, status) in [
+            ("/auth/interactions/invalid", StatusCode::UNAUTHORIZED),
+            ("/auth/interactions/%FF", StatusCode::BAD_REQUEST),
+            ("/auth/browser-logout/%FF", StatusCode::BAD_REQUEST),
+            ("/auth/identity-mutations/%FF", StatusCode::BAD_REQUEST),
+            (
+                "/projects/prj_test/auth/callback/%FF",
+                StatusCode::BAD_REQUEST,
+            ),
+            ("/auth/browser-logout/invalid", StatusCode::UNAUTHORIZED),
+            ("/auth/identity-mutations/invalid", StatusCode::UNAUTHORIZED),
+            ("/auth/email/confirm/invalid", StatusCode::BAD_REQUEST),
+            (
+                "/auth/identity-mutations/email/confirm/invalid",
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "/projects/prj_test/auth/callback/github?code=private-upstream",
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "/projects/prj_test/auth/callback/github?state=bad&code=private-upstream",
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                "/projects/prj_test/auth/callback/github?state=bad&error=private-upstream",
+                StatusCode::UNAUTHORIZED,
+            ),
+        ] {
+            let html = document(&router, path, &retired).await;
+            let json = request(&router, Method::GET, path, Some(&retired), None).await;
+            for response in [&html, &json] {
+                assert_hosted_error_headers(response, status);
+                if path.starts_with("/projects/prj_test/auth/callback/github?") {
+                    for suffix in [
+                        "/",
+                        "/auth",
+                        "/v1/projects/prj_test/auth",
+                        "/projects/prj_test/auth/callback",
+                    ] {
+                        assert!(
+                            cookies(response).any(|value| value.starts_with("owl_browser=;")
+                                && value.contains(&format!("Path={suffix};"))
+                                && value.contains("Max-Age=0"))
+                        );
+                    }
+                }
+            }
+            assert_eq!(
+                parse_hosted_meta(html, "error").await,
+                json!({"code":"invalid"})
+            );
+            let (code, message) = if status == StatusCode::UNAUTHORIZED {
+                ("unauthorized", "Invalid or missing credentials")
+            } else {
+                ("invalid_request", "Invalid request")
+            };
+            assert_runtime_error(json, status, code, message).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn hosted_login_errors_cover_expired_interaction_and_disabled_project() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, _) = app(&pool).await;
+        let router = runtime(&pool, keys("runtime", 1), ProviderRegistrations::new());
+        let expired = start_login(&router).await;
+        sqlx::query("UPDATE auth_interactions SET expires_at=now() WHERE project_id=$1")
+            .bind(project)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let response = document(&router, expired.path(), "").await;
+        assert_hosted_error_headers(&response, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            parse_hosted_meta(response, "error").await,
+            json!({"code":"invalid"})
+        );
+
+        let disabled = start_login(&router).await;
+        sqlx::query("UPDATE projects SET status='disabled' WHERE id=$1")
+            .bind(project)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let response = document(&router, disabled.path(), "").await;
+        assert_hosted_error_headers(&response, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            parse_hosted_meta(response, "error").await,
+            json!({"code":"invalid"})
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_extractors_use_the_error_envelope() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/unused")
+            .unwrap();
+        let router = runtime(&pool, keys("runtime", 1), ProviderRegistrations::new());
+        for (raw, status) in [
+            ("{", StatusCode::BAD_REQUEST),
+            ("{}", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/v1/projects/prj_test/auth/login/start")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .header(header::ACCEPT, "text/html")
+                        .body(Body::from(raw))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_runtime_error(response, status, "invalid_request", "Invalid request").await;
+        }
+        let response = request(
+            &router,
+            Method::GET,
+            "/v1/projects/prj_test/auth/config",
+            None,
+            None,
+        )
+        .await;
+        assert_runtime_error(
+            response,
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Invalid request",
+        )
+        .await;
+    }
+
     async fn parse_hosted_bootstrap(response: Response, flow: &str) -> Value {
         assert_eq!(response.status(), StatusCode::OK);
+        parse_hosted_meta(response, flow).await
+    }
+
+    async fn parse_hosted_meta(response: Response, flow: &str) -> Value {
         assert_eq!(
             response.headers()[header::CONTENT_TYPE],
             "text/html; charset=utf-8"
@@ -1668,6 +1920,12 @@ mod tests {
         assert_eq!(done.status(), StatusCode::OK, "{}", body(done).await);
         assert!(cookies(&done).all(|cookie| !cookie.starts_with("owl_interaction=")));
         let browser = first_cookie_pair(&done);
+        let replay = document(&router, link.path(), &transfer).await;
+        assert_hosted_error_headers(&replay, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            parse_hosted_meta(replay, "error").await,
+            json!({"code":"invalid"})
+        );
         let next = Url::parse(body(done).await["url"].as_str().unwrap()).unwrap();
         let handoff = next
             .query_pairs()

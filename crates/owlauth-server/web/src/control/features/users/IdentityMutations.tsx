@@ -32,6 +32,17 @@ import { useIdentities } from "./UserRecords";
 import type { UserScope } from "./UserRecords";
 
 type Intent = Schema<"IdentityMutationIntent">;
+
+function confirmationSummary(intent: Intent): string {
+  switch (intent.kind) {
+    case "link":
+      return `Link a verified identity to user ${intent.user_id}.`;
+    case "unlink":
+      return `Unlink identity ${intent.identity_id ?? "—"} from user ${intent.user_id}.`;
+    case "merge":
+      return `Merge user ${intent.other_user_id ?? "—"} into user ${intent.user_id}.`;
+  }
+}
 export function IdentityMutations(scope: UserScope) {
   const { projectId, userId } = scope;
   const { api, queries } = useUnlocked();
@@ -200,7 +211,7 @@ export function IdentityMutations(scope: UserScope) {
             destructive: true,
             description:
               decision.action === "confirm"
-                ? "Apply this change only after verifying the intended users and operation."
+                ? confirmationSummary(decision.intent)
                 : "The existing proof link will no longer be usable.",
             action: async () => {
               try {

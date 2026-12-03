@@ -5,6 +5,7 @@ import { describeError } from "../api/client";
 
 interface RequestState {
   readonly isPending: boolean;
+  readonly data: unknown;
   readonly error: unknown;
   readonly refetch: () => Promise<unknown>;
 }
@@ -16,25 +17,29 @@ export function Resource({
   readonly children: ReactNode;
 }) {
   if (request.isPending) return <LoadingState />;
-  if (request.error != null)
-    return (
-      <InlineAlert
-        tone="danger"
-        actions={
-          <Button
-            size="sm"
-            onClick={() => {
-              void request.refetch();
-            }}
-          >
-            Refresh
-          </Button>
-        }
-      >
-        {describeError(request.error)}
-      </InlineAlert>
-    );
-  return children;
+  return (
+    <>
+      {request.error != null && (
+        <InlineAlert
+          tone="danger"
+          actions={
+            <Button
+              size="sm"
+              onClick={() => {
+                void request.refetch();
+              }}
+            >
+              Refresh
+            </Button>
+          }
+        >
+          {request.data !== undefined && "Could not refresh. Showing the last loaded data. "}
+          {describeError(request.error)}
+        </InlineAlert>
+      )}
+      {(request.error == null || request.data !== undefined) && children}
+    </>
+  );
 }
 
 export function LoadMore({

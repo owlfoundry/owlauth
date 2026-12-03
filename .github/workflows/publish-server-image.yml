@@ -78,6 +78,11 @@ jobs:
             echo "version-label=$version_label"
             echo "mode=$mode"
           } >> "$GITHUB_OUTPUT"
+      - name: Prepare release manifests
+        if: steps.image.outputs.mode == 'release'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/release/prepare_release.py server "$VERSION"
       - name: Build server image
         env:
           IMAGE: ${{ steps.image.outputs.image }}
