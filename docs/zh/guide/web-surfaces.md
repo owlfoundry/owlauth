@@ -1,6 +1,6 @@
 # 托管登录界面与控制台
 
-`owlauth-server` 在不同的监听器上提供两个内置 Web 应用。两者均使用严格的 CSP：`script-src 'self'; style-src 'self'`。
+`owlauth-server` 在不同的监听器上提供两个内置 Web 应用。两者均使用严格的 CSP：`script-src 'self'; style-src 'self'`，并内置英文和简体中文界面（支持 `?lang=en` / `?lang=zh-CN`、浏览器语言自动识别与页面内切换）。
 
 | 界面 | 监听器与路径 | 使用者 | 会话凭据 |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@
 
 打开 Control 监听器上的 `/console/`（本地快速入门使用 `http://localhost:8081/console/`），输入 `OWLAUTH_CONTROL_API_KEY` 解锁。
 
-![OwlAuth 控制台的项目工作区](/images/control-console.png)
+![OwlAuth 控制台的项目工作区](/images/control-console-zh.png)
 
 - **部署管理：** 创建和切换项目，管理部署级 SMTP 后备配置，并在系统状态页面查看可用功能。
 - **项目与应用配置：** 设置应用允许的来源、重定向 URI 和用户投影字段，分配上游身份提供方（GitHub 或 OIDC，OIDC 支持预检签发者），并配置无密码邮件登录策略和项目 SMTP。
@@ -22,7 +22,7 @@
 
 通过 `hosted_url` 打开对应的托管事务。应用使用 [Runtime SDK](sdks.md) 发起登录或准备浏览器退出登录时会收到此 URL。运维人员在 Control 发起身份变更时也会收到此 URL。直接访问 `/auth/` 会显示空闲状态页。
 
-![OwlAuth 托管登录界面展示邮件、GitHub 和 OIDC 登录方式](/images/hosted-auth.png)
+![OwlAuth 托管登录界面展示邮件、GitHub 和 OIDC 登录方式](/images/hosted-auth-zh.png)
 
 - **登录（`/auth/interactions/{id}`）：** 显示应用启用的身份提供方和无密码邮件登录方式（验证码或登录链接）。已有可用的浏览器会话时，用户可以明确选择复用。
 - **邮件登录链接（`/auth/email/confirm/{challenge}`）：** `GET` 请求显示确认页面。用户点击确认按钮后才消耗邮箱证明，避免自动链接扫描完成登录。

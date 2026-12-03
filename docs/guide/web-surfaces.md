@@ -1,6 +1,6 @@
 # Hosted Auth UI & Control Console
 
-`owlauth-server` serves two embedded browser applications on separate listeners under a strict `script-src 'self'; style-src 'self'` CSP.
+`owlauth-server` serves two embedded browser applications on separate listeners under a strict `script-src 'self'; style-src 'self'` CSP. Both surfaces support English and Simplified Chinese (`?lang=en` / `?lang=zh-CN`, browser language detection, and an in-page switcher).
 
 | Surface | Listener and path | Audience | Session custody |
 | --- | --- | --- | --- |

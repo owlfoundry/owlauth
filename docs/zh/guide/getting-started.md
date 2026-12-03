@@ -31,16 +31,16 @@ curl -fsS http://127.0.0.1:8081/ready
 
 ## 2. 在控制台中创建项目和应用
 
-1. 打开 **`http://localhost:8081/console/`**，粘贴 `.env.quickstart` 中的 `OWLAUTH_CONTROL_API_KEY` 解锁控制台。
-2. 点击**创建项目（Create Project）**，输入名称（例如 `Acme`），然后打开该项目。
-3. 进入**应用 → 创建应用（Applications → Create Application）**，填写：
-   - **允许的来源（Allowed origins）：** `http://localhost:3000`
-   - **重定向 URI（Redirect URIs）：** `http://localhost:3000/auth/callback`
-   - **投影字段（Projection fields）：** `display_name`、`verified_email`
-4. 复制项目**公开 ID**（`owl_prj_...`）、应用**公开 ID**（`owl_app_...`）和**可公开密钥（Publishable Key）**（`owl_pk_...`）。
+1. 打开 **`http://localhost:8081/console/`**，粘贴 `.env.quickstart` 中的 `OWLAUTH_CONTROL_API_KEY` 解锁控制台（右上角可切换中英文界面）。
+2. 点击**创建项目**，输入名称（例如 `Acme`），然后打开该项目。
+3. 进入**应用 → 创建应用**，填写：
+   - **允许的源：** `http://localhost:3000`
+   - **重定向 URI：** `http://localhost:3000/auth/callback`
+   - **投影字段：** `display_name`、`verified_email`
+4. 复制项目**公开 ID**（`owl_prj_...`）、应用**公开 ID**（`owl_app_...`）和**公开密钥**（`owl_pk_...`）。
 5. 为应用启用一种登录方式：
-   - **上游身份提供方（GitHub 或 OIDC）：** 进入**身份验证 → 提供方（Authentication → Providers）**添加提供方，将页面显示的回调 URI（`http://localhost:8080/projects/<project_public_id>/auth/callback/<provider_key>`）注册到身份提供方，再到**应用 → 对应应用 → 身份验证（Applications → Your App → Authentication）**为应用分配该提供方。
-   - **无密码邮件登录：** 进入**身份验证 → 无密码邮件（Authentication → Passwordless Email）**，配置并测试一个启用的 SMTP 服务，开启项目的邮件登录策略（一次性验证码、邮件登录链接或两者），再到**应用 → 对应应用 → 身份验证（Applications → Your App → Authentication）**启用邮件登录。
+   - **上游身份提供商（GitHub 或 OIDC）：** 进入**认证 → 身份提供商**添加提供商，将页面显示的回调 URI（`http://localhost:8080/projects/<project_public_id>/auth/callback/<provider_key>`）注册到上游身份提供商，再到**应用 → 对应应用 → 认证**为应用分配该提供商。
+   - **无密码邮件登录：** 进入**认证 → 无密码邮件**，配置并测试一个已启用的 SMTP 服务，开启项目的邮件策略（一次性验证码、一次性链接或两者），再到**应用 → 对应应用 → 认证**启用无密码邮件登录。
 
 ### 通过 CLI 创建资源
 

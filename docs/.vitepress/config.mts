@@ -48,7 +48,8 @@ export default defineConfig({
       label: "简体中文",
       lang: "zh-CN",
       link: "/zh/",
-      title: "OwlAuth 中文文档",
+      title: "OwlAuth",
+      titleTemplate: ":title | OwlAuth 文档",
       description:
         "基于 PostgreSQL 的自托管身份验证服务，按项目管理登录、会话和用户身份。",
       themeConfig: {

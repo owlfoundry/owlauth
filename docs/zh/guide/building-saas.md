@@ -73,7 +73,7 @@ sequenceDiagram
 
 ## 4. 使用 Server API 读取身份状态
 
-在[控制台](web-surfaces.md)的**安全 → 服务端密钥（Security → Server Keys）**中创建项目服务端密钥，也可通过 CLI 执行 `owlauth server-key create`。该凭据仅返回一次，应保存到后端密钥管理系统。随后通过 Auth 监听器调用 Server API。
+在[控制台](web-surfaces.md)的**安全 → 服务端密钥**中创建项目服务端密钥，也可通过 CLI 执行 `owlauth server-key create`。该凭据仅返回一次，应保存到后端密钥管理系统。随后通过 Auth 监听器调用 Server API。
 
 Server API 路径使用**内部资源 UUID**（`project_id`、`application_id`），Runtime SDK 和 JWT 声明使用**公开 ID**（`owl_prj_...`、`owl_app_...`）。检查令牌时，`expected_application_id` 接受任一形式的应用 ID。使用 `owlauth-server --openapi server` 导出完整的 OpenAPI 契约。
 
@@ -92,7 +92,7 @@ curl -fsS -H "Authorization: Bearer $PROJECT_SERVER_KEY" \
 
 ## 5. 使用签名 Webhook 同步用户投影
 
-为各应用配置投影字段，然后在控制台的**应用 → 对应应用 → Webhook（Applications → Your App → Webhooks）**中注册端点，也可通过 `owlauth webhook create` 注册。保存仅返回一次的签名密钥，执行测试投递，再启用端点。
+为各应用配置投影字段，然后在控制台的**应用 → 对应应用 → Webhook**中注册端点，也可通过 `owlauth webhook create` 注册。保存仅返回一次的签名密钥，执行测试投递，再启用端点。
 
 可订阅以下事件：
 
