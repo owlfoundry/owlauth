@@ -1,21 +1,15 @@
 {
   "schemaVersion": 1,
   "plane": "control",
-  "entry": "assets/control-B49xWr77.js",
+  "entry": "assets/control-CXhidpqg.js",
   "scripts": [
-    "assets/control-B49xWr77.js"
+    "assets/control-CXhidpqg.js"
   ],
   "stylesheets": [
     "assets/control-Bw8Z2tsg.css"
   ],
-  "assetSetSha256": "d50ddbe392ba99dc28adb32631377b3071f8170e3b80fc2b948e071f05004616",
+  "assetSetSha256": "1d76332781d4a46679f5a1de329f4e67ac151fd3a6548faecd7fb7b537ed434a",
   "files": [
-    {
-      "path": "assets/control-B49xWr77.js",
-      "mime": "text/javascript; charset=utf-8",
-      "bytes": 518289,
-      "sha256": "bb4eaef342c245613a06429c4fde8bbc074a9bdd85ac882ce9ce3aaeda6f59d4"
-    },
     {
       "path": "assets/control-B9CIFXIH.woff2",
       "mime": "font/woff2",
@@ -27,6 +21,12 @@
       "mime": "text/css; charset=utf-8",
       "bytes": 31077,
       "sha256": "0e4e4d3fd2665f504374ca442ef01430426664bd73f84e94ce0734b74fc4e4b1"
+    },
+    {
+      "path": "assets/control-CXhidpqg.js",
+      "mime": "text/javascript; charset=utf-8",
+      "bytes": 524354,
+      "sha256": "bc06a0bb608d6edbfcb4080019509cf2786656c46685611147ec259143911500"
     },
     {
       "path": "assets/control-Dx4kXJAl.woff2",
