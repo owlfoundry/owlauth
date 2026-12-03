@@ -129,6 +129,6 @@ async fn finish_login(
 | Revoke the Application session | `logout(accessToken)` | `logout(access_token)` |
 | Prepare hosted browser logout | `prepareBrowserLogout(accessToken, redirectUri)` | `prepare_browser_logout(access_token, redirect_uri)` |
 
-Pass the full callback URL to `completeLogin` / `validateCallback` so origin, path, and `state` are all verified together. For browser logout, call `prepareBrowserLogout` with a live access token **before** revoking the Application session, then navigate the browser to the returned `hosted_url` to confirm ending the shared Project browser session.
+Pass the full callback URL to `completeLogin` / `validateCallback` so origin, path, and `state` are all verified together. For browser logout, keep the Application session active, call `prepareBrowserLogout` with a live access token, and navigate the browser to the returned `hosted_url` to confirm ending the shared Project browser session. Confirming browser logout also revokes the associated Application session, so clear local session state after redirect return instead of calling `logout` again.
 
 Each client defaults to a 10-second timeout, a 1 MiB response cap, zero automatic retries, no cookie jar, and redirect refusal on API requests. After an ambiguous network error during handoff exchange or refresh, reauthenticate cleanly instead of replaying a possibly consumed token. See [Security](security.md) for backend JWT verification.
