@@ -1,7 +1,7 @@
 import { OwlAuthError } from "./errors.js";
 import type {
   ClientConfig, CurrentUser, HostedNavigation, JwksDocument, PendingLogin,
-  PublicApplicationConfig, SessionTokens, ValidatedCallback,
+  PublicApplicationConfig, PublicProvider, SessionTokens, ValidatedCallback,
 } from "./types.js";
 
 const MAX_BODY = 1024 * 1024;
@@ -102,15 +102,19 @@ const integer: Guard<number> = (v): v is number => Number.isSafeInteger(v);
 const uint32: Guard<number> = (v): v is number => integer(v) && v >= 0 && v <= 0xffffffff;
 const object: Guard<WireRecord> = (v): v is WireRecord => v !== null && typeof v === "object" && !Array.isArray(v);
 const nullableString: Guard<string | null> = (v): v is string | null => v === null || string(v);
+const optionalNullableString: Guard<string | null | undefined> =
+  (v): v is string | null | undefined => v === undefined || v === null || string(v);
 const literal = <T extends string>(...values: T[]): Guard<T> =>
   (v): v is T => string(v) && values.some((value) => value === v);
 const list = <T>(item: Guard<T>): Guard<T[]> => (v): v is T[] => Array.isArray(v) && v.every(item);
-const shape = <T>(fields: { [K in keyof T]: Guard<T[K]> }): Guard<T> =>
+const shape = <T>(fields: { [K in keyof T]-?: Guard<T[K]> }): Guard<T> =>
   (v): v is T => object(v) && Object.entries<Guard<unknown>>(fields).every(([key, valid]) => valid(v[key]));
 
 const configShape = shape<PublicApplicationConfig>({
   project_id: string, application_id: string, application_name: string,
-  providers: list(shape({ key: string, display_name: string, kind: literal("github", "oidc") })),
+  providers: list(shape<PublicProvider>({
+    key: string, display_name: string, kind: literal("github", "oidc"), brand: optionalNullableString,
+  })),
   email_proof_modes: list(literal("otp", "magic_link")),
 });
 const jwksShape = shape<JwksDocument>({

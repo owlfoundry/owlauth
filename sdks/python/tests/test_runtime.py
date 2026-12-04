@@ -119,7 +119,14 @@ def test_all_endpoint_requests_and_public_responses():
 
     with serve(handler) as url:
         client = client_at(url, allow_insecure_http=True)
-        assert asdict(client.get_config()) == ENDPOINTS["config"]["response"]
+        expected_config = {
+            **ENDPOINTS["config"]["response"],
+            "providers": [
+                {"brand": None, **provider}
+                for provider in ENDPOINTS["config"]["response"]["providers"]
+            ],
+        }
+        assert asdict(client.get_config()) == expected_config
         assert asdict(client.get_jwks()) == ENDPOINTS["jwks"]["response"]
         pending = client.start_login(CALLBACKS["redirect_uri"])
         hosted = ENDPOINTS["start_login"]["response"]
@@ -320,7 +327,22 @@ def test_rejects_user_projection_from_another_application():
     assert exc.value.code == "invalid_response"
 
 
-@pytest.mark.parametrize("status,payload", [(201, ENDPOINTS["config"]["response"]), (200, {})])
+@pytest.mark.parametrize(
+    "status,payload",
+    [
+        (201, ENDPOINTS["config"]["response"]),
+        (200, {}),
+        (
+            200,
+            {
+                **ENDPOINTS["config"]["response"],
+                "providers": [
+                    {"key": "google", "display_name": "Google", "kind": "oidc", "brand": 123}
+                ],
+            },
+        ),
+    ],
+)
 def test_rejects_wrong_success_status_or_payload(status, payload):
     def transport(*_):
         return Response(status, json.dumps(payload).encode())
@@ -328,3 +350,16 @@ def test_rejects_wrong_success_status_or_payload(status, payload):
     with pytest.raises(OwlAuthError) as exc:
         client_at(transport=transport).get_config()
     assert exc.value.code == "invalid_response"
+
+
+def test_accepts_null_provider_brand():
+    payload = {
+        **ENDPOINTS["config"]["response"],
+        "providers": [
+            {"key": "corp", "display_name": "Company OIDC", "kind": "oidc", "brand": None}
+        ],
+    }
+    config = client_at(
+        transport=lambda *_: Response(200, json.dumps(payload).encode())
+    ).get_config()
+    assert config.providers[0].brand is None

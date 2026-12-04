@@ -187,8 +187,25 @@ test("rejects a user projection from another application", async () => {
 });
 
 test("rejects unexpected success statuses and invalid payloads", async () => {
-  for (const [status, value] of [[201, endpoints.config.response], [200, { invalid: true }]]) {
+  const invalidBrand = {
+    ...endpoints.config.response,
+    providers: [{ key: "google", display_name: "Google", kind: "oidc", brand: 123 }],
+  };
+  for (const [status, value] of [
+    [201, endpoints.config.response],
+    [200, { invalid: true }],
+    [200, invalidBrand],
+  ]) {
     const client = new Client({ ...config, fetch: async () => Response.json(value, { status }) });
     await assert.rejects(client.getConfig(), codeIs("invalid_response"));
   }
+});
+
+test("accepts null provider brand alongside omitted and string brands", async () => {
+  const payload = {
+    ...endpoints.config.response,
+    providers: [{ key: "corp", display_name: "Company OIDC", kind: "oidc", brand: null }],
+  };
+  const client = new Client({ ...config, fetch: async () => Response.json(payload) });
+  assert.deepEqual(await client.getConfig(), payload);
 });

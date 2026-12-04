@@ -140,10 +140,14 @@ def _config(value: object) -> PublicApplicationConfig:
     project, app, name = _strings(obj, "project_id", "application_id", "application_name")
     providers = []
     for entry in _list(obj["providers"]):
-        key, label, kind = _strings(_object(entry), "key", "display_name", "kind")
+        provider = _object(entry)
+        key, label, kind = _strings(provider, "key", "display_name", "kind")
         if kind != "oidc" and kind != "github":
             raise ValueError
-        providers.append(PublicProvider(key, label, kind))
+        brand = provider.get("brand")
+        if brand is not None and not isinstance(brand, str):
+            raise ValueError
+        providers.append(PublicProvider(key, label, kind, brand))
     modes = []
     for mode in _list(obj["email_proof_modes"]):
         if mode != "otp" and mode != "magic_link":

@@ -21,6 +21,8 @@ pub struct PublicProvider {
     pub key: String,
     pub display_name: String,
     pub kind: ProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

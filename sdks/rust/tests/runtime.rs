@@ -420,23 +420,49 @@ async fn rejects_user_projection_from_another_application() {
 
 #[tokio::test]
 async fn rejects_unexpected_success_status_and_malformed_payloads() {
-    let (url, worker) = serve(2, |i, _, _, stream| {
+    let mut invalid_brand = corpus()["endpoints"]["config"]["response"].clone();
+    invalid_brand["providers"] = json!([{
+        "key": "google",
+        "display_name": "Google",
+        "kind": "oidc",
+        "brand": 123
+    }]);
+    let (url, worker) = serve(3, move |i, _, _, stream| {
         if i == 0 {
             reply(
                 stream,
                 201,
                 &corpus()["endpoints"]["config"]["response"].to_string(),
             );
-        } else {
+        } else if i == 1 {
             reply(stream, 200, "{}");
+        } else {
+            reply(stream, 200, &invalid_brand.to_string());
         }
     });
     let client = client_at(&url);
-    for _ in 0..2 {
+    for _ in 0..3 {
         assert_eq!(
             client.get_config().await.unwrap_err().code,
             "invalid_response"
         );
     }
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn accepts_null_provider_brand() {
+    let (url, worker) = serve(1, |_, _, _, stream| {
+        let mut config = corpus()["endpoints"]["config"]["response"].clone();
+        config["providers"] = json!([{
+            "key": "corp",
+            "display_name": "Company OIDC",
+            "kind": "oidc",
+            "brand": null
+        }]);
+        reply(stream, 200, &config.to_string());
+    });
+    let config = client_at(&url).get_config().await.unwrap();
+    assert_eq!(config.providers[0].brand, None);
     worker.join().unwrap();
 }

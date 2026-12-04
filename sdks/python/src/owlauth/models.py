@@ -9,6 +9,7 @@ class PublicProvider:
     key: str
     display_name: str
     kind: Literal["oidc", "github"]
+    brand: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

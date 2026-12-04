@@ -12,6 +12,7 @@ export interface PublicProvider {
   key: string;
   display_name: string;
   kind: "oidc" | "github";
+  brand?: string | null;
 }
 
 export interface PublicApplicationConfig {

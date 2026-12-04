@@ -96,6 +96,12 @@
             "kind": "github"
           },
           {
+            "key": "google",
+            "display_name": "Google",
+            "kind": "oidc",
+            "brand": "google"
+          },
+          {
             "key": "corp",
             "display_name": "Company OIDC",
             "kind": "oidc"
