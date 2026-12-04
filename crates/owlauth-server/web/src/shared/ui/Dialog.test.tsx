@@ -41,6 +41,7 @@ it("opens natively in StrictMode, prevents uncontrolled cancellation and restore
   const dialog = screen.getByRole("dialog", { name: "Edit policy" });
   expect(dialog).toHaveAccessibleDescription("Changes are not yet saved");
   expect(dialog).toHaveAttribute("open");
+  expect(dialog).not.toHaveAttribute("data-flush");
   expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(false);
   expect(close).toHaveBeenCalledOnce();
   rerender(ui(false));
@@ -76,10 +77,16 @@ it("distinguishes a backdrop click from a drag and respects dismissible on both 
 });
 
 it("renders drawer variants as native modal dialogs", () => {
-  render(<SideSheet open title="Navigation" side="left" size="lg" onClose={vi.fn()} />);
+  const close = vi.fn();
+  const { rerender } = render(
+    <SideSheet open title="Navigation" side="left" size="lg" onClose={close} />,
+  );
   const drawer = screen.getByRole("dialog", { name: "Navigation" });
   expect(drawer).toHaveAttribute("data-side", "left");
   expect(drawer).toHaveAttribute("data-size", "lg");
+  expect(drawer).not.toHaveAttribute("data-flush");
+  rerender(<SideSheet open title="Navigation" side="left" size="lg" flush onClose={close} />);
+  expect(drawer).toHaveAttribute("data-flush", "true");
 });
 
 it("requires an exact value, prevents duplicate confirmation while busy, and resets on reopen", () => {

@@ -73,6 +73,7 @@ function NativeDialog({
       className="owl-dialog"
       data-size={size}
       data-side={side}
+      data-flush={flush ? "true" : undefined}
       aria-labelledby={`${id}-title`}
       aria-describedby={descriptionId}
       onCancel={(event) => {

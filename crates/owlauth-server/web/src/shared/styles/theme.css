@@ -166,6 +166,10 @@
     color: var(--owl-ink);
   }
 
+  .owl-dialog[data-flush="true"] {
+    overflow: hidden;
+  }
+
   .owl-dialog[data-size="sm"] {
     --owl-dialog-width: 26rem;
   }

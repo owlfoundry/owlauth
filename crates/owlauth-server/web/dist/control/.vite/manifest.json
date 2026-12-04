@@ -8,12 +8,12 @@
     "src": "../../../node_modules/.pnpm/@fontsource-variable+jetbrains-mono@5.3.0/node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"
   },
   "src/control/main.tsx": {
-    "file": "assets/control-wgu3R1Cv.js",
+    "file": "assets/control-bGqnFoHq.js",
     "name": "main",
     "src": "src/control/main.tsx",
     "isEntry": true,
     "css": [
-      "assets/control-BoFdAXit.css"
+      "assets/control-DjsENrMr.css"
     ],
     "assets": [
       "assets/control-Dx4kXJAl.woff2",
