@@ -1,7 +1,7 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, sync::Arc, time::SystemTime};
 
-use axum::Router;
-use owlauth_key_provider::{ProviderFormatVersion, ProviderId};
+use axum::{Extension, Router};
+use owlauth_key_provider::{DeploymentId, ProviderFormatVersion, ProviderId};
 use owlauth_types::control::ServiceDescriptor;
 use sqlx::PgPool;
 use tokio::{net::TcpListener, sync::watch};
@@ -26,6 +26,7 @@ use crate::{
         control::ControlService,
         server_api::{EmailData, ServerService},
     },
+    telemetry::Telemetry,
     workers::{ControlQueues, DrainService, RuntimeQueues},
 };
 
@@ -33,10 +34,23 @@ pub(crate) async fn run(
     config: Config,
     custom: Option<ProviderRegistrations>,
 ) -> Result<(), AppError> {
+    let started = SystemTime::now();
+    let telemetry = Telemetry::start(&config.telemetry, Some(config.deployment_id.as_str()))?;
+    let result = run_instrumented(&config, custom, &telemetry, started).await;
+    telemetry.shutdown().await;
+    result
+}
+
+async fn run_instrumented(
+    config: &Config,
+    custom: Option<ProviderRegistrations>,
+    telemetry: &Telemetry,
+    started: SystemTime,
+) -> Result<(), AppError> {
     crate::web_assets::initialize();
     let registrations = Arc::new(
         custom
-            .map_or_else(|| bundled(&config), Ok)
+            .map_or_else(|| bundled(config), Ok)
             .map_err(provider_error)?,
     );
     registrations
@@ -55,11 +69,42 @@ pub(crate) async fn run(
         extra_ca.as_deref(),
         config.allow_http_loopback_providers,
     )?;
-    prepare_database(&config).await?;
+    prepare_database(config).await?;
     let pools = DatabasePools::connect(&config.pg).await?;
+    telemetry.observe_server(
+        config.mode,
+        config.worker_mode,
+        started,
+        [
+            (
+                "runtime",
+                pools
+                    .runtime
+                    .as_ref()
+                    .map(|pool| (pool, config.pg.runtime_max)),
+            ),
+            (
+                "server",
+                pools
+                    .server
+                    .as_ref()
+                    .map(|pool| (pool, config.pg.server_max)),
+            ),
+            (
+                "control",
+                pools
+                    .control
+                    .as_ref()
+                    .map(|pool| (pool, config.pg.control_max)),
+            ),
+        ],
+    );
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let upstream: Arc<dyn UpstreamProviderClient> =
-        Arc::new(UpstreamRouter::new(egress.clone(), clock.clone()));
+    let upstream: Arc<dyn UpstreamProviderClient> = Arc::new(UpstreamRouter::new(
+        egress.clone(),
+        clock.clone(),
+        telemetry.metrics.clone(),
+    ));
     let mail: Arc<dyn MailTransport> =
         Arc::new(SmtpTransport::new(egress.clone(), config.egress_timeout));
     let drain = DrainService::new(
@@ -76,9 +121,10 @@ pub(crate) async fn run(
             registrations: registrations.clone(),
             deployment: config.deployment_id.clone(),
         }),
+        telemetry.metrics.clone(),
     );
     let auth = bind_auth(
-        &config,
+        config,
         pools.runtime,
         pools.server,
         clock,
@@ -88,7 +134,7 @@ pub(crate) async fn run(
     )
     .await?;
     let control = bind_control(
-        &config,
+        config,
         pools.control,
         registrations,
         upstream,
@@ -97,6 +143,15 @@ pub(crate) async fn run(
     )
     .await?;
 
+    run_listeners(config, auth, control, &drain).await
+}
+
+async fn run_listeners(
+    config: &Config,
+    auth: Option<(TcpListener, Router)>,
+    control: Option<(TcpListener, Router)>,
+    drain: &DrainService,
+) -> Result<(), AppError> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let signal_tx = shutdown_tx.clone();
     tokio::spawn(async move {
@@ -156,6 +211,7 @@ async fn bind_auth(
         return Ok(None);
     };
     let listener = bind(config.auth_listen).await?;
+    let metrics = drain.metrics().clone();
     let runtime = Runtime {
         pool: runtime_pool,
         wake: drain.wake(),
@@ -179,7 +235,8 @@ async fn bind_auth(
             server,
             config.request_timeout,
             config.drain_api_key.clone().map(|key| (key, drain)),
-        ),
+        )
+        .layer(Extension(metrics)),
     )))
 }
 
@@ -195,6 +252,7 @@ async fn bind_control(
         return Ok(None);
     };
     let listener = bind(config.control_listen).await?;
+    let metrics = drain.metrics().clone();
     let descriptor = ServiceDescriptor {
         schema_version: "1".into(),
         product: "owlauth-server".into(),
@@ -229,7 +287,8 @@ async fn bind_control(
             &config.control_url,
             config.control_mcp_enabled,
             config.request_timeout,
-        ),
+        )
+        .layer(Extension(metrics)),
     )))
 }
 
@@ -239,7 +298,13 @@ pub(crate) async fn prune(
 ) -> Result<PruneReport, AppError> {
     migrate(&config.db, config.limits, MigrationMode::Verify).await?;
     let pool = connect_pool(&config.db, 1, config.limits, "owlauth-maintenance").await?;
-    maintenance::prune(&pool, options).await
+    let telemetry = Telemetry::start(
+        &config.telemetry,
+        config.deployment_id.as_ref().map(DeploymentId::as_str),
+    )?;
+    let result = maintenance::prune(&pool, options, &telemetry.metrics).await;
+    telemetry.shutdown().await;
+    result
 }
 
 async fn bind(address: SocketAddr) -> Result<TcpListener, AppError> {
@@ -609,6 +674,7 @@ mod tests {
         let drain = DrainService::new(
             Some(runtime_queues(&config, &pool, &registrations)),
             Some(control_queues(&config, &pool, &registrations)),
+            crate::telemetry::Metrics::default(),
         );
         let upstream: Arc<dyn UpstreamProviderClient> = Arc::new(E2eUpstream);
         let auth = http::runtime::full_router(
@@ -888,10 +954,16 @@ mod tests {
         let control = Config::load(|key| control_env.get(key).cloned()).unwrap();
         let auth_providers = Arc::new(bundled(&auth).unwrap());
         let ctrl_providers = Arc::new(bundled(&control).unwrap());
-        let auth_drain =
-            DrainService::new(Some(runtime_queues(&auth, &pool, &auth_providers)), None);
-        let ctrl_drain =
-            DrainService::new(None, Some(control_queues(&control, &pool, &ctrl_providers)));
+        let auth_drain = DrainService::new(
+            Some(runtime_queues(&auth, &pool, &auth_providers)),
+            None,
+            crate::telemetry::Metrics::default(),
+        );
+        let ctrl_drain = DrainService::new(
+            None,
+            Some(control_queues(&control, &pool, &ctrl_providers)),
+            crate::telemetry::Metrics::default(),
+        );
         let auth_router = async |config: &Config| {
             bind_auth(
                 config,
@@ -1337,6 +1409,7 @@ mod tests {
             &ctx.registrations,
             &ctx.deployment,
             &receiver,
+            &crate::telemetry::Metrics::default(),
         )
         .await
         .unwrap();
@@ -1589,9 +1662,17 @@ mod tests {
         );
         verify_merge_flow(&ctx, &prov, &alice_id, &bob_id).await;
 
-        let report = maintenance::prune(&ctx.pool, PruneOptions::default())
-            .await
-            .unwrap();
+        assert_no_retention_work(&ctx.pool).await;
+    }
+
+    async fn assert_no_retention_work(pool: &PgPool) {
+        let report = maintenance::prune(
+            pool,
+            PruneOptions::default(),
+            &crate::telemetry::Metrics::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.auth_interactions, 0);
         assert_eq!(report.identity_mutation_intents, 0);
     }

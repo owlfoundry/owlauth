@@ -16,7 +16,10 @@ use super::{
     egress::{EgressGuard, EgressPolicy},
     github,
 };
-use crate::error::{AppError, ErrorKind};
+use crate::{
+    error::{AppError, ErrorKind},
+    telemetry::Metrics,
+};
 
 const CACHE_TTL: Duration = Duration::from_mins(5);
 const UNKNOWN_KEY_COOLDOWN: Duration = Duration::from_secs(30);
@@ -31,6 +34,7 @@ pub(crate) struct UpstreamRouter {
     guard: EgressGuard,
     clock: Arc<dyn Clock>,
     cache: Mutex<HashMap<CacheKey, CachedIssuer>>,
+    metrics: Metrics,
 }
 
 struct CachedIssuer {
@@ -124,12 +128,35 @@ struct Claims {
 }
 
 impl UpstreamRouter {
-    pub(crate) fn new(guard: EgressGuard, clock: Arc<dyn Clock>) -> Self {
+    pub(crate) fn new(guard: EgressGuard, clock: Arc<dyn Clock>, metrics: Metrics) -> Self {
         Self {
             guard,
             clock,
             cache: Mutex::default(),
+            metrics,
         }
+    }
+
+    async fn observe<T>(
+        &self,
+        kind: ProviderKind,
+        operation: &'static str,
+        future: impl Future<Output = Result<T, AppError>>,
+    ) -> Result<T, AppError> {
+        let start = std::time::Instant::now();
+        let result = future.await;
+        let provider = match kind {
+            ProviderKind::Oidc => "oidc",
+            ProviderKind::Github => "github",
+        };
+        let outcome = match result.as_ref().err().map(AppError::kind) {
+            None => "success",
+            Some(ErrorKind::Unavailable) => "unavailable",
+            Some(ErrorKind::Internal) => "internal",
+            Some(_) => "invalid",
+        };
+        self.metrics.upstream(provider, operation, outcome, start);
+        result
     }
 
     async fn entry(
@@ -368,29 +395,32 @@ impl UpstreamProviderClient for UpstreamRouter {
         issuer: &Url,
         policy: &EgressPolicy,
     ) -> Result<(), AppError> {
-        match kind {
-            ProviderKind::Github => github::preflight(&self.guard, issuer, policy).await,
-            ProviderKind::Oidc => {
-                let entry = self.entry(issuer, policy).await?;
-                let mut cache = entry.lock().await;
-                let discovery = self.discovery(&mut cache, issuer, policy).await?;
-                let _ = self
-                    .guard
-                    .request(Method::POST, discovery.token_endpoint.clone(), policy)
-                    .await?;
-                if cache
-                    .keys
-                    .as_ref()
-                    .is_none_or(|(expires, _)| *expires <= Instant::now())
-                {
-                    self.fetch_keys(&mut cache, &discovery, policy).await?;
+        self.observe(kind, "preflight", async {
+            match kind {
+                ProviderKind::Github => github::preflight(&self.guard, issuer, policy).await,
+                ProviderKind::Oidc => {
+                    let entry = self.entry(issuer, policy).await?;
+                    let mut cache = entry.lock().await;
+                    let discovery = self.discovery(&mut cache, issuer, policy).await?;
+                    let _ = self
+                        .guard
+                        .request(Method::POST, discovery.token_endpoint.clone(), policy)
+                        .await?;
+                    if cache
+                        .keys
+                        .as_ref()
+                        .is_none_or(|(expires, _)| *expires <= Instant::now())
+                    {
+                        self.fetch_keys(&mut cache, &discovery, policy).await?;
+                    }
+                    if cache.keys.as_ref().is_none_or(|(_, keys)| keys.is_empty()) {
+                        return Err(proof_error("OIDC provider has no supported signing keys"));
+                    }
+                    Ok(())
                 }
-                if cache.keys.as_ref().is_none_or(|(_, keys)| keys.is_empty()) {
-                    return Err(proof_error("OIDC provider has no supported signing keys"));
-                }
-                Ok(())
             }
-        }
+        })
+        .await
     }
 
     async fn authorization_url(
@@ -398,25 +428,28 @@ impl UpstreamProviderClient for UpstreamRouter {
         request: UpstreamAuthRequest,
         policy: &EgressPolicy,
     ) -> Result<Url, AppError> {
-        if request.kind == ProviderKind::Github {
-            return github::authorization_url(&self.guard, request, policy).await;
-        }
-        let nonce = request
-            .nonce
-            .as_deref()
-            .filter(|nonce| !nonce.is_empty())
-            .ok_or_else(|| {
-                AppError::new(ErrorKind::Internal, "missing OIDC authorization nonce")
-            })?;
-        let entry = self.entry(&request.issuer, policy).await?;
-        let discovery = self
-            .discovery(&mut *entry.lock().await, &request.issuer, policy)
-            .await?;
-        let mut url = discovery.authorization_endpoint.clone();
-        let _ = self.guard.request(Method::GET, url.clone(), policy).await?;
-        authorization_parameters(&mut url, &request);
-        url.query_pairs_mut().append_pair("nonce", nonce);
-        Ok(url)
+        self.observe(request.kind, "authorize", async {
+            if request.kind == ProviderKind::Github {
+                return github::authorization_url(&self.guard, request, policy).await;
+            }
+            let nonce = request
+                .nonce
+                .as_deref()
+                .filter(|nonce| !nonce.is_empty())
+                .ok_or_else(|| {
+                    AppError::new(ErrorKind::Internal, "missing OIDC authorization nonce")
+                })?;
+            let entry = self.entry(&request.issuer, policy).await?;
+            let discovery = self
+                .discovery(&mut *entry.lock().await, &request.issuer, policy)
+                .await?;
+            let mut url = discovery.authorization_endpoint.clone();
+            let _ = self.guard.request(Method::GET, url.clone(), policy).await?;
+            authorization_parameters(&mut url, &request);
+            url.query_pairs_mut().append_pair("nonce", nonce);
+            Ok(url)
+        })
+        .await
     }
 
     async fn verify(
@@ -424,10 +457,13 @@ impl UpstreamProviderClient for UpstreamRouter {
         request: UpstreamProof,
         policy: &EgressPolicy,
     ) -> Result<UpstreamIdentity, AppError> {
-        match request.kind {
-            ProviderKind::Oidc => self.verify_oidc(request, policy).await,
-            ProviderKind::Github => github::verify(&self.guard, request, policy).await,
-        }
+        self.observe(request.kind, "verify", async {
+            match request.kind {
+                ProviderKind::Oidc => self.verify_oidc(request, policy).await,
+                ProviderKind::Github => github::verify(&self.guard, request, policy).await,
+            }
+        })
+        .await
     }
 }
 
@@ -706,6 +742,7 @@ mod tests {
         let client = UpstreamRouter::new(
             EgressGuard::new(Duration::from_secs(5), None, true).unwrap(),
             Arc::new(SystemClock),
+            Metrics::default(),
         );
         let policy = EgressPolicy {
             origins: Some(vec![issuer.clone()]),

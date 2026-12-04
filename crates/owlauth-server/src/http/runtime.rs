@@ -53,8 +53,9 @@ use crate::{
         },
         server_api::ServerService,
     },
+    telemetry::Metrics,
     web_assets::{self, Plane},
-    workers::{DEFAULT_MAX_ITEMS, DrainService},
+    workers::{DEFAULT_MAX_ITEMS, DrainService, ManualDrain},
 };
 
 const INTERACTION: &str = "owl_interaction";
@@ -175,7 +176,10 @@ async fn maintenance_drain(
         let input: DrainMaintenance =
             super::server::decode(super::server::read_json(request).await?)?;
         drain
-            .drain_once(input.max_items.unwrap_or(DEFAULT_MAX_ITEMS))
+            .drain_once(
+                input.max_items.unwrap_or(DEFAULT_MAX_ITEMS),
+                ManualDrain::Auth,
+            )
             .await
             .map(Json)
     }
@@ -190,6 +194,7 @@ struct Meta {
     method: Method,
     headers: HeaderMap,
     request_id: String,
+    metrics: Metrics,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Meta {
@@ -204,11 +209,26 @@ impl<S: Send + Sync> FromRequestParts<S> for Meta {
             method: parts.method.clone(),
             headers: parts.headers.clone(),
             request_id: context.map_or_else(String::new, |context| context.id.clone()),
+            metrics: context.map_or_else(Metrics::default, |context| context.metrics.clone()),
         }))
     }
 }
 
 impl Meta {
+    fn event<T>(&self, flow: &'static str, result: &Result<T, AppError>) {
+        self.metrics
+            .auth_event(flow, result.as_ref().map(|_| ()).map_err(AppError::kind));
+    }
+
+    fn event_reply<T: IntoResponse>(
+        &self,
+        flow: &'static str,
+        result: Result<T, AppError>,
+    ) -> Response {
+        self.event(flow, &result);
+        self.reply(result)
+    }
+
     fn reply<T: IntoResponse>(&self, result: Result<T, AppError>) -> Response {
         result.map_or_else(
             |error| super::error::response(&error, super::Plane::Runtime, &self.request_id),
@@ -299,6 +319,7 @@ async fn cors(
     };
     let meta = Meta {
         method: request.method().clone(),
+        metrics: Metrics::default(),
         headers: request.headers().clone(),
         request_id: request
             .extensions()
@@ -556,7 +577,8 @@ async fn start(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<LoginStartRequest>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "login_start",
         runtime
             .start(&project, meta.origin(), input)
             .await
@@ -616,7 +638,8 @@ async fn select_provider(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<SelectProviderRequest>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "provider_redirect",
         async {
             let proof = meta.proof(&runtime, INTERACTION, &input.csrf)?;
             runtime
@@ -634,7 +657,8 @@ async fn create_email(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<EmailChallengeRequest>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "email_challenge_create",
         async {
             let proof = meta.proof(&runtime, INTERACTION, &input.csrf)?;
             runtime
@@ -713,7 +737,16 @@ async fn login_email(
             .await
     }
     .await;
+    meta.event(email_flow(method), &result);
     completion(runtime, meta, &project, &browser, result, false)
+}
+
+fn email_flow(method: &str) -> &'static str {
+    if method == "otp" {
+        "email_otp_verify"
+    } else {
+        "email_magic_confirm"
+    }
 }
 
 async fn reuse(
@@ -728,6 +761,7 @@ async fn reuse(
         runtime.reuse(&project, id, proof, &browser).await
     }
     .await;
+    meta.event("session_reuse", &result);
     completion(&runtime, &meta, &project, &browser, result, false)
 }
 
@@ -745,7 +779,9 @@ async fn callback(
     input: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
     let Ok(Path((project, provider))) = path else {
-        return hosted_reply(&runtime, &meta, Err(invalid("invalid callback path")));
+        let result = Err(invalid("invalid callback path"));
+        meta.event("provider_callback", &result);
+        return hosted_reply(&runtime, &meta, result);
     };
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
@@ -766,6 +802,7 @@ async fn callback(
             .await
     }
     .await;
+    meta.event("provider_callback", &result);
     completion(&runtime, &meta, &project, &browser, result, true)
 }
 
@@ -813,7 +850,8 @@ async fn exchange(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<HandoffExchangeRequest>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "handoff_exchange",
         async {
             runtime
                 .exchange(&project, input, meta.origin())
@@ -830,7 +868,8 @@ async fn refresh(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<RefreshRequest>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "token_refresh",
         async {
             runtime
                 .refresh(&project, input, meta.origin())
@@ -846,7 +885,8 @@ async fn current_user(
     Path(project): Path<String>,
     meta: Meta,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "current_user",
         async {
             runtime
                 .current_user(&project, meta.bearer()?, meta.origin())
@@ -862,7 +902,8 @@ async fn logout(
     Path(project): Path<String>,
     meta: Meta,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "logout",
         async {
             runtime
                 .logout(&project, meta.bearer()?, meta.origin())
@@ -957,7 +998,10 @@ async fn confirm_logout(
     }
     .await;
     let clear = result.is_ok();
-    let mut response = meta.reply(result.map(|url| Json(NavigationResponse { url })));
+    let mut response = meta.event_reply(
+        "browser_logout",
+        result.map(|url| Json(NavigationResponse { url })),
+    );
     if clear || matches!(browser, BrowserCookie::Retired) {
         browser_cookies(
             &mut response,
@@ -1005,7 +1049,8 @@ async fn mutation_provider(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<SelectProviderRequest>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "provider_redirect",
         async {
             let proof = meta.proof(&runtime, IDENTITY, &input.csrf)?;
             runtime
@@ -1023,7 +1068,8 @@ async fn mutation_email(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<EmailChallengeRequest>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "email_challenge_create",
         async {
             let proof = meta.proof(&runtime, IDENTITY, &input.csrf)?;
             runtime
@@ -1080,7 +1126,8 @@ async fn mutation_verify(
     value: &str,
     method: &'static str,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        email_flow(method),
         async {
             let proof = meta.proof(runtime, IDENTITY, csrf)?;
             runtime
@@ -1108,7 +1155,8 @@ async fn mutation_confirm(
     meta: Meta,
     RuntimeJson(input): RuntimeJson<BrowserAction>,
 ) -> Response {
-    meta.reply(
+    meta.event_reply(
+        "identity_mutation_confirm",
         async {
             let proof = meta.proof(&runtime, IDENTITY, &input.csrf)?;
             runtime
@@ -1692,7 +1740,9 @@ mod tests {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/unused")
             .unwrap();
-        let router = runtime(&pool, keys("runtime", 1), ProviderRegistrations::new());
+        let capture = crate::telemetry::tests::Capture::start().await;
+        let router = runtime(&pool, keys("runtime", 1), ProviderRegistrations::new())
+            .layer(Extension(capture.metrics()));
         let retired = format!("{BROWSER}=99.{}", "A".repeat(43));
         for (path, status) in [
             ("/auth/interactions/invalid", StatusCode::UNAUTHORIZED),
@@ -1753,6 +1803,46 @@ mod tests {
             };
             assert_runtime_error(json, status, code, message).await;
         }
+        assert_callback_metrics(&capture.finish().await);
+    }
+
+    fn assert_callback_metrics(snapshot: &crate::telemetry::tests::Snapshot) {
+        let route = "/projects/{project}/auth/callback/{provider}";
+        assert_eq!(
+            snapshot.value(
+                "owlauth_http_requests_total",
+                &[
+                    ("plane", "runtime"),
+                    ("route", route),
+                    ("method", "GET"),
+                    ("status_class", "4xx")
+                ]
+            ),
+            Some(8.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_http_request_duration_seconds_count",
+                &[("plane", "runtime"), ("route_group", "auth_callback")]
+            ),
+            Some(8.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_auth_events_total",
+                &[("flow", "provider_callback"), ("outcome", "invalid")]
+            ),
+            Some(4.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_auth_events_total",
+                &[("flow", "provider_callback"), ("outcome", "unauthorized")]
+            ),
+            Some(4.0)
+        );
+        assert!(!snapshot.has_label_fragment("private-upstream"));
+        assert!(!snapshot.has_label_fragment("prj_test"));
     }
 
     #[tokio::test]

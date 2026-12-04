@@ -1,7 +1,7 @@
 mod engine;
 
 pub(crate) use engine::{
-    ControlQueues, DEFAULT_MAX_ITEMS, DrainService, RuntimeQueues, WorkerWake,
+    ControlQueues, DEFAULT_MAX_ITEMS, DrainService, ManualDrain, RuntimeQueues, WorkerWake,
 };
 
 #[cfg(test)]
@@ -99,7 +99,11 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    fn mail_drain(pool: &PgPool, transport: Arc<Relay>) -> (DrainService, VersionedKeyRing) {
+    fn mail_drain(
+        pool: &PgPool,
+        transport: Arc<Relay>,
+        metrics: crate::telemetry::Metrics,
+    ) -> (DrainService, VersionedKeyRing) {
         let keys =
             VersionedKeyRing::parse("runtime", &format!("1:{}", URL_SAFE_NO_PAD.encode([3; 32])))
                 .unwrap();
@@ -115,6 +119,7 @@ pub(crate) mod tests {
                 )),
             }),
             None,
+            metrics,
         );
         (drain, keys)
     }
@@ -135,7 +140,11 @@ pub(crate) mod tests {
         let slow_smtp = smtp(&pool, slow).await;
         let fast_smtp = smtp(&pool, fast).await;
         let transport = Arc::new(Relay::default());
-        let (drain, keys) = mail_drain(&pool, transport.clone());
+        let (drain, keys) = mail_drain(
+            &pool,
+            transport.clone(),
+            crate::telemetry::Metrics::default(),
+        );
         let (shutdown, receiver) = watch::channel(false);
         let slow_job = enqueue(&pool, &keys, slow, slow_smtp, "slow@example.com").await;
         let wake = drain.wake();
@@ -192,11 +201,15 @@ pub(crate) mod tests {
             retry: AtomicBool::new(true),
             ..Relay::default()
         });
-        let (drain, keys) = mail_drain(&pool, transport.clone());
+        let capture = crate::telemetry::tests::Capture::start().await;
+        let (drain, keys) = mail_drain(&pool, transport.clone(), capture.metrics());
         let (shutdown, receiver) = watch::channel(false);
         let runners = drain.spawn(WorkerMode::OnDemand, Duration::from_mins(1), &receiver);
         let retry_job = enqueue(&pool, &keys, project_id, smtp_id, "retry@example.com").await;
-        let report = drain.drain_once(1).await.unwrap();
+        let report = drain
+            .drain_once(1, super::ManualDrain::Control)
+            .await
+            .unwrap();
         assert_eq!(report.mail_processed, 1);
         assert!(report.next_due_at.is_some());
         assert_eq!(status(&pool, retry_job).await, "pending");
@@ -218,6 +231,48 @@ pub(crate) mod tests {
                 .unwrap()
                 .unwrap();
         }
+        let snapshot = capture.finish().await;
+        assert_eq!(
+            snapshot.value(
+                "owlauth_delivery_attempts_total",
+                &[("channel", "mail"), ("outcome", "retry")]
+            ),
+            Some(1.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_delivery_attempts_total",
+                &[("channel", "mail"), ("outcome", "delivered")]
+            ),
+            Some(2.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_delivery_duration_seconds_count",
+                &[("channel", "mail")]
+            ),
+            Some(3.0)
+        );
+        assert_eq!(
+            snapshot.value("owlauth_worker_items_processed_total", &[("queue", "mail")]),
+            Some(3.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_worker_drain_runs_total",
+                &[("trigger", "manual_control"), ("outcome", "success")]
+            ),
+            Some(1.0)
+        );
+        assert!(
+            snapshot
+                .value(
+                    "owlauth_worker_drain_runs_total",
+                    &[("trigger", "background"), ("outcome", "success")]
+                )
+                .is_some()
+        );
+        assert!(!snapshot.has_label_fragment("@example.com"));
     }
 
     #[tokio::test]
@@ -228,18 +283,22 @@ pub(crate) mod tests {
         let project_id = project(&pool).await;
         let smtp_id = smtp(&pool, project_id).await;
         let transport = Arc::new(Relay::default());
-        let (drain, keys) = mail_drain(&pool, transport.clone());
+        let (drain, keys) = mail_drain(
+            &pool,
+            transport.clone(),
+            crate::telemetry::Metrics::default(),
+        );
         let claimed = enqueue(&pool, &keys, project_id, smtp_id, "slow@example.com").await;
         let caller = tokio::spawn({
             let drain = drain.clone();
-            async move { drain.drain_once(10).await }
+            async move { drain.drain_once(10, super::ManualDrain::Control).await }
         });
         timeout(Duration::from_secs(2), transport.slow_entered.notified())
             .await
             .unwrap();
         assert_eq!(status(&pool, claimed).await, "sending");
         assert!(
-            matches!(drain.drain_once(1).await, Err(error) if error.kind() == crate::error::ErrorKind::Unavailable)
+            matches!(drain.drain_once(1, super::ManualDrain::Control).await, Err(error) if error.kind() == crate::error::ErrorKind::Unavailable)
         );
         caller.abort();
         assert!(matches!(caller.await, Err(error) if error.is_cancelled()));

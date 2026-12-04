@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lettre::Message;
 use owlauth_key_provider::{
@@ -18,6 +18,7 @@ use crate::{
     db::outbox::{self, Claim, MailData, MailFinish},
     error::{AppError, ErrorKind},
     providers::{MailOutcome, MailTransport, SmtpTarget},
+    telemetry::Metrics,
 };
 
 const MAX_ATTEMPTS: i32 = 5;
@@ -37,10 +38,11 @@ pub(crate) async fn deliver(
     registrations: &ProviderRegistrations,
     deployment: &DeploymentId,
     transport: &dyn MailTransport,
+    metrics: &Metrics,
 ) -> Result<(), AppError> {
+    let start = Instant::now();
     let Some(data) = outbox::mail_data(pool, claim).await? else {
-        outbox::finish_mail(pool, claim, MailFinish::Cancelled).await?;
-        return Ok(());
+        return record_finish(pool, claim, MailFinish::Cancelled, metrics, start).await;
     };
     let finish = if claim.attempts > MAX_ATTEMPTS {
         MailFinish::Failed
@@ -72,7 +74,25 @@ pub(crate) async fn deliver(
             }
         }
     };
-    outbox::finish_mail(pool, claim, finish).await?;
+    record_finish(pool, claim, finish, metrics, start).await
+}
+
+async fn record_finish(
+    pool: &PgPool,
+    claim: &Claim,
+    finish: MailFinish,
+    metrics: &Metrics,
+    start: Instant,
+) -> Result<(), AppError> {
+    let status = outbox::finish_mail(pool, claim, finish).await?;
+    let outcome = match status.as_deref() {
+        Some("sent") => "delivered",
+        Some("pending") => "retry",
+        Some("failed") => "failed",
+        Some("cancelled") => "cancelled",
+        _ => return Ok(()), // A stale lease has no committed result to count.
+    };
+    metrics.delivery("mail", outcome, start);
     Ok(())
 }
 

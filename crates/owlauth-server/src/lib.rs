@@ -9,6 +9,7 @@ mod http;
 mod maintenance;
 mod providers;
 mod service;
+mod telemetry;
 mod web_assets;
 mod web_manifest;
 mod workers;

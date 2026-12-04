@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
@@ -20,6 +20,7 @@ use crate::{
     },
     error::{AppError, ErrorKind},
     providers::{WebhookOutcome, WebhookTransport},
+    telemetry::Metrics,
 };
 
 const MAX_ATTEMPTS: i32 = 8;
@@ -32,10 +33,11 @@ pub(crate) async fn deliver(
     registrations: &ProviderRegistrations,
     deployment: &DeploymentId,
     transport: &dyn WebhookTransport,
+    metrics: &Metrics,
 ) -> Result<(), AppError> {
+    let start = Instant::now();
     let Some(data) = outbox::webhook_data(pool, claim).await? else {
-        outbox::finish_webhook(pool, claim, WebhookFinish::Cancelled).await?;
-        return Ok(());
+        return record_finish(pool, claim, WebhookFinish::Cancelled, metrics, start).await;
     };
     let finish = if claim.attempts > MAX_ATTEMPTS {
         WebhookFinish::Failed(None)
@@ -67,7 +69,25 @@ pub(crate) async fn deliver(
             }
         }
     };
-    outbox::finish_webhook(pool, claim, finish).await?;
+    record_finish(pool, claim, finish, metrics, start).await
+}
+
+async fn record_finish(
+    pool: &PgPool,
+    claim: &Claim,
+    finish: WebhookFinish,
+    metrics: &Metrics,
+    start: Instant,
+) -> Result<(), AppError> {
+    let outcome = match finish {
+        WebhookFinish::Delivered(..) => "delivered",
+        WebhookFinish::Retry(..) => "retry",
+        WebhookFinish::Failed(_) => "failed",
+        WebhookFinish::Cancelled => "cancelled",
+    };
+    if outbox::finish_webhook(pool, claim, finish).await? {
+        metrics.delivery("webhook", outcome, start);
+    }
     Ok(())
 }
 
@@ -378,9 +398,17 @@ mod tests {
         ])));
         let first = outbox::claim_webhook(&pool).await.unwrap().unwrap();
         assert_eq!(first.id, delivery);
-        deliver(&pool, &first, &ring, &registration, &deployment, &receiver)
-            .await
-            .unwrap();
+        deliver(
+            &pool,
+            &first,
+            &ring,
+            &registration,
+            &deployment,
+            &receiver,
+            &Metrics::default(),
+        )
+        .await
+        .unwrap();
         let state: (String, i32, i16, bool) = sqlx::query_as("SELECT status, attempts, last_http_status, next_attempt_at > now() FROM webhook_deliveries WHERE id = $1")
             .bind(delivery).fetch_one(&pool).await.unwrap();
         assert_eq!(state, ("pending".into(), 1, 429, true));
@@ -402,9 +430,17 @@ mod tests {
                 .await
                 .unwrap()
         );
-        deliver(&pool, &second, &ring, &registration, &deployment, &receiver)
-            .await
-            .unwrap();
+        deliver(
+            &pool,
+            &second,
+            &ring,
+            &registration,
+            &deployment,
+            &receiver,
+            &Metrics::default(),
+        )
+        .await
+        .unwrap();
         let state: (String, i32, i16, Option<Uuid>) = sqlx::query_as("SELECT status, attempts, last_http_status, lease_token FROM webhook_deliveries WHERE id = $1")
             .bind(delivery).fetch_one(&pool).await.unwrap();
         assert_eq!(state, ("failed".into(), 2, 410, None));
@@ -437,9 +473,17 @@ mod tests {
             true,
             WebhookOutcome::Delivered(202),
         )])));
-        deliver(&pool, &claim, &ring, &registration, &deployment, &receiver)
-            .await
-            .unwrap();
+        deliver(
+            &pool,
+            &claim,
+            &ring,
+            &registration,
+            &deployment,
+            &receiver,
+            &Metrics::default(),
+        )
+        .await
+        .unwrap();
         let tested: bool =
             sqlx::query_scalar("SELECT last_test_at IS NOT NULL FROM webhook_endpoints")
                 .fetch_one(&pool)

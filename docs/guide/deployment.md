@@ -53,6 +53,21 @@ echo "OWLAUTH_CONTROL_API_KEY=owl_ctrl_v1_$(key)"
 
 Each key ring accepts comma-separated `version:base64url` entries with the active writer first. To rotate a ring, deploy the new key as a reader first, promote it to first position on the next rollout, and retain older versions while stored records still reference them. Store all secrets in a secret manager and back up both PostgreSQL and matching key rings together.
 
+## Metrics and Grafana
+
+OwlAuth can push the same cumulative metrics over OTLP/HTTP protobuf, Prometheus Remote Write 1.0, or both. Configuring an endpoint turns on that exporter; without a destination, telemetry does not start a worker or send network traffic. Set `OTEL_SDK_DISABLED=true` or `OTEL_METRICS_EXPORTER=none` to disable metrics explicitly.
+
+| Destination | Minimum setting |
+| --- | --- |
+| OTLP HTTP receiver | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://otel-collector:4318/v1/metrics` |
+| Prometheus Remote Write 1.0 receiver | `OWLAUTH_METRICS_REMOTE_WRITE_URL=https://prometheus.example.com/api/v1/write` |
+
+Supply any Remote Write bearer through `OWLAUTH_METRICS_REMOTE_WRITE_BEARER_TOKEN` in your secret manager. Name each source with `OTEL_RESOURCE_ATTRIBUTES=source=example-region` or `OWLAUTH_METRICS_EXTERNAL_LABELS=source=example-region`. The default export interval is 30 seconds (`OTEL_METRIC_EXPORT_INTERVAL=30000`). See the [server metrics reference](https://github.com/owlfoundry/owlauth/blob/main/crates/owlauth-server/README.md#metrics) for all timeouts, headers, limits, and metric labels.
+
+Metric collection runs zero SQL queries, including for PostgreSQL pool gauges. It does not wake an idle database. `/ready` is separate and still queries the database. Allow the process five seconds to export final metrics after HTTP and worker drains on shutdown.
+
+Import the [OwlAuth Overview dashboard](https://github.com/owlfoundry/owlauth/blob/main/deploy/grafana/README.md) for HTTP traffic, authentication, upstream and delivery outcomes, pool pressure, and retention metrics. The import guide covers Prometheus resource-label promotion when receiving OTLP directly.
+
 ## Workers and scheduled maintenance
 
 `OWLAUTH_WORKER_MODE=embedded` (default) drains queues at startup, after local writes, and when retries come due. Empty queues fall back to a poll every `OWLAUTH_WORKER_IDLE_POLL_SECONDS` (default 60, range 1–3,600). Software-only signing custody does not need an idle signing queue poll. Serving pools can shrink to zero idle connections after `OWLAUTH_DB_IDLE_TIMEOUT_MS` (default 60,000 ms, range 1,000–3,600,000 ms).

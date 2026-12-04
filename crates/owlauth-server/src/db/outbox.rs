@@ -140,14 +140,14 @@ pub(crate) async fn finish_mail(
     pool: &PgPool,
     claim: &Claim,
     finish: MailFinish,
-) -> Result<bool, AppError> {
+) -> Result<Option<String>, AppError> {
     let (status, next) = match finish {
         MailFinish::Sent => ("sent", None),
         MailFinish::Failed => ("failed", None),
         MailFinish::Cancelled => ("cancelled", None),
         MailFinish::Retry(at) => ("pending", Some(at)),
     };
-    let result = sqlx::query(
+    Ok(sqlx::query_scalar(
         "WITH owned AS (
              SELECT m.project_id, m.id,
                     CASE WHEN m.expires_at <= now() OR p.status <> 'active' OR s.status <> 'active'
@@ -161,11 +161,11 @@ pub(crate) async fn finish_mail(
              next_attempt_at = CASE WHEN owned.result = 'pending' THEN $5 ELSE now() END,
              payload_envelope = CASE WHEN owned.result = 'pending' THEN m.payload_envelope END,
              lease_token = NULL, lease_until = NULL
-           FROM owned WHERE (m.project_id, m.id) = (owned.project_id, owned.id) AND m.lease_token = $3",
+           FROM owned WHERE (m.project_id, m.id) = (owned.project_id, owned.id) AND m.lease_token = $3
+           RETURNING m.status",
     )
     .bind(claim.project_id).bind(claim.id).bind(claim.lease_token).bind(status).bind(next)
-    .execute(pool).await?;
-    Ok(result.rows_affected() == 1)
+    .fetch_optional(pool).await?)
 }
 
 pub(crate) async fn claim_webhook(pool: &PgPool) -> Result<Option<Claim>, AppError> {
@@ -899,18 +899,21 @@ pub(crate) mod tests {
         assert_eq!(new_claim.attempts, 2);
         assert_ne!(new_claim.lease_token, stale_claim.lease_token);
         assert!(
-            !finish_mail(&pool, &stale_claim, MailFinish::Sent)
+            finish_mail(&pool, &stale_claim, MailFinish::Sent)
                 .await
                 .unwrap()
+                .is_none()
         );
         assert!(mail_data(&pool, &new_claim).await.unwrap().is_some());
         sqlx::query("UPDATE smtp_configurations SET status = 'compromised', security_revision = security_revision + 1 WHERE id = $1")
             .bind(first_relay).execute(&pool).await.unwrap();
         assert!(mail_data(&pool, &new_claim).await.unwrap().is_none());
-        assert!(
+        assert_eq!(
             finish_mail(&pool, &new_claim, MailFinish::Sent)
                 .await
                 .unwrap()
+                .as_deref(),
+            Some("cancelled")
         );
         let state: (String, Option<Vec<u8>>, Option<Uuid>) = sqlx::query_as(
             "SELECT status, payload_envelope, lease_token FROM mail_jobs WHERE id = $1",

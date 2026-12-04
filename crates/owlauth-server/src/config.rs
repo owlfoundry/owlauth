@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 use crate::{
     crypto::{VersionedKeyRing, secret_eq},
     db::{migrate::MigrationMode, pool::PoolLimits},
+    telemetry::config::TelemetryConfig,
 };
 use owlauth_key_provider::DeploymentId;
 
@@ -77,6 +78,7 @@ pub(crate) struct Config {
     pub request_timeout: Duration,
     pub egress_timeout: Duration,
     pub egress_ca_path: Option<PathBuf>,
+    pub telemetry: TelemetryConfig,
 }
 
 pub(crate) struct PgConfig {
@@ -279,6 +281,7 @@ impl Config {
             request_timeout: duration("OWLAUTH_REQUEST_TIMEOUT_MS", 15_000, 100, 120_000)?,
             egress_timeout: duration("OWLAUTH_EGRESS_TIMEOUT_MS", 5_000, 100, 60_000)?,
             egress_ca_path: read("OWLAUTH_EGRESS_CA_FILE").map(PathBuf::from),
+            telemetry: TelemetryConfig::load(&get)?,
         })
     }
 }
@@ -312,6 +315,8 @@ fn worker_idle_poll(
 
 pub(crate) struct MaintenanceConfig {
     pub db: PgConnectOptions,
+    pub telemetry: TelemetryConfig,
+    pub deployment_id: Option<DeploymentId>,
     pub limits: PoolLimits,
 }
 
@@ -341,7 +346,16 @@ impl MaintenanceConfig {
                 "must be less than the statement timeout",
             ));
         }
-        Ok(Self { db, limits })
+        let deployment_id = read("OWLAUTH_DEPLOYMENT_ID")
+            .map(DeploymentId::new)
+            .transpose()
+            .map_err(|_| invalid("OWLAUTH_DEPLOYMENT_ID", "invalid deployment ID"))?;
+        Ok(Self {
+            db,
+            limits,
+            deployment_id,
+            telemetry: TelemetryConfig::load(&get)?,
+        })
     }
 }
 
@@ -441,7 +455,7 @@ impl PgConfig {
     }
 }
 
-fn duration_setting(
+pub(crate) fn duration_setting(
     key: &'static str,
     value: Option<&str>,
     default: u32,
@@ -451,15 +465,15 @@ fn duration_setting(
     bounded(key, value, default, min, max).map(|ms| Duration::from_millis(u64::from(ms)))
 }
 
-const fn invalid(key: &'static str, problem: &'static str) -> ConfigError {
+pub(crate) const fn invalid(key: &'static str, problem: &'static str) -> ConfigError {
     ConfigError { key, problem }
 }
 
-fn parse<T: std::str::FromStr>(key: &'static str, text: &str) -> Result<T, ConfigError> {
+pub(crate) fn parse<T: std::str::FromStr>(key: &'static str, text: &str) -> Result<T, ConfigError> {
     text.parse().map_err(|_| invalid(key, "invalid value"))
 }
 
-fn bounded(
+pub(crate) fn bounded(
     key: &'static str,
     text: Option<&str>,
     default: u32,

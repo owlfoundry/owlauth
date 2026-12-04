@@ -23,6 +23,7 @@ check: ## Check Rust, OpenAPI, hosted web, SDKs, release versions, and Markdown 
 	@uv run --locked ruff format --check sdks/python
 	@python3 scripts/release/prepare_release.py --check
 	@python3 scripts/check-markdown-links.py
+	@python3 scripts/test-grafana-dashboard.py
 
 .PHONY: test
 test: ## Run workspace, SDK, and script tests
@@ -37,7 +38,7 @@ test-pg: ## Run workspace tests with Docker-backed PostgreSQL 17 required
 
 .PHONY: test-scripts
 test-scripts: ## Run tooling, installer, release, and packaging smoke tests
-	@set -e; for test in scripts/test-dev-env.py scripts/release/test-*.py; do python3 "$$test"; done
+	@set -e; for test in scripts/test-dev-env.py scripts/test-grafana-dashboard.py scripts/release/test-*.py; do python3 "$$test"; done
 	@set -e; for test in scripts/test-installers.sh scripts/release/test-*.sh; do bash "$$test"; done
 	@$(MAKE) package-check
 

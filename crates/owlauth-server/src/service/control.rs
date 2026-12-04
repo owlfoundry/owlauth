@@ -116,7 +116,10 @@ impl ControlService {
                 let input: DrainMaintenance = call.input()?;
                 let report = self
                     .drain
-                    .drain_once(input.max_items.unwrap_or(crate::workers::DEFAULT_MAX_ITEMS))
+                    .drain_once(
+                        input.max_items.unwrap_or(crate::workers::DEFAULT_MAX_ITEMS),
+                        crate::workers::ManualDrain::Control,
+                    )
                     .await?;
                 return Ok((call.status, json!(report)));
             }
@@ -126,7 +129,8 @@ impl ControlService {
                 if let Some(batch_size) = input.batch_size {
                     options.batch_size = batch_size;
                 }
-                let report = crate::maintenance::prune(&self.pool, options).await?;
+                let report =
+                    crate::maintenance::prune(&self.pool, options, self.drain.metrics()).await?;
                 return Ok((call.status, json!(report)));
             }
             _ => (),

@@ -16,6 +16,14 @@ Serving pools have a minimum of zero connections. `OWLAUTH_DB_IDLE_TIMEOUT_MS` s
 
 `POST /v1/maintenance/prune` is an operator operation that uses the Control database role. The server binary also accepts `maintenance prune [--batch-size <N>]`, using the first available Control, Runtime, or common database URL and verifying applied history. Both interfaces default to 1,000 rows per retention class and allow 1–10,000. Grant the pruning role the permissions required by the [retention queries and deletions](04-storage-and-migrations.md).
 
+## Metrics invariants
+
+A process owns one metrics provider and pushes cumulative measurements through standard OTLP/HTTP protobuf, Prometheus Remote Write 1.0, or both. The [server metrics reference](../crates/owlauth-server/README.md#metrics) defines exporter activation, all settings, and the metric catalog. Disabled telemetry creates no reader, timer, or HTTP transport. A stalled or unavailable receiver does not block serving requests. Graceful shutdown uses a five-second telemetry budget after HTTP and worker drains settle.
+
+Metric collection never issues SQL or acquires a database connection. Pool gauges read SQLx connection counts in memory. Request routes come from Axum route templates; unmatched paths and assets use fixed labels. Auth, upstream, delivery, and worker labels come from bounded operation and outcome sets. No metric includes user or session identifiers, Project or Application IDs, email addresses, raw URIs, IP addresses, or credentials. Operator-supplied resource attributes and external labels must also contain only non-secret deployment metadata.
+
+The [bundled Grafana dashboard](../deploy/grafana/README.md) uses the standard Prometheus names and normalized deployment labels for either ingestion path.
+
 ## Protected material
 
 | Resource | Authority |

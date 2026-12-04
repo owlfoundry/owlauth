@@ -1,7 +1,11 @@
 use serde::Serialize;
 use sqlx::{PgPool, Postgres, Transaction};
 
-use crate::error::{AppError, ErrorKind};
+use crate::{
+    error::{AppError, ErrorKind},
+    telemetry::Metrics,
+};
+use std::time::Instant;
 
 pub struct PruneOptions {
     pub batch_size: u32,
@@ -29,7 +33,22 @@ pub struct PruneReport {
     pub control_idempotency_records: u64,
 }
 
-pub async fn prune(pool: &PgPool, options: PruneOptions) -> Result<PruneReport, AppError> {
+pub(crate) async fn prune(
+    pool: &PgPool,
+    options: PruneOptions,
+    metrics: &Metrics,
+) -> Result<PruneReport, AppError> {
+    let start = Instant::now();
+    let result = prune_batches(pool, options, metrics).await;
+    metrics.prune_duration(start);
+    result
+}
+
+async fn prune_batches(
+    pool: &PgPool,
+    options: PruneOptions,
+    metrics: &Metrics,
+) -> Result<PruneReport, AppError> {
     if !(1..=10_000).contains(&options.batch_size) {
         return Err(AppError::new(
             ErrorKind::Invalid,
@@ -37,66 +56,63 @@ pub async fn prune(pool: &PgPool, options: PruneOptions) -> Result<PruneReport, 
         ));
     }
     let batch = i64::from(options.batch_size);
+    let delete = async |table, key, order, eligible| {
+        let count = delete_batch(pool, batch, table, key, order, eligible).await?;
+        metrics.prune_rows(table, count);
+        Ok::<_, AppError>(count)
+    };
     // Visit children first so each batch reports its own rows rather than hiding them in cascades.
-    let mail_jobs = delete_batch(pool, batch, "mail_jobs", "(t.project_id, t.id)", "t.next_attempt_at", "
+    let mail_jobs = delete("mail_jobs", "(t.project_id, t.id)", "t.next_attempt_at", "
          (t.status IN ('sent', 'failed', 'cancelled') AND t.next_attempt_at <= now() - interval '24 hours')
          OR (t.expires_at <= now() - interval '24 hours' AND (t.lease_until IS NULL OR t.lease_until <= now()))").await?;
-    let email_challenges = delete_batch(pool, batch, "email_challenges", "(t.project_id, t.id)", "t.expires_at", "
+    let email_challenges = delete("email_challenges", "(t.project_id, t.id)", "t.expires_at", "
          t.expires_at <= now() - interval '24 hours' AND NOT EXISTS (
              SELECT 1 FROM mail_jobs m WHERE (m.project_id, m.challenge_id) = (t.project_id, t.id))").await?;
-    let provider_callback_states = delete_batch(
-        pool,
-        batch,
+    let provider_callback_states = delete(
         "provider_callback_states",
         "(t.project_id, t.id)",
         "t.expires_at",
         EXPIRED,
     )
     .await?;
-    let auth_interactions = delete_batch(pool, batch, "auth_interactions", "(t.project_id, t.id)", "t.expires_at", "
+    let auth_interactions = delete("auth_interactions", "(t.project_id, t.id)", "t.expires_at", "
          GREATEST(t.expires_at, t.handoff_expires_at) <= now() - interval '24 hours'
          AND NOT EXISTS (SELECT 1 FROM email_challenges c WHERE (c.project_id, c.interaction_id) = (t.project_id, t.id))
          AND NOT EXISTS (SELECT 1 FROM provider_callback_states c WHERE (c.project_id, c.interaction_id) = (t.project_id, t.id))").await?;
-    let identity_mutation_intents = delete_batch(pool, batch, "identity_mutation_intents", "(t.project_id, t.id)", "t.expires_at", "
+    let identity_mutation_intents = delete("identity_mutation_intents", "(t.project_id, t.id)", "t.expires_at", "
          t.expires_at <= now() - interval '24 hours' AND NOT EXISTS (
              SELECT 1 FROM identity_mutation_slots s WHERE (s.project_id, s.intent_id) = (t.project_id, t.id)
              AND (EXISTS (SELECT 1 FROM email_challenges c WHERE (c.project_id, c.mutation_slot_id) = (s.project_id, s.id))
                OR EXISTS (SELECT 1 FROM provider_callback_states c WHERE (c.project_id, c.mutation_slot_id) = (s.project_id, s.id))))").await?;
-    let browser_logout_preparations = delete_batch(
-        pool,
-        batch,
+    let browser_logout_preparations = delete(
         "browser_logout_preparations",
         "(t.project_id, t.id)",
         "t.expires_at",
         EXPIRED,
     )
     .await?;
-    let refresh_token_generations = delete_batch(
-        pool,
-        batch,
+    let refresh_token_generations = delete(
         "refresh_token_generations",
         "(t.project_id, t.session_id, t.generation)",
         "t.retain_until",
         "t.retain_until <= now()",
     )
     .await?;
-    let application_sessions = delete_batch(pool, batch, "application_sessions", "(t.project_id, t.id)", "LEAST(t.expires_at, t.revoked_at)", "
+    let application_sessions = delete("application_sessions", "(t.project_id, t.id)", "LEAST(t.expires_at, t.revoked_at)", "
          LEAST(t.expires_at, t.revoked_at) <= now() - interval '24 hours'
          AND NOT EXISTS (SELECT 1 FROM refresh_token_generations g WHERE (g.project_id, g.session_id) = (t.project_id, t.id))
          AND NOT EXISTS (SELECT 1 FROM browser_logout_preparations b WHERE (b.project_id, b.application_session_id) = (t.project_id, t.id))").await?;
-    let project_browser_sessions = delete_batch(pool, batch, "project_browser_sessions", "(t.project_id, t.id)", "LEAST(t.expires_at, t.revoked_at)", "
+    let project_browser_sessions = delete("project_browser_sessions", "(t.project_id, t.id)", "LEAST(t.expires_at, t.revoked_at)", "
          LEAST(t.expires_at, t.revoked_at) <= now() - interval '24 hours'
          AND NOT EXISTS (SELECT 1 FROM application_sessions s WHERE (s.project_id, s.browser_session_id) = (t.project_id, t.id))
          AND NOT EXISTS (SELECT 1 FROM auth_interactions i WHERE (i.project_id, i.browser_session_id) = (t.project_id, t.id))").await?;
-    let webhook_deliveries = delete_batch(pool, batch, "webhook_deliveries", "(t.project_id, t.id)", "t.next_attempt_at", "
+    let webhook_deliveries = delete("webhook_deliveries", "(t.project_id, t.id)", "t.next_attempt_at", "
          t.status IN ('delivered', 'failed', 'cancelled') AND t.next_attempt_at <= now() - interval '7 days'
          AND NOT EXISTS (SELECT 1 FROM webhook_deliveries r WHERE (r.project_id, r.replay_of) = (t.project_id, t.id))").await?;
-    let webhook_events = delete_batch(pool, batch, "webhook_events", "(t.project_id, t.id)", "t.created_at", "
+    let webhook_events = delete("webhook_events", "(t.project_id, t.id)", "t.created_at", "
          t.created_at <= now() - interval '7 days' AND NOT EXISTS (
              SELECT 1 FROM webhook_deliveries w WHERE (w.project_id, w.application_id, w.event_id) = (t.project_id, t.application_id, t.id))").await?;
-    let control_idempotency_records = delete_batch(
-        pool,
-        batch,
+    let control_idempotency_records = delete(
         "control_idempotency_records",
         "t.id",
         "t.expires_at",
@@ -223,23 +239,41 @@ mod tests {
         };
         sqlx::raw_sql(FIXTURE).execute(&pool).await.unwrap();
         assert_eq!(
-            prune(&pool, PruneOptions { batch_size: 0 })
+            prune(&pool, PruneOptions { batch_size: 0 }, &Metrics::default())
                 .await
                 .unwrap_err()
                 .kind(),
             ErrorKind::Invalid
         );
-        let report = prune(&pool, PruneOptions { batch_size: 1 }).await.unwrap();
+        let capture = crate::telemetry::tests::Capture::start().await;
+        let report = prune(&pool, PruneOptions { batch_size: 1 }, &capture.metrics())
+            .await
+            .unwrap();
         let counts = serde_json::to_value(&report).unwrap();
         let counts = counts.as_object().unwrap();
         assert_eq!(counts.len(), 12);
         assert!(counts.values().all(|value| value == 1), "{report:?}");
-        let next =
-            serde_json::to_value(prune(&pool, PruneOptions::default()).await.unwrap()).unwrap();
+        let next = serde_json::to_value(
+            prune(&pool, PruneOptions::default(), &capture.metrics())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert!(next.as_object().unwrap().values().all(|value| value == 0));
         let protected: (i64,i64,i64,i64,i64,i64) = sqlx::query_as("SELECT (SELECT count(*) FROM audit_events), (SELECT count(*) FROM user_merge_tombstones),
             (SELECT count(*) FROM auth_interactions), (SELECT count(*) FROM identity_mutation_intents),
             (SELECT count(*) FROM webhook_deliveries), (SELECT count(*) FROM webhook_events)").fetch_one(&pool).await.unwrap();
         assert_eq!(protected, (1, 1, 1, 1, 1, 1));
+        let snapshot = capture.finish().await;
+        for table in counts.keys() {
+            assert_eq!(
+                snapshot.value("owlauth_maintenance_prune_rows_total", &[("table", table)]),
+                Some(1.0)
+            );
+        }
+        assert_eq!(
+            snapshot.value("owlauth_maintenance_prune_duration_seconds_count", &[]),
+            Some(2.0)
+        );
     }
 }

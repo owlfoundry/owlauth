@@ -18,6 +18,7 @@ use crate::{
     error::{AppError, ErrorKind},
     providers::{MailTransport, WebhookTransport},
     service::{mail, webhooks},
+    telemetry::Metrics,
 };
 
 const MAIL_CONCURRENCY: usize = 8;
@@ -72,6 +73,7 @@ enum QueueKind {
 
 struct Queue {
     kind: QueueKind,
+    metrics: Metrics,
     // Serialize claims so the per-project/endpoint lease counts see preceding local claims.
     gate: Mutex<()>,
     permits: Arc<Semaphore>,
@@ -80,7 +82,7 @@ struct Queue {
 }
 
 impl Queue {
-    fn new(kind: QueueKind, notify: &Arc<Notify>) -> Arc<Self> {
+    fn new(kind: QueueKind, notify: &Arc<Notify>, metrics: &Metrics) -> Arc<Self> {
         let concurrency = match kind {
             QueueKind::Mail(_) => MAIL_CONCURRENCY,
             QueueKind::Webhook(_) => WEBHOOK_CONCURRENCY,
@@ -88,6 +90,7 @@ impl Queue {
         };
         Arc::new(Self {
             kind,
+            metrics: metrics.clone(),
             permits: Arc::new(Semaphore::new(concurrency)),
             gate: Mutex::new(()),
             notify: notify.clone(),
@@ -119,6 +122,15 @@ impl Queue {
         }
     }
 
+    fn name(&self) -> &'static str {
+        match self.kind {
+            QueueKind::Mail(_) => "mail",
+            QueueKind::Webhook(_) => "webhook",
+            QueueKind::Signing(_) => "signing_keys",
+            QueueKind::Deletion(_) => "deleting_projects",
+        }
+    }
+
     async fn process(
         &self,
         max_items: u32,
@@ -136,7 +148,9 @@ impl Queue {
                     outbox::claim_mail,
                     {
                         let runtime = runtime.clone();
+                        let metrics = self.metrics.clone();
                         move |claim| {
+                            let metrics = metrics.clone();
                             let runtime = runtime.clone();
                             async move {
                                 mail::deliver(
@@ -146,6 +160,7 @@ impl Queue {
                                     &runtime.registrations,
                                     &runtime.deployment,
                                     runtime.mail.as_ref(),
+                                    &metrics,
                                 )
                                 .await
                             }
@@ -163,7 +178,9 @@ impl Queue {
                     outbox::claim_webhook,
                     {
                         let runtime = runtime.clone();
+                        let metrics = self.metrics.clone();
                         move |claim| {
+                            let metrics = metrics.clone();
                             let runtime = runtime.clone();
                             async move {
                                 webhooks::deliver(
@@ -173,6 +190,7 @@ impl Queue {
                                     &runtime.registrations,
                                     &runtime.deployment,
                                     runtime.webhook.as_ref(),
+                                    &metrics,
                                 )
                                 .await
                             }
@@ -231,14 +249,31 @@ impl Queue {
                 break;
             }
             processed += 1;
+            self.metrics.items_processed(self.name(), 1);
         }
         Ok(processed)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ManualDrain {
+    Auth,
+    Control,
+}
+
+impl ManualDrain {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Auth => "manual_auth",
+            Self::Control => "manual_control",
+        }
     }
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct DrainService {
     wake: WorkerWake,
+    metrics: Metrics,
     manual: Arc<Mutex<()>>,
     mail: Option<Arc<Queue>>,
     webhook: Option<Arc<Queue>>,
@@ -247,22 +282,32 @@ pub(crate) struct DrainService {
 }
 
 impl DrainService {
-    pub(crate) fn new(runtime: Option<RuntimeQueues>, control: Option<ControlQueues>) -> Self {
+    pub(crate) fn new(
+        runtime: Option<RuntimeQueues>,
+        control: Option<ControlQueues>,
+        metrics: Metrics,
+    ) -> Self {
         let wake = WorkerWake::default();
         let runtime = runtime.map(Arc::new);
         let control = control.map(Arc::new);
         Self {
             mail: runtime
                 .as_ref()
-                .map(|q| Queue::new(QueueKind::Mail(q.clone()), &wake.mail)),
-            webhook: runtime.map(|q| Queue::new(QueueKind::Webhook(q), &wake.webhook)),
+                .map(|q| Queue::new(QueueKind::Mail(q.clone()), &wake.mail, &metrics)),
+            webhook: runtime.map(|q| Queue::new(QueueKind::Webhook(q), &wake.webhook, &metrics)),
             signing: control
                 .as_ref()
-                .map(|q| Queue::new(QueueKind::Signing(q.clone()), &wake.signing_keys)),
-            deletion: control.map(|q| Queue::new(QueueKind::Deletion(q), &wake.deleting_projects)),
+                .map(|q| Queue::new(QueueKind::Signing(q.clone()), &wake.signing_keys, &metrics)),
+            deletion: control
+                .map(|q| Queue::new(QueueKind::Deletion(q), &wake.deleting_projects, &metrics)),
             wake,
+            metrics,
             manual: Arc::new(Mutex::new(())),
         }
+    }
+
+    pub(crate) fn metrics(&self) -> &Metrics {
+        &self.metrics
     }
 
     pub(crate) fn wake(&self) -> WorkerWake {
@@ -272,6 +317,7 @@ impl DrainService {
     pub(crate) fn runtime_only(&self) -> Self {
         Self {
             wake: self.wake(),
+            metrics: self.metrics.clone(),
             manual: self.manual.clone(),
             mail: self.mail.clone(),
             webhook: self.webhook.clone(),
@@ -303,6 +349,7 @@ impl DrainService {
     pub(crate) async fn drain_once(
         &self,
         max_items: u32,
+        trigger: ManualDrain,
     ) -> Result<MaintenanceDrainReport, AppError> {
         if !(1..=1_000).contains(&max_items) {
             return Err(AppError::new(
@@ -319,7 +366,9 @@ impl DrainService {
         let service = self.clone();
         let result = tokio::spawn(async move {
             let _permit = permit;
-            Box::pin(service.drain(max_items, shutdown)).await
+            let result = Box::pin(service.drain(max_items, shutdown)).await;
+            service.metrics.drain_run(trigger.label(), result.is_ok());
+            result
         })
         .await;
         drop(keep_running);
@@ -469,9 +518,14 @@ async fn run_queue(
             .process(DEFAULT_MAX_ITEMS, shutdown.clone(), &wake, true)
             .await;
         if stopped(&shutdown) {
+            queue.metrics.drain_run("background", result.is_ok());
             break;
         }
-        let deadline = match (result, queue.next_due().await) {
+        let due = queue.next_due().await;
+        queue
+            .metrics
+            .drain_run("background", result.is_ok() && due.is_ok());
+        let deadline = match (result, due) {
             (Ok(processed), Ok(due)) => due.map(|due| deadline_for(due, processed == 0)),
             (Err(error), _) | (_, Err(error)) => {
                 error.log();
@@ -511,7 +565,7 @@ where
                 biased;
                 _ = shutdown.wait_for(|done| *done) => continue,
                 Some(result) = deliveries.join_next(), if !deliveries.is_empty() => {
-                    record_delivery(result, &mut processed, &mut error);
+                    record_delivery(queue, result, &mut processed, &mut error);
                     continue;
                 }
                 permit = queue.permits.clone().acquire_owned() => permit.expect("delivery semaphore is never closed"),
@@ -556,7 +610,7 @@ where
         };
         tokio::select! {
             biased;
-            Some(result) = deliveries.join_next() => record_delivery(result, &mut processed, &mut error),
+            Some(result) = deliveries.join_next() => record_delivery(queue, result, &mut processed, &mut error),
             () = queue.notify.notified(), if listen => (),
             () = wait_for_deadline(deadline) => (),
         }
@@ -565,12 +619,16 @@ where
 }
 
 fn record_delivery(
+    queue: &Queue,
     result: Result<Result<(), AppError>, tokio::task::JoinError>,
     processed: &mut u64,
     error: &mut Option<AppError>,
 ) {
     match result {
-        Ok(Ok(())) => *processed += 1,
+        Ok(Ok(())) => {
+            *processed += 1;
+            queue.metrics.items_processed(queue.name(), 1);
+        }
         Ok(Err(cause)) => {
             error.get_or_insert(cause);
         }

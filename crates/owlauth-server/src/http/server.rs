@@ -15,6 +15,7 @@ use super::{Plane, middleware::RequestContext};
 use crate::{
     error::{AppError, ErrorKind},
     service::server_api::{Page, PageQuery, ServerService},
+    telemetry::Metrics,
 };
 
 const USERS: &str = "/v1/projects/{project_id}/users";
@@ -41,13 +42,23 @@ async fn dispatch(
     path: MatchedPath,
     request: Request,
 ) -> Response {
-    let id = context.map_or_else(
-        || Uuid::new_v4().to_string(),
-        |Extension(context)| context.id,
+    let (id, metrics) = context.map_or_else(
+        || (Uuid::new_v4().to_string(), Metrics::default()),
+        |Extension(context)| (context.id, context.metrics),
     );
-    let result = serve(&service, &params, path.as_str(), request).await;
-    let mut response =
-        result.unwrap_or_else(|error| super::error::response(&error, Plane::Server, &id));
+    let result = serve(&service, &params, path.as_str(), request, &metrics).await;
+    if path.as_str() == INTROSPECT {
+        metrics.introspection(
+            result
+                .as_ref()
+                .map_err(|_| ())
+                .and_then(|(_, active)| active.ok_or(())),
+        );
+    }
+    let mut response = result.map_or_else(
+        |error| super::error::response(&error, Plane::Server, &id),
+        |(response, _)| response,
+    );
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),
@@ -60,20 +71,27 @@ async fn serve(
     params: &HashMap<String, String>,
     path: &str,
     request: Request,
-) -> Result<Response, AppError> {
+    metrics: &Metrics,
+) -> Result<(Response, Option<bool>), AppError> {
     let unauthorized = || AppError::new(ErrorKind::Unauthorized, "project server key");
-    let project = path_uuid(params, "project_id").map_err(|_| unauthorized())?;
-    let raw = authorization(request.headers())
-        .ok_or_else(unauthorized)?
-        .clone();
     let uri = request.uri().clone();
-    // Buffer before taking a database connection; validation errors are returned after admission.
-    let body = if request.method() == Method::POST {
-        Some(read_json(request).await)
-    } else {
-        None
-    };
-    let mut read = service.admit(project, credential(&raw)).await?;
+    let admission: Result<_, AppError> = async {
+        let project = path_uuid(params, "project_id").map_err(|_| unauthorized())?;
+        let raw = authorization(request.headers())
+            .ok_or_else(unauthorized)?
+            .clone();
+        // Buffer before taking a database connection; validation errors are returned after admission.
+        let body = if request.method() == Method::POST {
+            Some(read_json(request).await)
+        } else {
+            None
+        };
+        Ok((service.admit(project, credential(&raw)).await?, body))
+    }
+    .await;
+    metrics.server_api_auth(admission.is_ok());
+    let (mut read, body) = admission?;
+    let mut active = None;
     let response = async {
         Ok(match path {
             USERS => {
@@ -98,23 +116,22 @@ async fn serve(
             .into_response(),
             INTROSPECT => {
                 let input: IntrospectTokenRequest = decode(body.expect("POST route")?)?;
-                Json(
-                    service
-                        .introspect(
-                            &mut read,
-                            &input.token,
-                            input.expected_application_id.as_deref(),
-                        )
-                        .await?,
-                )
-                .into_response()
+                let result = service
+                    .introspect(
+                        &mut read,
+                        &input.token,
+                        input.expected_application_id.as_deref(),
+                    )
+                    .await?;
+                active = Some(result.active);
+                Json(result).into_response()
             }
             _ => return Err(AppError::new(ErrorKind::NotFound, "server route")),
         })
     }
     .await;
     service.finish_read(read).await?;
-    response
+    response.map(|response| (response, active))
 }
 
 pub(super) fn authorization(headers: &HeaderMap) -> Option<&HeaderValue> {
@@ -269,6 +286,7 @@ mod tests {
         let base = format!("/v1/projects/{p}");
         let users = format!("{base}/users");
         let secret = key.reveal();
+        let capture = crate::telemetry::tests::Capture::start().await;
         let app = crate::http::shell(
             super::full_router(ServerService {
                 pool: pool.clone(),
@@ -278,7 +296,8 @@ mod tests {
             }),
             false,
             TIMEOUT,
-        );
+        )
+        .layer(axum::Extension(capture.metrics()));
         let wrong = request(
             &app,
             Method::GET,
@@ -423,6 +442,48 @@ mod tests {
                 .0,
             401
         );
+        let snapshot = capture.finish().await;
+        assert_eq!(
+            snapshot.value(
+                "owlauth_token_introspections_total",
+                &[("outcome", "active")]
+            ),
+            Some(1.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_token_introspections_total",
+                &[("outcome", "inactive")]
+            ),
+            Some(2.0)
+        );
+        assert!(
+            snapshot
+                .value("owlauth_server_api_auth_total", &[("outcome", "rejected")])
+                .unwrap()
+                >= 2.0
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_http_requests_total",
+                &[
+                    ("plane", "server"),
+                    ("route", super::INTROSPECT),
+                    ("method", "POST"),
+                    ("status_class", "2xx")
+                ]
+            ),
+            Some(3.0)
+        );
+        assert_eq!(
+            snapshot.value(
+                "owlauth_http_request_duration_seconds_count",
+                &[("plane", "server"), ("route_group", "server_introspect")]
+            ),
+            Some(3.0)
+        );
+        assert!(!snapshot.has_label_fragment(&p.to_string()));
+        assert!(!snapshot.has_label_fragment(&session.to_string()));
     }
 
     fn sign(signer: &SigningKey, value: &Value) -> String {
