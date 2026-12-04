@@ -164,6 +164,7 @@ impl Runtime {
         };
         db::insert_email(&mut tx, intent.project_id, &smtp, new).await?;
         tx.commit().await?;
+        self.wake.mail();
         Ok(response)
     }
 

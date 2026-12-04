@@ -39,6 +39,23 @@ impl std::str::FromStr for ProcessMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkerMode {
+    Embedded,
+    OnDemand,
+}
+
+impl std::str::FromStr for WorkerMode {
+    type Err = ();
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "embedded" => Ok(Self::Embedded),
+            "on_demand" => Ok(Self::OnDemand),
+            _ => Err(()),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Config {
     pub mode: ProcessMode,
@@ -54,6 +71,9 @@ pub(crate) struct Config {
     pub custody_root_keys: VersionedKeyRing,
     pub server_key_digest_keys: VersionedKeyRing,
     pub control_api_key: Option<ControlApiKey>,
+    pub drain_api_key: Option<DrainApiKey>,
+    pub worker_mode: WorkerMode,
+    pub worker_idle_poll: Duration,
     pub request_timeout: Duration,
     pub egress_timeout: Duration,
     pub egress_ca_path: Option<PathBuf>,
@@ -113,6 +133,47 @@ impl ControlApiKey {
 
     pub(crate) fn matches(&self, bearer: &str) -> bool {
         secret_eq(self.0.as_bytes(), bearer.as_bytes())
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct DrainApiKey(Zeroizing<String>);
+
+impl fmt::Debug for DrainApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DrainApiKey([redacted])")
+    }
+}
+
+impl DrainApiKey {
+    fn parse(
+        value: String,
+        rings: [&VersionedKeyRing; 3],
+        control_key: Option<&ControlApiKey>,
+    ) -> Result<Self, ConfigError> {
+        const KEY: &str = "OWLAUTH_DRAIN_API_KEY";
+        let value = Zeroizing::new(value);
+        let problem = || {
+            invalid(
+                KEY,
+                "expected a distinct 32-byte base64url drain secret with prefix owl_drain_v1_",
+            )
+        };
+        let encoded = value.strip_prefix("owl_drain_v1_").ok_or_else(problem)?;
+        let secret = Zeroizing::new(URL_SAFE_NO_PAD.decode(encoded).map_err(|_| problem())?);
+        if secret.len() != 32
+            || rings.iter().any(|ring| ring.contains_secret(&secret))
+            || control_key.is_some_and(|key| {
+                secret_eq(key.0["owl_ctrl_v1_".len()..].as_bytes(), encoded.as_bytes())
+            })
+        {
+            return Err(problem());
+        }
+        Ok(Self(value))
+    }
+
+    pub(crate) fn matches(&self, candidate: &str) -> bool {
+        secret_eq(self.0.as_bytes(), candidate.as_bytes())
     }
 }
 
@@ -189,20 +250,20 @@ impl Config {
                 "trust domains must use distinct key material",
             ));
         }
-        let control_api_key = if mode.has_control() {
-            Some(ControlApiKey::parse(
-                required("OWLAUTH_CONTROL_API_KEY")?,
-                [
-                    &runtime_root_keys,
-                    &custody_root_keys,
-                    &server_key_digest_keys,
-                ],
-            )?)
-        } else {
-            None
-        };
+        let roots = [
+            &runtime_root_keys,
+            &custody_root_keys,
+            &server_key_digest_keys,
+        ];
+        let (control_api_key, drain_api_key) = maintenance_keys(mode, &required, &read, roots)?;
         Ok(Self {
             mode,
+            worker_mode: parse(
+                "OWLAUTH_WORKER_MODE",
+                &default("OWLAUTH_WORKER_MODE", "embedded"),
+            )?,
+            worker_idle_poll: worker_idle_poll(&read)?,
+            drain_api_key,
             control_mcp_enabled,
             allow_http_loopback_providers,
             auth_listen,
@@ -220,6 +281,33 @@ impl Config {
             egress_ca_path: read("OWLAUTH_EGRESS_CA_FILE").map(PathBuf::from),
         })
     }
+}
+
+fn maintenance_keys(
+    mode: ProcessMode,
+    required: &impl Fn(&'static str) -> Result<String, ConfigError>,
+    read: &impl Fn(&'static str) -> Option<String>,
+    roots: [&VersionedKeyRing; 3],
+) -> Result<(Option<ControlApiKey>, Option<DrainApiKey>), ConfigError> {
+    let control = mode
+        .has_control()
+        .then(|| ControlApiKey::parse(required("OWLAUTH_CONTROL_API_KEY")?, roots))
+        .transpose()?;
+    let drain = mode
+        .has_auth()
+        .then(|| read("OWLAUTH_DRAIN_API_KEY"))
+        .flatten()
+        .map(|value| DrainApiKey::parse(value, roots, control.as_ref()))
+        .transpose()?;
+    Ok((control, drain))
+}
+
+fn worker_idle_poll(
+    read: &impl Fn(&'static str) -> Option<String>,
+) -> Result<Duration, ConfigError> {
+    const KEY: &str = "OWLAUTH_WORKER_IDLE_POLL_SECONDS";
+    bounded(KEY, read(KEY).as_deref(), 60, 1, 3_600)
+        .map(|seconds| Duration::from_secs(u64::from(seconds)))
 }
 
 pub(crate) struct MaintenanceConfig {
@@ -264,6 +352,7 @@ fn pool_limits(read: &impl Fn(&'static str) -> Option<String>) -> Result<PoolLim
         acquire: duration("OWLAUTH_DB_ACQUIRE_TIMEOUT_MS", 3_000, 100, 60_000)?,
         lock: duration("OWLAUTH_DB_LOCK_TIMEOUT_MS", 1_000, 10, 60_000)?,
         statement: duration("OWLAUTH_DB_STATEMENT_TIMEOUT_MS", 5_000, 100, 60_000)?,
+        idle_connection: duration("OWLAUTH_DB_IDLE_TIMEOUT_MS", 60_000, 1_000, 3_600_000)?,
         idle_transaction: duration(
             "OWLAUTH_DB_IDLE_TRANSACTION_TIMEOUT_MS",
             10_000,
@@ -508,6 +597,81 @@ mod tests {
         ] {
             assert!(!debug.contains(secret));
         }
+    }
+
+    #[test]
+    fn worker_mode_and_timeouts_are_bounded() {
+        let defaults = input();
+        let config = Config::load(|key| defaults.get(key).cloned()).unwrap();
+        assert_eq!(config.worker_mode, WorkerMode::Embedded);
+        assert_eq!(config.worker_idle_poll, Duration::from_mins(1));
+        assert_eq!(config.pg.limits.idle_connection, Duration::from_mins(1));
+        assert!(config.drain_api_key.is_none());
+
+        let mut vars = defaults.clone();
+        vars.insert("OWLAUTH_WORKER_MODE", "on_demand".into());
+        vars.insert("OWLAUTH_WORKER_IDLE_POLL_SECONDS", "3600".into());
+        vars.insert("OWLAUTH_DB_IDLE_TIMEOUT_MS", "1000".into());
+        let config = Config::load(|key| vars.get(key).cloned()).unwrap();
+        assert_eq!(config.worker_mode, WorkerMode::OnDemand);
+        assert_eq!(config.worker_idle_poll, Duration::from_hours(1));
+        assert_eq!(config.pg.limits.idle_connection, Duration::from_secs(1));
+        for (name, value) in [
+            ("OWLAUTH_WORKER_MODE", "poll"),
+            ("OWLAUTH_WORKER_IDLE_POLL_SECONDS", "0"),
+            ("OWLAUTH_WORKER_IDLE_POLL_SECONDS", "3601"),
+            ("OWLAUTH_DB_IDLE_TIMEOUT_MS", "999"),
+            ("OWLAUTH_DB_IDLE_TIMEOUT_MS", "3600001"),
+        ] {
+            let mut vars = defaults.clone();
+            vars.insert(name, value.into());
+            assert_eq!(
+                Config::load(|key| vars.get(key).cloned()).unwrap_err().key,
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn drain_key_is_distinct_redacted_and_loaded_only_for_auth() {
+        let key = |byte| format!("owl_drain_v1_{}", URL_SAFE_NO_PAD.encode([byte; 32]));
+        let mut vars = input();
+        let drain = key(5);
+        vars.insert("OWLAUTH_DRAIN_API_KEY", drain.clone());
+        let config = Config::load(|key| vars.get(key).cloned()).unwrap();
+        assert!(!format!("{config:?}").contains(&drain));
+        let parsed = config.drain_api_key.unwrap();
+        assert!(parsed.matches(&drain));
+        assert!(!parsed.matches(&key(7)));
+        for reused in [1, 2, 3, 4] {
+            vars.insert("OWLAUTH_DRAIN_API_KEY", key(reused));
+            let error = Config::load(|key| vars.get(key).cloned()).unwrap_err();
+            assert_eq!(error.key, "OWLAUTH_DRAIN_API_KEY");
+        }
+        for invalid in [
+            "bad".into(),
+            format!("{drain}="),
+            "owl_drain_v1_aaaa".into(),
+        ] {
+            vars.insert("OWLAUTH_DRAIN_API_KEY", invalid);
+            assert!(Config::load(|key| vars.get(key).cloned()).is_err());
+        }
+        vars.insert("OWLAUTH_MODE", "control".into());
+        let config = Config::load(|key| {
+            assert_ne!(key, "OWLAUTH_DRAIN_API_KEY");
+            vars.get(key).cloned()
+        })
+        .unwrap();
+        assert!(config.drain_api_key.is_none());
+        vars.insert("OWLAUTH_MODE", "auth".into());
+        vars.insert("OWLAUTH_DRAIN_API_KEY", drain);
+        let config = Config::load(|key| {
+            assert_ne!(key, "OWLAUTH_CONTROL_API_KEY");
+            vars.get(key).cloned()
+        })
+        .unwrap();
+        assert!(config.drain_api_key.is_some());
+        assert!(config.control_api_key.is_none());
     }
 
     #[test]

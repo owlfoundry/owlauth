@@ -55,6 +55,7 @@ pub(crate) fn full_router(
             "users",
             "identity_mutation",
             "webhooks",
+            "maintenance",
         ]
         .map(str::to_owned),
     );
@@ -378,7 +379,10 @@ async fn invoke(
         || matches!(op.id.as_str(), "lookupUserByEmail" | "preflightProvider");
     let idempotency = idempotency
         .filter(|_| {
-            !read_only && op.method == Method::POST && !op.id.starts_with("test")
+            !read_only
+                && op.method == Method::POST
+                && !op.id.starts_with("test")
+                && !matches!(op.id.as_str(), "drainMaintenance" | "pruneMaintenance")
                 || op.id == "testWebhookEndpoint"
         })
         .map(str::to_owned);
@@ -534,6 +538,7 @@ pub(super) mod tests {
             lock: Duration::from_millis(300),
             statement: TIMEOUT,
             idle_transaction: TIMEOUT,
+            idle_connection: Duration::from_mins(1),
         };
         migrate(&options, limits, MigrationMode::Auto)
             .await
@@ -570,6 +575,8 @@ pub(super) mod tests {
         (
             ControlService {
                 pool,
+                wake: crate::workers::WorkerWake::default(),
+                drain: crate::workers::DrainService::default(),
                 registrations: Arc::new(registry),
                 deployment_id: config.deployment_id,
                 auth_url: config.auth_url,

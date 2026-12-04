@@ -19,14 +19,14 @@ use crate::{
     maintenance::{self, PruneOptions, PruneReport},
     providers::{
         Clock, MailTransport, SystemClock, UpstreamProviderClient, egress::EgressGuard,
-        oidc::UpstreamRouter, smtp::SmtpTransport,
+        oidc::UpstreamRouter, smtp::SmtpTransport, webhook_http::WebhookHttpTransport,
     },
     service::{
         auth::Runtime,
         control::ControlService,
         server_api::{EmailData, ServerService},
     },
-    workers::{self, WorkerConfig},
+    workers::{ControlQueues, DrainService, RuntimeQueues},
 };
 
 pub(crate) async fn run(
@@ -62,8 +62,21 @@ pub(crate) async fn run(
         Arc::new(UpstreamRouter::new(egress.clone(), clock.clone()));
     let mail: Arc<dyn MailTransport> =
         Arc::new(SmtpTransport::new(egress.clone(), config.egress_timeout));
-    let runtime_worker_pool = pools.runtime.clone();
-    let control_worker_pool = pools.control.clone();
+    let drain = DrainService::new(
+        pools.runtime.as_ref().map(|pool| RuntimeQueues {
+            pool: pool.clone(),
+            keys: config.runtime_root_keys.clone(),
+            registrations: registrations.clone(),
+            deployment: config.deployment_id.clone(),
+            mail: mail.clone(),
+            webhook: Arc::new(WebhookHttpTransport::new(egress)),
+        }),
+        pools.control.as_ref().map(|pool| ControlQueues {
+            pool: pool.clone(),
+            registrations: registrations.clone(),
+            deployment: config.deployment_id.clone(),
+        }),
+    );
     let auth = bind_auth(
         &config,
         pools.runtime,
@@ -71,14 +84,16 @@ pub(crate) async fn run(
         clock,
         upstream.clone(),
         registrations.clone(),
+        drain.runtime_only(),
     )
     .await?;
     let control = bind_control(
         &config,
         pools.control,
-        registrations.clone(),
+        registrations,
         upstream,
         mail,
+        drain.clone(),
     )
     .await?;
 
@@ -88,18 +103,7 @@ pub(crate) async fn run(
         shutdown().await;
         let _ = signal_tx.send(true);
     });
-    let worker_handles = workers::spawn(
-        WorkerConfig {
-            runtime: runtime_worker_pool,
-            control: control_worker_pool,
-            deployment: config.deployment_id.clone(),
-            runtime_root_keys: config.runtime_root_keys.clone(),
-            registrations,
-            egress,
-            egress_timeout: config.egress_timeout,
-        },
-        shutdown_rx.clone(),
-    );
+    let worker_handles = drain.spawn(config.worker_mode, config.worker_idle_poll, &shutdown_rx);
     tracing::info!(
         mode = ?config.mode,
         auth_url = %config.auth_url,
@@ -118,6 +122,7 @@ pub(crate) async fn run(
             tracing::error!(?error, "background worker terminated unexpectedly");
         }
     }
+    drain.wait_for_manual_drain().await;
     served?;
     Ok(())
 }
@@ -145,6 +150,7 @@ async fn bind_auth(
     clock: Arc<dyn Clock>,
     upstream: Arc<dyn UpstreamProviderClient>,
     custody: Arc<ProviderRegistrations>,
+    drain: DrainService,
 ) -> Result<Option<(TcpListener, Router)>, AppError> {
     let (Some(runtime_pool), Some(server_pool)) = (runtime, server) else {
         return Ok(None);
@@ -152,6 +158,7 @@ async fn bind_auth(
     let listener = bind(config.auth_listen).await?;
     let runtime = Runtime {
         pool: runtime_pool,
+        wake: drain.wake(),
         keys: config.runtime_root_keys.clone(),
         clock,
         upstream,
@@ -167,7 +174,12 @@ async fn bind_auth(
     };
     Ok(Some((
         listener,
-        http::runtime::full_router(runtime, server, config.request_timeout),
+        http::runtime::full_router(
+            runtime,
+            server,
+            config.request_timeout,
+            config.drain_api_key.clone().map(|key| (key, drain)),
+        ),
     )))
 }
 
@@ -177,6 +189,7 @@ async fn bind_control(
     registrations: Arc<ProviderRegistrations>,
     upstream: Arc<dyn UpstreamProviderClient>,
     mail: Arc<dyn MailTransport>,
+    drain: DrainService,
 ) -> Result<Option<(TcpListener, Router)>, AppError> {
     let (Some(control_pool), Some(key)) = (control, config.control_api_key.clone()) else {
         return Ok(None);
@@ -197,6 +210,8 @@ async fn bind_control(
     };
     let service = ControlService {
         pool: control_pool,
+        wake: drain.wake(),
+        drain,
         registrations,
         deployment_id: config.deployment_id.clone(),
         auth_url: config.auth_url.clone(),
@@ -295,7 +310,10 @@ fn provider_error(cause: ProviderCompositionError) -> AppError {
 mod tests {
     use std::{
         collections::HashMap,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
         time::Duration,
     };
 
@@ -549,10 +567,9 @@ mod tests {
         server_auth: String,
     }
 
-    fn build_e2e_context(pool: PgPool) -> E2eContext {
-        let operator = format!("owl_ctrl_v1_{}", URL_SAFE_NO_PAD.encode([4; 32]));
-        let env: HashMap<String, String> = HashMap::from([
-            ("OWLAUTH_MODE".into(), "all".into()),
+    fn e2e_env(mode: &str, operator: &str) -> HashMap<String, String> {
+        HashMap::from([
+            ("OWLAUTH_MODE".into(), mode.into()),
             ("OWLAUTH_AUTH_URL".into(), "https://auth.example".into()),
             (
                 "OWLAUTH_CONTROL_URL".into(),
@@ -575,15 +592,29 @@ mod tests {
                 "OWLAUTH_SERVER_KEY_DIGEST_KEYS".into(),
                 format!("1:{}", URL_SAFE_NO_PAD.encode([3; 32])),
             ),
-            ("OWLAUTH_CONTROL_API_KEY".into(), operator.clone()),
-        ]);
+            ("OWLAUTH_CONTROL_API_KEY".into(), operator.to_owned()),
+        ])
+    }
+
+    fn operator_key() -> String {
+        format!("owl_ctrl_v1_{}", URL_SAFE_NO_PAD.encode([4; 32]))
+    }
+
+    fn build_e2e_context(pool: PgPool) -> E2eContext {
+        let operator = operator_key();
+        let env = e2e_env("all", &operator);
         let config = Config::load(|key| env.get(key).cloned()).unwrap();
         let registrations = Arc::new(bundled(&config).unwrap());
         registrations.validate_for_mode(config.mode).unwrap();
+        let drain = DrainService::new(
+            Some(runtime_queues(&config, &pool, &registrations)),
+            Some(control_queues(&config, &pool, &registrations)),
+        );
         let upstream: Arc<dyn UpstreamProviderClient> = Arc::new(E2eUpstream);
         let auth = http::runtime::full_router(
             Runtime {
                 pool: pool.clone(),
+                wake: drain.wake(),
                 keys: config.runtime_root_keys.clone(),
                 clock: Arc::new(SystemClock),
                 upstream: upstream.clone(),
@@ -598,10 +629,13 @@ mod tests {
                 auth_url: config.auth_url.clone(),
             },
             Duration::from_secs(5),
+            None,
         );
         let control = http::control::full_router(
             ControlService {
                 pool: pool.clone(),
+                wake: drain.wake(),
+                drain,
                 registrations: registrations.clone(),
                 deployment_id: config.deployment_id.clone(),
                 auth_url: config.auth_url.clone(),
@@ -633,6 +667,332 @@ mod tests {
             registrations,
             deployment: config.deployment_id,
         }
+    }
+
+    struct RetryWebhook(AtomicBool);
+
+    #[async_trait]
+    impl WebhookTransport for RetryWebhook {
+        async fn deliver(
+            &self,
+            _: Url,
+            _: HeaderMap,
+            _: Vec<u8>,
+            _: &EgressPolicy,
+        ) -> Result<WebhookOutcome, AppError> {
+            std::future::ready(Ok(if self.0.swap(false, Ordering::Relaxed) {
+                WebhookOutcome::Transient(Some(503))
+            } else {
+                WebhookOutcome::Delivered(200)
+            }))
+            .await
+        }
+    }
+
+    fn runtime_queues(
+        config: &Config,
+        pool: &PgPool,
+        registrations: &Arc<ProviderRegistrations>,
+    ) -> RuntimeQueues {
+        RuntimeQueues {
+            pool: pool.clone(),
+            keys: config.runtime_root_keys.clone(),
+            registrations: registrations.clone(),
+            deployment: config.deployment_id.clone(),
+            mail: Arc::new(E2eMail),
+            webhook: Arc::new(RetryWebhook(AtomicBool::new(true))),
+        }
+    }
+
+    fn control_queues(
+        config: &Config,
+        pool: &PgPool,
+        registrations: &Arc<ProviderRegistrations>,
+    ) -> ControlQueues {
+        ControlQueues {
+            pool: pool.clone(),
+            registrations: registrations.clone(),
+            deployment: config.deployment_id.clone(),
+        }
+    }
+
+    #[tokio::test]
+    async fn all_control_drain_counts_due_attempts_and_reports_webhook_retry() {
+        use crate::{db::outbox::tests::smtp, workers::tests::enqueue};
+        use owlauth_types::control::MaintenanceDrainReport;
+        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+        let Some((_container, pool)) = outbox::tests::postgres().await else {
+            return;
+        };
+        let ctx = build_e2e_context(pool);
+        let app = provision_project(&ctx).await;
+        let project = Uuid::parse_str(&app.project_id).unwrap();
+        let relay = smtp(&ctx.pool, project).await;
+        for _ in 0..2 {
+            enqueue(
+                &ctx.pool,
+                &ctx.runtime_keys,
+                project,
+                relay,
+                "inbox@example.com",
+            )
+            .await;
+        }
+        let ctrl = [("authorization", ctx.ctrl_auth.as_str())];
+        let webhook = format!(
+            "/v1/projects/{project}/applications/{}/webhook-endpoints",
+            app.app_id
+        );
+        let (status, _, created) = call(&ctx.control, Method::POST, &webhook, &ctrl,
+            Some(json!({"url": "https://webhook.example/hook", "event_types": ["user.projection.created"]}))).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let endpoint = created["endpoint"]["id"].as_str().unwrap();
+        let (status, _, tested) = call(
+            &ctx.control,
+            Method::POST,
+            &format!("{webhook}/{endpoint}/test"),
+            &ctrl,
+            Some(json!({"expected_revision": 1})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{tested}");
+
+        let drain = "/v1/maintenance/drain";
+        let (status, _, body) = call(
+            &ctx.control,
+            Method::POST,
+            drain,
+            &ctrl,
+            Some(json!({"max_items": 1001})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, _, body) = call(
+            &ctx.control,
+            Method::POST,
+            drain,
+            &ctrl,
+            Some(json!({"max_items": 1})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let first: MaintenanceDrainReport = serde_json::from_value(body).unwrap();
+        assert_eq!((first.mail_processed, first.webhooks_processed), (1, 1));
+        assert_eq!(
+            (
+                first.signing_key_operations_processed,
+                first.deleting_projects_processed
+            ),
+            (0, 0)
+        );
+        assert!(first.next_due_at.is_some());
+
+        let (status, _, body) =
+            call(&ctx.control, Method::POST, drain, &ctrl, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let retry: MaintenanceDrainReport = serde_json::from_value(body).unwrap();
+        assert_eq!((retry.mail_processed, retry.webhooks_processed), (1, 0));
+        let due = OffsetDateTime::parse(retry.next_due_at.as_deref().unwrap(), &Rfc3339).unwrap();
+        let stored: OffsetDateTime = sqlx::query_scalar(
+            "SELECT next_attempt_at FROM webhook_deliveries WHERE status = 'pending'",
+        )
+        .fetch_one(&ctx.pool)
+        .await
+        .unwrap();
+        assert_eq!(due, stored);
+        assert!(due > OffsetDateTime::now_utc());
+
+        sqlx::query(
+            "UPDATE webhook_deliveries SET next_attempt_at = now() WHERE status = 'pending'",
+        )
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+        let (status, _, body) =
+            call(&ctx.control, Method::POST, drain, &ctrl, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let done: MaintenanceDrainReport = serde_json::from_value(body).unwrap();
+        assert_eq!(
+            (
+                done.mail_processed,
+                done.webhooks_processed,
+                done.next_due_at
+            ),
+            (0, 1, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn control_prune_reports_expired_rows_and_checks_batch_size() {
+        use owlauth_types::control::MaintenancePruneReport;
+        let Some((_container, pool)) = outbox::tests::postgres().await else {
+            return;
+        };
+        let ctx = build_e2e_context(pool);
+        sqlx::query("INSERT INTO control_idempotency_records (id,operation,idempotency_key,request_fingerprint,fingerprint_version,response_status,expires_at)
+            VALUES ($1,'fixture','old',decode(repeat('aa',32),'hex'),1,200,now()-interval '1 hour'),
+                   ($2,'fixture','live',decode(repeat('aa',32),'hex'),1,200,now()+interval '1 hour')")
+            .bind(Uuid::new_v4()).bind(Uuid::new_v4()).execute(&ctx.pool).await.unwrap();
+        let path = "/v1/maintenance/prune";
+        let headers = [("authorization", ctx.ctrl_auth.as_str())];
+        for batch in [0, 10_001] {
+            let (status, _, body) = call(
+                &ctx.control,
+                Method::POST,
+                path,
+                &headers,
+                Some(json!({"batch_size": batch})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        }
+        let (status, _, body) =
+            call(&ctx.control, Method::POST, path, &headers, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let report: MaintenancePruneReport = serde_json::from_value(body).unwrap();
+        assert_eq!(report.control_idempotency_records, 1);
+        let left: String =
+            sqlx::query_scalar("SELECT idempotency_key FROM control_idempotency_records")
+                .fetch_one(&ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(left, "live");
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the same persisted job demonstrates both sides of the split boundary"
+    )]
+    async fn split_maintenance_routes_use_separate_authority_and_queues() {
+        use crate::{
+            db::outbox::tests::{project, smtp},
+            workers::tests::enqueue,
+        };
+        use owlauth_types::control::MaintenanceDrainReport;
+
+        let Some((_container, pool)) = outbox::tests::postgres().await else {
+            return;
+        };
+        let operator = operator_key();
+        let internal = format!("owl_drain_v1_{}", URL_SAFE_NO_PAD.encode([5; 32]));
+        let mut auth_env = e2e_env("auth", &operator);
+        auth_env.remove("OWLAUTH_CONTROL_API_KEY");
+        auth_env.insert("OWLAUTH_AUTH_LISTEN".into(), "127.0.0.1:0".into());
+        let off = Config::load(|key| auth_env.get(key).cloned()).unwrap();
+        auth_env.insert("OWLAUTH_DRAIN_API_KEY".into(), internal.clone());
+        let auth = Config::load(|key| auth_env.get(key).cloned()).unwrap();
+        let mut control_env = e2e_env("control", &operator);
+        control_env.insert("OWLAUTH_CONTROL_LISTEN".into(), "127.0.0.1:0".into());
+        let control = Config::load(|key| control_env.get(key).cloned()).unwrap();
+        let auth_providers = Arc::new(bundled(&auth).unwrap());
+        let ctrl_providers = Arc::new(bundled(&control).unwrap());
+        let auth_drain =
+            DrainService::new(Some(runtime_queues(&auth, &pool, &auth_providers)), None);
+        let ctrl_drain =
+            DrainService::new(None, Some(control_queues(&control, &pool, &ctrl_providers)));
+        let auth_router = async |config: &Config| {
+            bind_auth(
+                config,
+                Some(pool.clone()),
+                Some(pool.clone()),
+                Arc::new(SystemClock),
+                Arc::new(E2eUpstream),
+                auth_providers.clone(),
+                auth_drain.clone(),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+        };
+        let control_router = bind_control(
+            &control,
+            Some(pool.clone()),
+            ctrl_providers,
+            Arc::new(E2eUpstream),
+            Arc::new(E2eMail),
+            ctrl_drain,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .1;
+        let disabled = auth_router(&off).await;
+        let enabled = auth_router(&auth).await;
+        let path = "/internal/maintenance/drain";
+        let runtime_openapi = owlauth_types::runtime::openapi();
+        assert!(!runtime_openapi.paths.paths.contains_key(path));
+        let auth_header = format!("Bearer {internal}");
+        let ctrl_header = format!("Bearer {operator}");
+        let correct = [("authorization", auth_header.as_str())];
+        let wrong = [("authorization", ctrl_header.as_str())];
+        let (status, _, _) = call(&disabled, Method::POST, path, &correct, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        for headers in [&wrong[..], &[]] {
+            let (status, _, _) = call(&enabled, Method::POST, path, headers, Some(json!({}))).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let active = project(&pool).await;
+        let relay = smtp(&pool, active).await;
+        let mail = enqueue(
+            &pool,
+            &auth.runtime_root_keys,
+            active,
+            relay,
+            "inbox@example.com",
+        )
+        .await;
+        let deleting = project(&pool).await;
+        sqlx::query(
+            "UPDATE projects SET status = 'deleting', deletion_requested_at = now() WHERE id = $1",
+        )
+        .bind(deleting)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (status, _, body) = call(
+            &control_router,
+            Method::POST,
+            "/v1/maintenance/drain",
+            &wrong,
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let report: MaintenanceDrainReport = serde_json::from_value(body).unwrap();
+        assert_eq!(
+            (
+                report.mail_processed,
+                report.webhooks_processed,
+                report.deleting_projects_processed,
+                report.next_due_at
+            ),
+            (0, 0, 1, None)
+        );
+        let state: String =
+            sqlx::query_scalar("SELECT status FROM mail_jobs WHERE project_id = $1 AND id = $2")
+                .bind(active)
+                .bind(mail)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(state, "pending");
+        let (status, _, body) = call(&enabled, Method::POST, path, &correct, Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let report: MaintenanceDrainReport = serde_json::from_value(body).unwrap();
+        assert_eq!(
+            (
+                report.mail_processed,
+                report.webhooks_processed,
+                report.signing_key_operations_processed,
+                report.deleting_projects_processed,
+                report.next_due_at
+            ),
+            (1, 0, 0, 0, None)
+        );
     }
 
     async fn provision_project(ctx: &E2eContext) -> Provisioned {

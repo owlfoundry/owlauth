@@ -43,6 +43,16 @@ fn every_authenticated_v1_operation_is_registered_exactly_once() {
     assert_eq!(wired, documented);
 }
 
+fn expects_idempotency_key(method: &Method, operation_id: &Value) -> bool {
+    *method != Method::GET
+        && !matches!(
+            operation_id.as_str(),
+            Some(
+                "lookupUserByEmail" | "preflightProvider" | "drainMaintenance" | "pruneMaintenance"
+            )
+        )
+}
+
 #[test]
 fn every_command_round_trips_its_control_contract_over_http() {
     let api = openapi();
@@ -100,11 +110,7 @@ fn every_command_round_trips_its_control_contract_over_http() {
                 _ => panic!("unexpected parameter: {parameter}"),
             }
         }
-        let mutation = op.method != Method::GET
-            && !matches!(
-                doc["operationId"].as_str(),
-                Some("lookupUserByEmail" | "preflightProvider")
-            );
+        let mutation = expects_idempotency_key(&op.method, &doc["operationId"]);
         if mutation {
             flag(&mut argv, "idempotency-key", "retry:1");
         }

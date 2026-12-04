@@ -103,6 +103,12 @@ macro_rules! read_field {
     ($name:ident, OptionalSeconds, $args:ident) => {
         field::<u32>($args, stringify!($name))
     };
+    ($name:ident, MaxItems, $args:ident) => {
+        field::<u32>($args, stringify!($name))
+    };
+    ($name:ident, BatchSize, $args:ident) => {
+        field::<u32>($args, stringify!($name))
+    };
     ($name:ident, Port, $args:ident) => {
         field::<u16>($args, stringify!($name)).expect("required port")
     };
@@ -206,6 +212,11 @@ operations! {
         } => CreatedIdentityMutationIntent;
     "identity-mutation get" GET "/v1/projects/{project_id}/identity-mutation-intents/{intent_id}" 200 None false: - => IdentityMutationIntent;
     "identity-mutation list" GET "/v1/projects/{project_id}/identity-mutation-intents" 200 UserPage false: - => IdentityMutationIntents;
+
+    "maintenance drain" POST "/v1/maintenance/drain"
+        200 None false: DrainMaintenance { max_items: MaxItems } => MaintenanceDrainReport;
+    "maintenance prune" POST "/v1/maintenance/prune"
+        200 None false: PruneMaintenance { batch_size: BatchSize } => MaintenancePruneReport;
 
     "project create" POST "/v1/projects" 201 None false: CreateProject { name: Text, belongs_to: OptionalText } => Project;
     "project delete" DELETE "/v1/projects/{project_id}" 202 None true: RevisionRequest { expected_revision: Revision } => Project;
@@ -442,7 +453,7 @@ impl Operation {
                 }
             }
         }
-        if self.mutates() {
+        if self.accepts_idempotency_key() {
             cmd = cmd.arg(
                 Arg::new("idempotency-key")
                     .long("idempotency-key")
@@ -470,8 +481,12 @@ impl Operation {
             .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
     }
 
-    fn mutates(&self) -> bool {
-        self.method != Method::GET && !matches!(self.command, "provider preflight" | "user lookup")
+    fn accepts_idempotency_key(&self) -> bool {
+        self.method != Method::GET
+            && !matches!(
+                self.command,
+                "provider preflight" | "user lookup" | "maintenance drain" | "maintenance prune"
+            )
     }
 
     fn path_for(&self, args: &ArgMatches) -> Vec<String> {
@@ -524,7 +539,7 @@ impl Operation {
                 query.push(("user_id", user_id.to_string()));
             }
         }
-        let key = if self.mutates() {
+        let key = if self.accepts_idempotency_key() {
             text(args, "idempotency-key")
         } else {
             None
@@ -572,6 +587,8 @@ enum Field {
     NoRevision,
     Seconds,
     OptionalSeconds,
+    MaxItems,
+    BatchSize,
     Port,
     Bool,
     ProviderKind,
@@ -616,6 +633,8 @@ fn argument(cmd: Command, name: &'static str, kind: Field) -> Command {
         Field::Seconds | Field::OptionalSeconds => arg
             .value_parser(value_parser!(u32))
             .required(matches!(kind, Field::Seconds)),
+        Field::MaxItems => arg.value_parser(value_parser!(u32).range(1..=1_000)),
+        Field::BatchSize => arg.value_parser(value_parser!(u32).range(1..=10_000)),
         Field::Port => arg
             .value_parser(value_parser!(u16).range(1..))
             .required(true),

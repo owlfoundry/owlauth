@@ -11,12 +11,12 @@ use owlauth_key_provider::{
 };
 use owlauth_types::control::{
     ApplicationConfigurationUpdate, CreateApplication, CreateIdentityMutationIntent, CreateProject,
-    CreateProvider, CreateServerKey, CreateWebhookEndpoint, EgressMode, EmailAssignmentUpdate,
-    EmailPolicyUpdate, LookupUserByEmail, MutationKind, ProjectPolicyUpdate, ProviderEgressPolicy,
-    ProviderEgressPolicyUpdate, ProviderKind, ProviderPreflight, ReplaceProviderSecret,
-    RevisionRequest, RotateSigningKey, RotateWebhookSecret, SmtpConfigUpdate, SmtpConfiguration,
-    SmtpStatus, SmtpTlsMode, TestSmtpConfiguration, UpdateApplication, UpdateProject,
-    UpdateProvider, UpdateWebhookEndpoint,
+    CreateProvider, CreateServerKey, CreateWebhookEndpoint, DrainMaintenance, EgressMode,
+    EmailAssignmentUpdate, EmailPolicyUpdate, LookupUserByEmail, MutationKind, ProjectPolicyUpdate,
+    ProviderEgressPolicy, ProviderEgressPolicyUpdate, ProviderKind, ProviderPreflight,
+    PruneMaintenance, ReplaceProviderSecret, RevisionRequest, RotateSigningKey,
+    RotateWebhookSecret, SmtpConfigUpdate, SmtpConfiguration, SmtpStatus, SmtpTlsMode,
+    TestSmtpConfiguration, UpdateApplication, UpdateProject, UpdateProvider, UpdateWebhookEndpoint,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -42,6 +42,8 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct ControlService {
+    pub wake: crate::workers::WorkerWake,
+    pub drain: crate::workers::DrainService,
     pub pool: PgPool,
     pub registrations: Arc<ProviderRegistrations>,
     pub deployment_id: DeploymentId,
@@ -109,6 +111,26 @@ impl ControlService {
             .get("project_id")
             .map(|_| call.id("project_id"))
             .transpose()?;
+        match call.operation.as_str() {
+            "drainMaintenance" => {
+                let input: DrainMaintenance = call.input()?;
+                let report = self
+                    .drain
+                    .drain_once(input.max_items.unwrap_or(crate::workers::DEFAULT_MAX_ITEMS))
+                    .await?;
+                return Ok((call.status, json!(report)));
+            }
+            "pruneMaintenance" => {
+                let input: PruneMaintenance = call.input()?;
+                let mut options = crate::maintenance::PruneOptions::default();
+                if let Some(batch_size) = input.batch_size {
+                    options.batch_size = batch_size;
+                }
+                let report = crate::maintenance::prune(&self.pool, options).await?;
+                return Ok((call.status, json!(report)));
+            }
+            _ => (),
+        }
         if call.operation == "preflightProvider" {
             let project = project.ok_or_else(|| invalid("project"))?;
             let input: ProviderPreflight = call.input()?;
@@ -179,6 +201,7 @@ impl ControlService {
                 prior.response_body.unwrap_or(Value::Null),
             ));
         }
+        let mut signing_enqueued = false;
         let body = if matches!(
             call.operation.as_str(),
             "createIdentityMutationIntent"
@@ -204,7 +227,12 @@ impl ControlService {
         } else {
             match prepared? {
                 Prepared::None => self.mutate(&mut tx, &call, project).await?,
-                material => self.persist_prepared(&mut tx, project, material).await?,
+                material => {
+                    signing_enqueued = matches!(&material,
+                        Prepared::CreateProject { signing, .. } | Prepared::RotateSigning(signing)
+                        if signing.key.is_none());
+                    self.persist_prepared(&mut tx, project, material).await?
+                }
             }
         };
         let resource = resource_id(&body).or_else(|| {
@@ -262,6 +290,16 @@ impl ControlService {
             .await?;
         }
         tx.commit().await?;
+        match call.operation.as_str() {
+            "testWebhookEndpoint"
+            | "replayWebhookDelivery"
+            | "disableUser"
+            | "enableUser"
+            | "confirmIdentityMutationIntent" => self.wake.webhook(),
+            "createProject" | "rotateSigningKey" if signing_enqueued => self.wake.signing_keys(),
+            "deleteProject" => self.wake.deleting_projects(),
+            _ => (),
+        }
         Ok((call.status, body))
     }
 

@@ -53,12 +53,25 @@ echo "OWLAUTH_CONTROL_API_KEY=owl_ctrl_v1_$(key)"
 
 Each key ring accepts comma-separated `version:base64url` entries with the active writer first. To rotate a ring, deploy the new key as a reader first, promote it to first position on the next rollout, and retain older versions while stored records still reference them. Store all secrets in a secret manager and back up both PostgreSQL and matching key rings together.
 
-## Scheduled maintenance pruning
+## Workers and scheduled maintenance
 
-Run bounded pruning on a schedule using a database role with `DELETE` privileges on expired rows:
+`OWLAUTH_WORKER_MODE=embedded` (default) drains queues at startup, after local writes, and when retries come due. Empty queues fall back to a poll every `OWLAUTH_WORKER_IDLE_POLL_SECONDS` (default 60, range 1–3,600). Software-only signing custody does not need an idle signing queue poll. Serving pools can shrink to zero idle connections after `OWLAUTH_DB_IDLE_TIMEOUT_MS` (default 60,000 ms, range 1,000–3,600,000 ms).
+
+Set `OWLAUTH_WORKER_MODE=on_demand` for deployments that scale to zero. Workers react to local queue writes and time retries they discover while running, but do not scan queues at startup or poll empty queues. Schedule an external alarm or periodic drain to recover overdue work after restarts or scale-down. Use inexpensive `/health` probes where the platform permits; `/ready` checks PostgreSQL and can keep a serverless database active if called frequently.
+
+| Deployment | Drain requests |
+| --- | --- |
+| `all` | `POST /v1/maintenance/drain` on Control drains mail, webhooks, signing operations, and project deletion. |
+| Split `auth` and `control` | Call Control for signing operations and project deletion, and `POST /internal/maintenance/drain` on Auth for mail and webhooks. In `on_demand`, trigger Auth's endpoint for webhooks enqueued by Control or let the scheduled Auth drain pick them up. |
+
+Control uses the operator bearer. The Auth route is mounted only when `OWLAUTH_DRAIN_API_KEY` is set to `owl_drain_v1_` followed by a distinct unpadded base64url 32-byte secret. Send it as the Auth route's bearer, restrict this route to scheduler ingress, and keep it out of browser configuration. Never provision the Control operator bearer in the split Auth process.
+
+Send `{}` for the default of 100 items per queue, or set `max_items` (1–1,000). The report gives per-queue counts and `next_due_at`, an RFC 3339 UTC timestamp or `null`. Use the timestamp to schedule another drain; a past timestamp can indicate a remaining batch. Keep periodic recovery even when an alarm scheduler can use the timestamp. If a drain exceeds the request timeout, OwlAuth stops claiming more work and finishes the items already claimed. Retry the request; use a smaller batch when drains regularly exceed the timeout.
+
+Schedule `POST /v1/maintenance/prune` on Control or use a standalone database job:
 
 ```sh
 owlauth-server maintenance prune --batch-size 1000
 ```
 
-The command reads the first set URL from `OWLAUTH_CONTROL_DATABASE_URL`, `OWLAUTH_RUNTIME_DATABASE_URL`, and `OWLAUTH_DATABASE_URL`, verifies schema history, clears expired proof, session, delivery, and idempotency records (accepted batch sizes `1`–`10000`), and prints a JSON report. See [Security](security.md) for credential and network boundaries.
+Prune defaults to 1,000 rows per retention class (`batch_size`: 1–10,000) and reports deleted counts. Grant the role used by pruning the required retention-table read and delete permissions. The standalone command verifies schema history and uses the first set URL from `OWLAUTH_CONTROL_DATABASE_URL`, `OWLAUTH_RUNTIME_DATABASE_URL`, and `OWLAUTH_DATABASE_URL`. See [Security](security.md) for credential and network boundaries.

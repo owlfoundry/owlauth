@@ -15,6 +15,57 @@ pub(crate) struct Claim {
     pub attempts: i32,
 }
 
+pub(crate) async fn next_due_mail(pool: &PgPool) -> Result<Option<OffsetDateTime>, AppError> {
+    Ok(sqlx::query_scalar(
+        "SELECT min(CASE WHEN status = 'pending' THEN next_attempt_at
+                         ELSE COALESCE(lease_until, next_attempt_at) END)
+         FROM mail_jobs WHERE status IN ('pending', 'sending')",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+pub(crate) async fn next_due_webhook(pool: &PgPool) -> Result<Option<OffsetDateTime>, AppError> {
+    Ok(sqlx::query_scalar(
+        "SELECT min(CASE WHEN status = 'pending' THEN next_attempt_at
+                         ELSE COALESCE(lease_until, next_attempt_at) END)
+         FROM webhook_deliveries WHERE status IN ('pending', 'sending')",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+pub(crate) async fn next_due_signing_key_operation(
+    pool: &PgPool,
+) -> Result<Option<OffsetDateTime>, AppError> {
+    Ok(sqlx::query_scalar(
+        "SELECT min(GREATEST(o.next_attempt_at, o.lease_until))
+         FROM signing_key_operations o JOIN projects p ON p.id = o.project_id
+         WHERE o.status IN ('pending', 'cleanup_pending')
+           AND (o.status = 'cleanup_pending' OR p.status <> 'deleting')",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+pub(crate) async fn next_due_deleting_project(
+    pool: &PgPool,
+) -> Result<Option<OffsetDateTime>, AppError> {
+    // Cleanup-pending projects are scheduled by the signing queue. Blocked cleanup requires
+    // operator intervention; reporting it as due would spin both workers and schedulers.
+    Ok(sqlx::query_scalar(
+        "SELECT min(GREATEST(p.deletion_requested_at, leases.until))
+         FROM projects p
+         LEFT JOIN LATERAL (SELECT max(o.lease_until) AS until FROM signing_key_operations o
+                            WHERE o.project_id = p.id AND o.lease_until > now()) leases ON true
+         WHERE p.status = 'deleting' AND NOT EXISTS (
+             SELECT 1 FROM signing_key_operations o WHERE o.project_id = p.id
+             AND o.status IN ('cleanup_blocked', 'cleanup_pending'))",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
 /// Prefer projects with fewer live leases, and leave capacity for newly due projects.
 pub(crate) async fn claim_mail(pool: &PgPool) -> Result<Option<Claim>, AppError> {
     Ok(sqlx::query_as(
@@ -536,7 +587,7 @@ async fn destroy(
 pub(crate) async fn finalize_deleting_projects(
     pool: &PgPool,
     registrations: &ProviderRegistrations,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     let mut tx = short_transaction(pool).await?;
     // A blocked project cannot head-of-line block another project.
     let selected: Option<Uuid> = sqlx::query_scalar(
@@ -548,7 +599,7 @@ pub(crate) async fn finalize_deleting_projects(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(project) = selected else {
-        return Ok(());
+        return Ok(false);
     };
     if !stage_destroy(&mut tx, project).await?
         && redact_local_material(&mut tx, project, registrations).await?
@@ -556,7 +607,7 @@ pub(crate) async fn finalize_deleting_projects(
         remove_project_batch(&mut tx, project).await?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn stage_destroy(

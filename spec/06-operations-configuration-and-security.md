@@ -6,7 +6,15 @@ The [server configuration reference](../crates/owlauth-server/README.md) lists `
 
 Configure individual Runtime, Server, and Control URLs and pool bounds. A common URL is a development fallback. Use a dedicated schema-owner migration URL for `auto` and verify applied history through each enabled serving role. Grant only the tables and operations those roles need. In particular the Server API needs projection/introspection reads and a narrowly scoped server-key usage timestamp update, not user administration. Lock timeout is lower than serving and migration statement limits. Budget total serving connections across all replicas.
 
-The server binary accepts `maintenance prune [--batch-size <N>]`. The default is 1,000 and valid values are 1–10,000. It uses the first available Control, Runtime, or common database URL and verifies schema history; give the scheduled job just the grants needed for the retention queries and deletions. Read the JSON counts and monitor overdue work. [Retention semantics](04-storage-and-migrations.md) define the eligible rows.
+Serving pools have a minimum of zero connections. `OWLAUTH_DB_IDLE_TIMEOUT_MS` sets the idle connection lifetime (60,000 ms by default; 1,000–3,600,000 ms).
+
+## Workers and maintenance
+
+`OWLAUTH_WORKER_MODE=embedded` starts drains at startup and falls back to `OWLAUTH_WORKER_IDLE_POLL_SECONDS` (60 seconds by default; 1–3,600) when there is no earlier due work. A signing queue with only stateless custody has no fallback poll. `on_demand` begins without a queue scan and uses only local post-commit notifications and due timers discovered during work. PostgreSQL leases remain authoritative across processes; notification and timer state is local and disposable. Schedule drains for work that survives a process or originates in another process.
+
+`POST /v1/maintenance/drain` is an operator operation. It accepts `max_items` (default 100; 1–1,000 per queue). An `all` process drains Runtime and Control queues; a `control` process drains only signing operations and project deletion. In `auth` or `all`, an optional `OWLAUTH_DRAIN_API_KEY` mounts `POST /internal/maintenance/drain`. The separate bearer authorizes only a Runtime drain (mail and webhooks); the route is outside public Runtime OpenAPI. In split `on_demand` deployments, invoke the Auth drain after Control enqueues webhooks or let periodic scheduling deliver them. Reports count processed attempts or bounded deletion steps and give the earliest scheduled work as UTC RFC 3339. A signing operation that needs operator intervention has no retry deadline.
+
+`POST /v1/maintenance/prune` is an operator operation that uses the Control database role. The server binary also accepts `maintenance prune [--batch-size <N>]`, using the first available Control, Runtime, or common database URL and verifying applied history. Both interfaces default to 1,000 rows per retention class and allow 1–10,000. Grant the pruning role the permissions required by the [retention queries and deletions](04-storage-and-migrations.md).
 
 ## Protected material
 
@@ -16,6 +24,7 @@ The server binary accepts `maintenance prune [--batch-size <N>]`. The default is
 | Built-in custody handles | `OWLAUTH_CUSTODY_ROOT_KEYS` with independent envelope version |
 | Project server-key digests | `OWLAUTH_SERVER_KEY_DIGEST_KEYS` |
 | Control HTTP and MCP | `OWLAUTH_CONTROL_API_KEY`, a deployment operator secret |
+| Internal Auth drain | `OWLAUTH_DRAIN_API_KEY`, distinct `owl_drain_v1_` bearer scoped to the private drain route |
 
 Configure independent, unpadded base64url 32-byte keys. Rings are ordered `version:key` lists; the first version writes and the others enable reads. Distribute compatible readers before changing writers. Retain a root until persisted rows no longer require it; changing the active version does not rewrite old envelopes or digests. Coordinate operator-key replacement with credential consumers. See [custody](technology/ts-003-key-provider-and-postgresql-custody.md) and [server-key lifecycle](13-server-api-and-project-server-keys.md).
 

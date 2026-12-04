@@ -17,6 +17,10 @@ Use an empty PostgreSQL 17 database for the first `auto` startup, then `verify` 
 | `MIGRATION_MODE`, `MIGRATION_DATABASE_URL` | `verify` by default; `auto` uses the migration override or fallback |
 | `RUNTIME_POOL_SIZE`, `SERVER_POOL_SIZE`, `CONTROL_POOL_SIZE` | `20`, `10`, `10` |
 | `DB_ACQUIRE_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS`, `DB_IDLE_TRANSACTION_TIMEOUT_MS` | `3000`, `1000`, `5000`, `10000` |
+| `DB_IDLE_TIMEOUT_MS` | `60000` (1,000–3,600,000); serving pools may shrink to zero connections |
+| `WORKER_MODE` | `embedded` (default) or `on_demand` |
+| `WORKER_IDLE_POLL_SECONDS` | `60` (1–3,600); fallback poll in `embedded` mode |
+| `DRAIN_API_KEY` | Optional Auth maintenance bearer: `owl_drain_v1_` followed by a distinct 32-byte unpadded base64url secret |
 | `MIGRATION_STATEMENT_TIMEOUT_MS` | `60000` |
 | `RUNTIME_ROOT_KEYS`, `CUSTODY_ROOT_KEYS`, `SERVER_KEY_DIGEST_KEYS` | Required independent key rings, each `version:base64url` with 32-byte unpadded keys, comma-separated with the active write version first |
 | `CONTROL_API_KEY` | Required in Control mode; `owl_ctrl_v1_` followed by a distinct 32-byte unpadded base64url secret |
@@ -31,6 +35,12 @@ Generate independent roots and operator credentials using a cryptographic random
 
 ## Maintenance and contracts
 
+`embedded` workers drain at startup and wake for local writes, due retries, or a fallback poll. `on_demand` workers wait for local writes or timers established while processing live work. Schedule explicit drains for overdue work after scale-down or restarts.
+
+- `POST /v1/maintenance/drain` uses the operator bearer and accepts `{}` or `{"max_items": 100}` (1–1,000 per queue). Control drains all queues in `all` mode and only signing operations and project deletion steps in `control` mode. The report includes processed counts and the earliest known due time, or `null`.
+- `POST /internal/maintenance/drain` exists only on Auth when `OWLAUTH_DRAIN_API_KEY` is set. This bearer authorizes the same drain request and report for mail and webhooks only. Schedule both endpoints for split `on_demand` deployments because local notifications do not cross processes. Keep this route private; it is outside Runtime OpenAPI.
+- `POST /v1/maintenance/prune` uses the operator bearer and accepts `{}` or `{"batch_size": 1000}` (1–10,000 per retention class). It uses the Control database role. For a separately credentialed job, run:
+
 ```sh
 owlauth-server maintenance prune --batch-size 1000
 ```
@@ -43,7 +53,7 @@ Run `make openapi` at the repository root for the three independent contracts. T
 
 - Runtime: `http/runtime.rs`, `service/{auth,sessions,identity_mutation}.rs`, `db/{auth,sessions,identities}.rs`, and provider adapters.
 - Control and Server API: `http/{control,server,mcp}.rs`, `service/{control,server_api}.rs`, and `db/{control,server_api,audit}.rs`.
-- Delivery and retention: `db/outbox.rs`, `service/{mail,webhooks}.rs`, `workers/mod.rs`, and `maintenance.rs`.
+- Delivery and retention: `db/outbox.rs`, `service/{mail,webhooks}.rs`, `workers/engine.rs`, and `maintenance.rs`.
 - Custody: `crypto::providers` registers the SPI; `signing_key_operations` is for stable external signing operations. Preserve context, provider ID and format, and separate local envelope key versions.
 
 See [storage and migration rules](../../spec/04-storage-and-migrations.md). Run `make check`, `make test`, and `make test-pg` from the repository root for changes to durable behavior.

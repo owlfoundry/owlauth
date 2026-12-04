@@ -42,7 +42,12 @@ owlauth profile add production --endpoint https://control.example.com
 owlauth profile add production --endpoint https://control.example.com --yes
 # Inject OWLAUTH_CONTROL_API_KEY from your secret manager before running remote commands.
 owlauth --profile production system
+owlauth --profile production maintenance drain --max-items 100
+owlauth --profile production maintenance prune --batch-size 1000
 ```
+
+`maintenance drain` processes due work on queues owned by the Control process and reports `next_due_at`. `--max-items` defaults to 100 per queue (1–1,000). `maintenance prune` deletes expired records; `--batch-size` defaults to 1,000 per retention class (1–10,000). Both print JSON reports.
+
 
 The first command prints the discovery preview and exits with a nonzero status to request confirmation. The second pins the reviewed identity and selects it if no default exists. A profile stores only the credential variable's **name** (override it with `--credential-env NAME`). Each remote command checks discovery against the pin before reading or sending the key. The Control origin must use HTTPS, except for HTTP on loopback. Run `profile list`, `inspect`, `check`, `use NAME`, or `remove NAME` to manage saved profiles. An intentional identity change requires `profile rebind NAME --endpoint ORIGIN --credential-env NEW_VARIABLE --yes`; omit `--yes` to compare the old and new identities first. Set `OWLAUTH_CONFIG_DIR` to override the configuration directory.
 

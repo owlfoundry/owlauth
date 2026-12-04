@@ -1,218 +1,48 @@
-use std::{sync::Arc, time::Duration};
+mod engine;
 
-use owlauth_key_provider::DeploymentId;
-use sqlx::PgPool;
-use tokio::{
-    sync::{Semaphore, watch},
-    task::{JoinHandle, JoinSet},
-    time::{MissedTickBehavior, interval},
+pub(crate) use engine::{
+    ControlQueues, DEFAULT_MAX_ITEMS, DrainService, RuntimeQueues, WorkerWake,
 };
-
-use crate::{
-    ProviderRegistrations,
-    crypto::VersionedKeyRing,
-    db::outbox::{self, Claim},
-    error::AppError,
-    providers::{egress::EgressGuard, smtp::SmtpTransport, webhook_http::WebhookHttpTransport},
-    service::{mail, webhooks},
-};
-
-const MAIL_CONCURRENCY: usize = 8;
-const WEBHOOK_CONCURRENCY: usize = 16;
-const POLL: Duration = Duration::from_millis(200);
-
-pub(crate) struct WorkerConfig {
-    pub runtime: Option<PgPool>,
-    pub control: Option<PgPool>,
-    pub deployment: DeploymentId,
-    pub runtime_root_keys: VersionedKeyRing,
-    pub registrations: Arc<ProviderRegistrations>,
-    pub egress: EgressGuard,
-    pub egress_timeout: Duration,
-}
-
-/// Starts only the workers whose serving roles are present. Join the returned tasks after shutdown.
-pub(crate) fn spawn(config: WorkerConfig, shutdown: watch::Receiver<bool>) -> Vec<JoinHandle<()>> {
-    let WorkerConfig {
-        runtime,
-        control,
-        deployment,
-        runtime_root_keys,
-        registrations,
-        egress,
-        egress_timeout,
-    } = config;
-    let mut workers = Vec::new();
-    if let Some(runtime) = runtime {
-        let smtp = SmtpTransport::new(egress.clone(), egress_timeout);
-        let pool = runtime.clone();
-        let keys = Arc::new(runtime_root_keys);
-        let mail_keys = keys.clone();
-        let registry = registrations.clone();
-        let deployment_id = deployment.clone();
-        workers.push(tokio::spawn(run_queue(
-            runtime.clone(), MAIL_CONCURRENCY, shutdown.clone(), outbox::claim_mail,
-            move |claim| {
-                let (pool, keys, registry, deployment, smtp) = (pool.clone(), mail_keys.clone(), registry.clone(), deployment_id.clone(), smtp.clone());
-                async move { mail::deliver(&pool, &claim, &keys, &registry, &deployment, &smtp).await }
-            },
-        )));
-        let http = WebhookHttpTransport::new(egress);
-        let pool = runtime.clone();
-        let registry = registrations.clone();
-        let deployment_id = deployment.clone();
-        workers.push(tokio::spawn(run_queue(
-            runtime,
-            WEBHOOK_CONCURRENCY,
-            shutdown.clone(),
-            outbox::claim_webhook,
-            move |claim| {
-                let (pool, keys, registry, deployment, http) = (
-                    pool.clone(),
-                    keys.clone(),
-                    registry.clone(),
-                    deployment_id.clone(),
-                    http.clone(),
-                );
-                async move {
-                    webhooks::deliver(&pool, &claim, &keys, &registry, &deployment, &http).await
-                }
-            },
-        )));
-    }
-    if let Some(control) = control {
-        workers.push(tokio::spawn(run_control(
-            control,
-            registrations,
-            deployment,
-            shutdown,
-        )));
-    }
-    workers
-}
-
-async fn run_queue<ClaimFn, DeliverFn, Delivery>(
-    pool: PgPool,
-    concurrency: usize,
-    mut shutdown: watch::Receiver<bool>,
-    claim_next: ClaimFn,
-    deliver: DeliverFn,
-) where
-    ClaimFn: for<'a> AsyncFn(&'a PgPool) -> Result<Option<Claim>, AppError>,
-    DeliverFn: Fn(Claim) -> Delivery,
-    Delivery: Future<Output = Result<(), AppError>> + Send + 'static,
-{
-    let permits = Arc::new(Semaphore::new(concurrency));
-    let mut deliveries = JoinSet::new();
-    let mut ticker = interval(POLL);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    while !*shutdown.borrow() {
-        tokio::select! {
-            biased;
-            changed = shutdown.changed() => {
-                if changed.is_err() { break; }
-                continue;
-            }
-            result = deliveries.join_next(), if !deliveries.is_empty() => report_delivery(result),
-            _ = ticker.tick() => (),
-        }
-        while !*shutdown.borrow() {
-            let Ok(permit) = permits.clone().try_acquire_owned() else {
-                break;
-            };
-            match claim_next(&pool).await {
-                Ok(Some(claim)) => {
-                    let delivery = deliver(claim);
-                    deliveries.spawn(async move {
-                        let _permit = permit;
-                        delivery.await
-                    });
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    error.log();
-                    break;
-                }
-            }
-        }
-    }
-    while let Some(result) = deliveries.join_next().await {
-        report_delivery(Some(result));
-    }
-}
-
-fn report_delivery(result: Option<Result<Result<(), AppError>, tokio::task::JoinError>>) {
-    match result {
-        Some(Ok(Err(error))) => error.log(),
-        Some(Err(_)) => tracing::error!("outbox delivery task terminated"),
-        _ => (),
-    }
-}
-
-async fn run_control(
-    pool: PgPool,
-    registrations: Arc<ProviderRegistrations>,
-    deployment: DeploymentId,
-    shutdown: watch::Receiver<bool>,
-) {
-    let signing_pool = pool.clone();
-    let signing_providers = registrations.clone();
-    tokio::join!(
-        run_maintenance(shutdown.clone(), move || {
-            let (pool, providers, deployment) = (
-                signing_pool.clone(),
-                signing_providers.clone(),
-                deployment.clone(),
-            );
-            async move {
-                outbox::reconcile_signing_key_operations(&pool, &providers, &deployment)
-                    .await
-                    .map(|_| ())
-            }
-        }),
-        run_maintenance(shutdown, move || {
-            let (pool, providers) = (pool.clone(), registrations.clone());
-            async move { outbox::finalize_deleting_projects(&pool, &providers).await }
-        }),
-    );
-}
-
-async fn run_maintenance<Tick>(mut shutdown: watch::Receiver<bool>, tick: impl Fn() -> Tick)
-where
-    Tick: Future<Output = Result<(), AppError>> + Send,
-{
-    let mut ticker = interval(Duration::from_secs(1));
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    while !*shutdown.borrow() {
-        tokio::select! {
-            biased;
-            changed = shutdown.changed() => {
-                if changed.is_err() { break; }
-            }
-            _ = ticker.tick() => {
-                if let Err(error) = tick().await { error.log(); }
-            }
-        }
-    }
-}
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+
     use async_trait::async_trait;
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    use tokio::{sync::Notify, time::timeout};
+    use owlauth_key_provider::DeploymentId;
+    use sqlx::PgPool;
+    use tokio::{
+        sync::{Notify, watch},
+        time::timeout,
+    };
     use uuid::Uuid;
 
     use super::*;
     use crate::{
+        ProviderRegistrations,
+        config::WorkerMode,
+        crypto::VersionedKeyRing,
         db::outbox::tests::{mail_job, postgres, project, smtp},
-        providers::{MailOutcome, MailTransport, SmtpTarget, egress::EgressPolicy},
+        error::AppError,
+        providers::{
+            MailOutcome, MailTransport, SmtpTarget,
+            egress::{EgressGuard, EgressPolicy},
+            webhook_http::WebhookHttpTransport,
+        },
     };
 
     #[derive(Default)]
     struct Relay {
         slow_entered: Notify,
         release_slow: Notify,
+        retry: AtomicBool,
     }
 
     #[async_trait]
@@ -232,11 +62,16 @@ mod tests {
                 self.slow_entered.notify_one();
                 self.release_slow.notified().await;
             }
-            Ok(MailOutcome::Sent)
+            if target.recipient == "retry@example.com" && self.retry.swap(false, Ordering::Relaxed)
+            {
+                Ok(MailOutcome::PreDataTransient)
+            } else {
+                Ok(MailOutcome::Sent)
+            }
         }
     }
 
-    async fn enqueue(
+    pub(crate) async fn enqueue(
         pool: &PgPool,
         keys: &VersionedKeyRing,
         project: Uuid,
@@ -264,8 +99,34 @@ mod tests {
             .unwrap()
     }
 
+    fn mail_drain(pool: &PgPool, transport: Arc<Relay>) -> (DrainService, VersionedKeyRing) {
+        let keys =
+            VersionedKeyRing::parse("runtime", &format!("1:{}", URL_SAFE_NO_PAD.encode([3; 32])))
+                .unwrap();
+        let drain = DrainService::new(
+            Some(RuntimeQueues {
+                pool: pool.clone(),
+                keys: keys.clone(),
+                registrations: Arc::new(ProviderRegistrations::new()),
+                deployment: DeploymentId::new("test").unwrap(),
+                mail: transport,
+                webhook: Arc::new(WebhookHttpTransport::new(
+                    EgressGuard::new(Duration::from_secs(1), None, false).unwrap(),
+                )),
+            }),
+            None,
+        );
+        (drain, keys)
+    }
+
+    async fn wait_until_sent(pool: &PgPool, job: Uuid) {
+        while status(pool, job).await != "sent" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     #[tokio::test]
-    async fn blocked_project_does_not_block_another_and_shutdown_drains() {
+    async fn on_demand_mail_waits_for_local_wake_and_drains_in_flight_on_shutdown() {
         let Some((_container, pool)) = postgres().await else {
             return;
         };
@@ -273,49 +134,121 @@ mod tests {
         let fast = project(&pool).await;
         let slow_smtp = smtp(&pool, slow).await;
         let fast_smtp = smtp(&pool, fast).await;
-        let keys = Arc::new(
-            VersionedKeyRing::parse("runtime", &format!("1:{}", URL_SAFE_NO_PAD.encode([3; 32])))
-                .unwrap(),
-        );
         let transport = Arc::new(Relay::default());
+        let (drain, keys) = mail_drain(&pool, transport.clone());
         let (shutdown, receiver) = watch::channel(false);
         let slow_job = enqueue(&pool, &keys, slow, slow_smtp, "slow@example.com").await;
-        let runner = tokio::spawn(run_queue(pool.clone(), 2, receiver, outbox::claim_mail, {
-            let (pool, transport, keys) = (pool.clone(), transport.clone(), keys.clone());
-            move |claim| {
-                let (pool, transport, keys) = (pool.clone(), transport.clone(), keys.clone());
-                async move {
-                    mail::deliver(
-                        &pool,
-                        &claim,
-                        &keys,
-                        &ProviderRegistrations::new(),
-                        &DeploymentId::new("test").unwrap(),
-                        transport.as_ref(),
-                    )
-                    .await
-                }
-            }
-        }));
+        let wake = drain.wake();
+        let runners = drain.spawn(WorkerMode::OnDemand, Duration::from_secs(1), &receiver);
+        assert!(
+            timeout(
+                Duration::from_millis(300),
+                transport.slow_entered.notified()
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(status(&pool, slow_job).await, "pending");
+        wake.mail();
         timeout(Duration::from_secs(3), transport.slow_entered.notified())
             .await
             .unwrap();
         let fast_job = enqueue(&pool, &keys, fast, fast_smtp, "fast@example.com").await;
-        timeout(Duration::from_secs(1), async {
-            while status(&pool, fast_job).await != "sent" {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("an unrelated job must finish while the first remains blocked");
+        wake.mail();
+        timeout(Duration::from_secs(1), wait_until_sent(&pool, fast_job))
+            .await
+            .expect("an unrelated job must finish while the first remains blocked");
+        // Passing the operator batch limit must not make the slow item a barrier for
+        // otherwise available delivery slots in the background worker.
+        let mut last = fast_job;
+        for _ in 0..DEFAULT_MAX_ITEMS {
+            last = enqueue(&pool, &keys, fast, fast_smtp, "fast@example.com").await;
+        }
+        wake.mail();
+        timeout(Duration::from_secs(8), wait_until_sent(&pool, last))
+            .await
+            .unwrap();
         assert_eq!(status(&pool, slow_job).await, "sending");
         shutdown.send(true).unwrap();
-        assert!(!runner.is_finished());
+        assert!(!runners[0].is_finished());
         transport.release_slow.notify_one();
-        timeout(Duration::from_secs(2), runner)
-            .await
-            .unwrap()
-            .unwrap();
+        for runner in runners {
+            timeout(Duration::from_secs(2), runner)
+                .await
+                .unwrap()
+                .unwrap();
+        }
         assert_eq!(status(&pool, slow_job).await, "sent");
+    }
+
+    #[tokio::test]
+    async fn on_demand_retries_a_manual_drain_job_while_another_delivery_is_in_flight() {
+        let Some((_container, pool)) = postgres().await else {
+            return;
+        };
+        let project_id = project(&pool).await;
+        let smtp_id = smtp(&pool, project_id).await;
+        let transport = Arc::new(Relay {
+            retry: AtomicBool::new(true),
+            ..Relay::default()
+        });
+        let (drain, keys) = mail_drain(&pool, transport.clone());
+        let (shutdown, receiver) = watch::channel(false);
+        let runners = drain.spawn(WorkerMode::OnDemand, Duration::from_mins(1), &receiver);
+        let retry_job = enqueue(&pool, &keys, project_id, smtp_id, "retry@example.com").await;
+        let report = drain.drain_once(1).await.unwrap();
+        assert_eq!(report.mail_processed, 1);
+        assert!(report.next_due_at.is_some());
+        assert_eq!(status(&pool, retry_job).await, "pending");
+
+        let slow_job = enqueue(&pool, &keys, project_id, smtp_id, "slow@example.com").await;
+        drain.wake().mail();
+        timeout(Duration::from_secs(2), transport.slow_entered.notified())
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(8), wait_until_sent(&pool, retry_job))
+            .await
+            .unwrap();
+        assert_eq!(status(&pool, slow_job).await, "sending");
+        shutdown.send(true).unwrap();
+        transport.release_slow.notify_one();
+        for runner in runners {
+            timeout(Duration::from_secs(2), runner)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn canceled_manual_drain_finishes_claimed_delivery_without_claiming_more() {
+        let Some((_container, pool)) = postgres().await else {
+            return;
+        };
+        let project_id = project(&pool).await;
+        let smtp_id = smtp(&pool, project_id).await;
+        let transport = Arc::new(Relay::default());
+        let (drain, keys) = mail_drain(&pool, transport.clone());
+        let claimed = enqueue(&pool, &keys, project_id, smtp_id, "slow@example.com").await;
+        let caller = tokio::spawn({
+            let drain = drain.clone();
+            async move { drain.drain_once(10).await }
+        });
+        timeout(Duration::from_secs(2), transport.slow_entered.notified())
+            .await
+            .unwrap();
+        assert_eq!(status(&pool, claimed).await, "sending");
+        assert!(
+            matches!(drain.drain_once(1).await, Err(error) if error.kind() == crate::error::ErrorKind::Unavailable)
+        );
+        caller.abort();
+        assert!(matches!(caller.await, Err(error) if error.is_cancelled()));
+        let pending = enqueue(&pool, &keys, project_id, smtp_id, "fast@example.com").await;
+        transport.release_slow.notify_one();
+        timeout(Duration::from_secs(2), drain.wait_for_manual_drain())
+            .await
+            .unwrap();
+        assert_eq!(status(&pool, claimed).await, "sent");
+        assert_eq!(status(&pool, pending).await, "pending");
     }
 }

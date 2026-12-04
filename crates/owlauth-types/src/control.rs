@@ -81,6 +81,27 @@ response!(ServiceDescriptor {
 });
 response!(SystemCapabilities { deployment_id: String, api_version: String, capabilities: Vec<String> });
 
+request!(DrainMaintenance { max_items: Option<u32> });
+response!(MaintenanceDrainReport {
+    mail_processed: u64, webhooks_processed: u64, signing_key_operations_processed: u64,
+    deleting_projects_processed: u64, next_due_at: Option<String>,
+});
+request!(PruneMaintenance { batch_size: Option<u32> });
+response!(MaintenancePruneReport {
+    auth_interactions: u64,
+    identity_mutation_intents: u64,
+    email_challenges: u64,
+    provider_callback_states: u64,
+    browser_logout_preparations: u64,
+    refresh_token_generations: u64,
+    application_sessions: u64,
+    project_browser_sessions: u64,
+    mail_jobs: u64,
+    webhook_deliveries: u64,
+    webhook_events: u64,
+    control_idempotency_records: u64,
+});
+
 request!(CreateProject { name: String, belongs_to: Option<String> });
 request!(UpdateProject { name: String, belongs_to: Option<String>, expected_revision: i64 });
 request!(RevisionRequest {
@@ -302,6 +323,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     routes!(api;
         Get "/.well-known/owlauth", "discoverControl", None, "200", _ => ServiceDescriptor;
         Get "/v1/system", "getSystem", key, "200", _ => SystemCapabilities;
+        Post "/v1/maintenance/drain", "drainMaintenance", key, "200", DrainMaintenance => MaintenanceDrainReport;
+        Post "/v1/maintenance/prune", "pruneMaintenance", key, "200", PruneMaintenance => MaintenancePruneReport;
         Get "/v1/projects", "listProjects", key, "200", _ => Projects, &[("cursor", false), ("limit", false), ("belongs_to", false)][..];
         Post "/v1/projects", "createProject", key, "201", CreateProject => Project;
         Get project!(""), "getProject", key, "200", _ => Project;

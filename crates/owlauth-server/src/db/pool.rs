@@ -16,6 +16,7 @@ pub(crate) struct PoolLimits {
     pub lock: Duration,
     pub statement: Duration,
     pub idle_transaction: Duration,
+    pub idle_connection: Duration,
 }
 
 pub(crate) struct DatabasePools {
@@ -74,7 +75,8 @@ pub(crate) async fn connect_pool(
 ) -> Result<PgPool, AppError> {
     PgPoolOptions::new()
         .max_connections(max)
-        .min_connections(1)
+        .min_connections(0)
+        .idle_timeout(limits.idle_connection)
         .acquire_timeout(limits.acquire)
         .after_connect(move |conn, _| Box::pin(verify_settings(conn, limits)))
         .connect_with(connect_options(options, limits, label))

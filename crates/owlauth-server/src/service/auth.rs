@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub(crate) struct Runtime {
+    pub wake: crate::workers::WorkerWake,
     pub pool: PgPool,
     pub keys: VersionedKeyRing,
     pub clock: Arc<dyn Clock>,
@@ -679,6 +680,7 @@ impl Runtime {
         };
         db::insert_email(&mut tx, app.project, &smtp, new).await?;
         tx.commit().await?;
+        self.wake.mail();
         Ok(response)
     }
 
@@ -981,6 +983,7 @@ impl Runtime {
                 )
                 .await?;
             tx.commit().await?;
+            self.wake.webhook();
             return Ok(Completion {
                 url,
                 browser_cookie: Some(format!("{}.{browser_secret}", digest.version)),

@@ -53,6 +53,7 @@ fn limits() -> PoolLimits {
         lock: Duration::from_secs(2),
         statement: Duration::from_secs(10),
         idle_transaction: Duration::from_secs(2),
+        idle_connection: Duration::from_mins(1),
     }
 }
 
@@ -153,6 +154,37 @@ async fn clean_migration_has_strict_history_and_indexed_foreign_keys() {
 }
 
 #[tokio::test]
+async fn serving_pool_releases_all_idle_connections_and_can_reconnect() {
+    let Some((_container, options)) = postgres().await else {
+        return;
+    };
+    let limits = PoolLimits {
+        idle_connection: Duration::from_secs(1),
+        ..limits()
+    };
+    let pool = connect_pool(&options, 2, limits, "idle-pool-test")
+        .await
+        .unwrap();
+    let conn = pool.acquire().await.unwrap();
+    assert_eq!(pool.size(), 1);
+    drop(conn);
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while pool.size() > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the pool should shrink to zero");
+    assert_eq!(
+        sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn all_serving_timeouts_are_enforced_by_postgres() {
     let Some((_container, options)) = postgres().await else {
         return;
@@ -162,6 +194,7 @@ async fn all_serving_timeouts_are_enforced_by_postgres() {
         lock: Duration::from_millis(150),
         statement: Duration::from_millis(350),
         idle_transaction: Duration::from_secs(1),
+        idle_connection: Duration::from_mins(1),
     };
     let pool = connect_pool(&options, 3, limits, "timeouts-test")
         .await

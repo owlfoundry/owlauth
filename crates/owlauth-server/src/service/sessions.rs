@@ -122,6 +122,7 @@ impl Runtime {
             },
         )
         .await?;
+        self.wake.webhook();
         Ok(response)
     }
 

@@ -240,7 +240,9 @@ fn tool(op: &Operation) -> Tool {
         properties.insert("body".into(), schema);
         required.push("body");
     }
-    if op.method == Method::POST {
+    if op.method == Method::POST
+        && !matches!(op.id.as_str(), "drainMaintenance" | "pruneMaintenance")
+    {
         properties.insert(
             "idempotency_key".into(),
             json!({"type":"string","maxLength":128}),
@@ -264,6 +266,8 @@ fn tool(op: &Operation) -> Tool {
                     | "revokeBrowserSession"
                     | "cancelIdentityMutationIntent"
                     | "confirmIdentityMutationIntent"
+                    | "drainMaintenance"
+                    | "pruneMaintenance"
             ),
     );
     metadata.idempotent_hint = Some(matches!(op.method, Method::GET | Method::PUT));
@@ -273,6 +277,7 @@ fn tool(op: &Operation) -> Tool {
             | "testProjectSmtpConfiguration"
             | "testDeploymentSmtpConfiguration"
             | "testWebhookEndpoint"
+            | "drainMaintenance"
     ));
     let schema = json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
     Tool::new(
@@ -393,6 +398,8 @@ mod tests {
             ("deleteProject", false, true, false, false),
             ("createServerKey", false, false, false, false),
             ("testWebhookEndpoint", false, false, false, true),
+            ("drainMaintenance", false, true, false, true),
+            ("pruneMaintenance", false, true, false, false),
         ] {
             assert_eq!(
                 hints(id),

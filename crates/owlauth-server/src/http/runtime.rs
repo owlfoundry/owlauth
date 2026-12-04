@@ -25,7 +25,7 @@ use std::sync::Arc;
 use axum::{
     Json,
     extract::{
-        FromRequest, FromRequestParts, Path, Query, Request,
+        Extension, FromRequest, FromRequestParts, Path, Query, Request,
         rejection::{PathRejection, QueryRejection},
     },
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
@@ -33,6 +33,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use owlauth_types::control::DrainMaintenance;
 use owlauth_types::runtime::{
     BrowserAction, BrowserLogoutPrepareRequest, EmailChallengeRequest, HandoffExchangeRequest,
     LoginStartRequest, MagicConfirmRequest, NavigationResponse, OtpVerifyRequest, RefreshRequest,
@@ -42,6 +43,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use crate::{
+    config::DrainApiKey,
     db::{auth as db, sessions::unauthorized},
     error::{AppError, ErrorKind},
     service::{
@@ -52,6 +54,7 @@ use crate::{
         server_api::ServerService,
     },
     web_assets::{self, Plane},
+    workers::{DEFAULT_MAX_ITEMS, DrainService},
 };
 
 const INTERACTION: &str = "owl_interaction";
@@ -63,7 +66,12 @@ const LOGOUT: &str = "owl_logout";
 #[derive(Clone)]
 struct RuntimeState(Arc<Runtime>);
 
-pub(crate) fn full_router(runtime: Runtime, server: ServerService, timeout: Duration) -> Router {
+pub(crate) fn full_router(
+    runtime: Runtime,
+    server: ServerService,
+    timeout: Duration,
+    maintenance: Option<(DrainApiKey, DrainService)>,
+) -> Router {
     let readiness = AuthReadiness {
         runtime: runtime.pool.clone(),
         server: server.pool.clone(),
@@ -137,13 +145,44 @@ pub(crate) fn full_router(runtime: Runtime, server: ServerService, timeout: Dura
         .route("/health", get(super::health))
         .route("/ready", get(ready))
         .with_state(readiness);
+    let maintenance = maintenance.map_or_else(Router::new, |state| {
+        Router::new()
+            .route("/internal/maintenance/drain", post(maintenance_drain))
+            .with_state(state)
+    });
     super::shell(
         routes
+            .merge(maintenance)
             .merge(web_assets::assets(Plane::Runtime))
             .merge(health)
             .merge(super::server::full_router(server)),
         false,
         timeout,
+    )
+}
+
+async fn maintenance_drain(
+    State((key, drain)): State<(DrainApiKey, DrainService)>,
+    Extension(ctx): Extension<super::RequestContext>,
+    request: Request,
+) -> Response {
+    let result = async {
+        if !super::server::authorization(request.headers())
+            .is_some_and(|header| key.matches(super::server::credential(header)))
+        {
+            return Err(unauthorized());
+        }
+        let input: DrainMaintenance =
+            super::server::decode(super::server::read_json(request).await?)?;
+        drain
+            .drain_once(input.max_items.unwrap_or(DEFAULT_MAX_ITEMS))
+            .await
+            .map(Json)
+    }
+    .await;
+    result.map_or_else(
+        |error| super::error::response(&error, ctx.plane, &ctx.id),
+        IntoResponse::into_response,
     )
 }
 
@@ -1206,6 +1245,7 @@ mod tests {
         full_router(
             Runtime {
                 pool: pool.clone(),
+                wake: crate::workers::WorkerWake::default(),
                 keys: keys.clone(),
                 clock: Arc::new(SystemClock),
                 upstream: Arc::new(Upstream),
@@ -1220,6 +1260,7 @@ mod tests {
                 auth_url: origin,
             },
             Duration::from_secs(5),
+            None,
         )
     }
 
