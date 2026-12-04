@@ -59,7 +59,10 @@ fn system(origin: &str, request: &test_http::Request) -> Reply {
     } else {
         Reply::json(
             200,
-            &json!({ "deployment_id": "a", "api_version": "v1", "capabilities": ["system"] }),
+            &json!({
+                "deployment_id": "a", "api_version": "v1",
+                "auth_url": "https://auth.example.test", "capabilities": ["system"],
+            }),
         )
     }
 }
@@ -162,7 +165,9 @@ fn profile_lifecycle_checks_pin_before_credential_release() {
         .env("TEST_OPERATOR", OPERATOR)
         .output()
         .unwrap();
-    assert_eq!(output(valid)["deployment_id"], "a");
+    let system = output(valid);
+    assert_eq!(system["deployment_id"], "a");
+    assert_eq!(system["auth_url"], "https://auth.example.test");
     let original_requests = original_worker.join().unwrap();
     assert_eq!(
         original_requests

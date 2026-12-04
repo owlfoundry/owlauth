@@ -48,7 +48,13 @@ export function SmtpReadiness({
               variant="quiet"
               size="sm"
               onClick={() => {
-                document.getElementById("project-smtp")?.focus();
+                const section = document.getElementById("project-smtp");
+                section?.focus({ preventScroll: true });
+                section?.scrollIntoView({
+                  behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                    ? "instant"
+                    : "smooth",
+                });
               }}
             >
               {t("projectSmtp")}

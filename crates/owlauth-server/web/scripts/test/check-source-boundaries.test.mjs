@@ -96,3 +96,35 @@ test("checks HTML, code, workers, storage and style sinks regardless of identifi
     /remote URL/u,
   );
 });
+
+test("allows only reviewed DocsLink destinations in localized anchor hrefs", () => {
+  const file = "control/components/DocsLink.tsx";
+  const en = "https://owlauth-docs.owlfoundry.org/guide/providers#google";
+  const zh = "https://owlauth-docs.owlfoundry.org/zh/guide/providers#google";
+  const anchor = `<DocsAnchor href={chinese ? "${zh}" : "${en}"}>Docs</DocsAnchor>`;
+  assert.deepEqual(checkSource(file, anchor), []);
+  for (const source of [
+    anchor.replace(zh, "https://other.example/guide/providers#google"),
+    anchor.replace(zh, `${zh}?user=public`),
+    anchor.replaceAll("DocsAnchor", "img"),
+    `fetch("${en}")`,
+    `<DocsAnchor href="${en}" />`,
+  ])
+    assert.match(checkSource(file, source)[0], /remote URL/u, source);
+  assert.notEqual(checkSource("runtime/main.tsx", anchor).length, 0);
+  assert.notEqual(
+    checkSource("runtime/main.tsx", 'import "../control/components/DocsLink";').length,
+    0,
+  );
+});
+
+test("allows reviewed examples only as form placeholders, never as request destinations", () => {
+  const file = "control/features/webhooks/WebhookEndpointDetail.tsx";
+  const url = "https://api.example.com/webhooks/owlauth";
+  assert.deepEqual(checkSource(file, `<Input placeholder="${url}" />`), []);
+  assert.match(checkSource(file, `fetch("${url}")`)[0], /remote URL/u);
+  assert.match(
+    checkSource(file, `<Input placeholder="https://other.example/webhooks/owlauth" />`)[0],
+    /remote URL/u,
+  );
+});

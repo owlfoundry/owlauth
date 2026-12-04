@@ -79,7 +79,7 @@ response!(ServiceDescriptor {
     schema_version: String, product: String, instance_id: String, api_base_url: String,
     api_versions: Vec<String>, credential_class: String, mcp_url: Option<String>,
 });
-response!(SystemCapabilities { deployment_id: String, api_version: String, capabilities: Vec<String> });
+response!(SystemCapabilities { deployment_id: String, api_version: String, auth_url: String, capabilities: Vec<String> });
 
 request!(DrainMaintenance { max_items: Option<u32> });
 response!(MaintenanceDrainReport {
@@ -116,7 +116,13 @@ response!(ProjectOverview {
     project: Project,
     application_count: u64,
     provider_count: u64,
-    user_count: u64
+    user_count: u64,
+    #[serde(default)]
+    redirect_configured: bool,
+    #[serde(default)]
+    login_configured: bool,
+    #[serde(default)]
+    integration_keys_available: bool,
 });
 request!(ProjectPolicyUpdate {
     access_token_ttl_seconds: u32,
@@ -170,6 +176,7 @@ response!(ProviderPreflightResult {
 });
 response!(Provider {
     id: String, key: String, kind: ProviderKind, display_name: String, issuer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] brand: Option<String>,
     client_id: String, scopes: Vec<String>, status: ResourceStatus, revision: i64, callback_uri: String,
 });
 page!(Providers, Provider);
@@ -180,6 +187,7 @@ response!(ProviderAssignment {
     provider_id: String
 });
 response!(ProviderAssignments { items: Vec<ProviderAssignment> });
+page!(ProviderApplicationAssignments, ProviderAssignment);
 
 request!(CreateServerKey { name: String });
 response!(ServerKey { id: String, key_id: String, name: String, display_prefix: String, created_at: String, revoked_at: Option<String>, last_used_at: Option<String> });
@@ -347,6 +355,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Post project!("/signing-keys/rotate"), "rotateSigningKey", key, "202", RotateSigningKey => SigningKeyRotation;
         Post project!("/signing-keys/{key_id}/revoke"), "revokeSigningKey", key, "200", _ => SigningKey;
         Get project!("/providers"), "listProviders", key, "200", _ => Providers, PAGINATION;
+        Get project!("/providers/{provider_id}/applications"), "listProviderApplications", key, "200", _ => ProviderApplicationAssignments, PAGINATION;
         Post project!("/providers"), "createProvider", key, "201", CreateProvider => Provider;
         Get provider!(""), "getProvider", key, "200", _ => Provider;
         Patch provider!(""), "updateProvider", key, "200", UpdateProvider => Provider;

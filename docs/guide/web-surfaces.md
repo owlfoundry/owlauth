@@ -5,7 +5,7 @@
 | Surface | Listener and path | Audience | Session custody |
 | --- | --- | --- | --- |
 | Hosted Auth UI | Auth (`/auth/`) | End users signing in, confirming email, logging out, or proving identity | Transaction-scoped `HttpOnly` Runtime cookies and CSRF |
-| Control Console | Control (`/console/`) | Deployment operators | Operator API key held in page memory only |
+| Control Console | Control (`/console/`) | Deployment operators | Signed 24-hour `HttpOnly` Control session cookie |
 
 ## Control Console (`/console/`)
 
@@ -14,9 +14,9 @@ Open `/console/` on the Control listener (`http://localhost:8081/console/` in lo
 ![OwlAuth Control Console Project workspace](/images/control-console.png)
 
 - **Deployment administration:** Create and switch Projects, manage Deployment SMTP fallback, and inspect System Status capabilities.
-- **Project & Application setup:** Configure Application allowed origins, redirect URIs, user projection fields, assigned upstream providers (GitHub / OIDC with issuer preflight), passwordless email policy, and Project SMTP.
+- **Project & Application setup:** Configure Application origins, redirect URIs and user profile fields. Use **Quick integration** to copy the Auth URL, public IDs, and publishable key for your SDK. [Set up Google, GitHub, or Custom OIDC](providers.md) using the callback preview, then connect the provider to Applications.
 - **Keys, users & webhooks:** Rotate or revoke Ed25519 signing keys, mint and revoke Project server keys, inspect user identities and active sessions, create and confirm two-stage identity mutations (`link`, `unlink`, `merge`), and manage signed webhook endpoints, test deliveries, and replays.
-- **In-memory credential handling:** The operator key lives strictly in JavaScript closure memory. Locking the console, receiving `401`, reloading, or leaving the page (`pagehide`/bfcache) immediately clears the credential and all cached query state. One-time server keys and webhook secrets require explicit acknowledgement before closing the reveal dialog.
+- **Console session:** The operator key is sent only when unlocking and is not saved by the web app. A signed `HttpOnly; SameSite=Strict` cookie remains valid across reloads and tabs for 24 hours, or until the operator key is rotated. **Lock console** clears the cookie and local query cache; use it on a shared workstation. One-time credentials still require explicit acknowledgement.
 
 ## Hosted Auth UI (`/auth/`)
 
@@ -24,7 +24,7 @@ Open a Hosted Auth UI transaction at its `hosted_url`. Applications receive this
 
 ![OwlAuth Hosted Auth UI showing Email, GitHub, and OIDC sign-in methods](/images/hosted-auth.png)
 
-- **Sign-in (`/auth/interactions/{id}`):** Displays the Application's enabled providers and passwordless email options (verification code or sign-in link), plus explicit existing-browser-session reuse when available.
+- **Sign-in (`/auth/interactions/{id}`):** The named Application displays its enabled providers and an inline email form when email is enabled. An existing browser session can be explicitly reused from the quick-continue card.
 - **Email magic links (`/auth/email/confirm/{challenge}`):** A `GET` displays the confirmation screen. The user clicks the confirmation button to consume the proof, keeping automated link scans from completing sign-in.
 - **Browser logout (`/auth/browser-logout/{preparation}`):** Confirmation ends the shared Project browser session and revokes the associated Application session. Application logout alone leaves the shared Project browser session active.
 - **Identity proof (`/auth/identity-mutations/{intent}`):** Guides users through proving each required slot (`link`, `unlink`, `merge`) before Control applies the final mutation.

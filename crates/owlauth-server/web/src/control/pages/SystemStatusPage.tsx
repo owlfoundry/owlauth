@@ -39,7 +39,22 @@ export function SystemStatusPage() {
               value: <CopyValue value={system.deployment_id} />,
             },
             { id: "version", term: t("apiVersion"), value: system.api_version },
-            { id: "capabilities", term: t("capabilities"), value: system.capabilities.join(", ") },
+            {
+              id: "capabilities",
+              term: t("capabilities"),
+              value: (
+                <ul className="flex flex-wrap gap-1.5">
+                  {system.capabilities.map((capability) => (
+                    <li
+                      key={capability}
+                      className="rounded-full border border-owl-border bg-owl-sidebar px-2.5 py-0.5 text-xs text-owl-muted"
+                    >
+                      {capability.replaceAll("_", " ")}
+                    </li>
+                  ))}
+                </ul>
+              ),
+            },
           ]}
         />
       </Section>

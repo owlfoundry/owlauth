@@ -1,5 +1,6 @@
 import { useControlT } from "../i18n";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 
 import { useLocale } from "../../shared/i18n";
 import { formatDuration } from "../../shared/i18n/format";
@@ -10,7 +11,7 @@ import { projectParams, projectPath } from "../api/paths";
 import { keys, useProject, useRead } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
 import { useRouteId } from "../app/useRouteIds";
-import { useUnsavedChanges } from "../app/UnsavedChangesGuard";
+import { useAfterDiscard, useUnsavedChanges } from "../app/UnsavedChangesGuard";
 import { CommandError, DecisionDialog, useCommand } from "../components/Command";
 import type { Decision } from "../components/Command";
 import { Resource, ResourceStatus } from "../components/Resources";
@@ -40,7 +41,9 @@ export function ProjectSettingsPage() {
           <PolicyForm key={`${id}:${String(policy.data.revision)}`} id={id} policy={policy.data} />
         )}
       </Resource>
-      {project.data && <ProjectLifecycle project={project.data} />}
+      {project.data && project.data.status !== "deleting" && (
+        <ProjectLifecycle project={project.data} />
+      )}
     </>
   );
 }
@@ -79,6 +82,7 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
             <Input
               {...field}
               required
+              placeholder="Acme production"
               value={name}
               onChange={(event) => {
                 setName(event.target.value);
@@ -86,10 +90,11 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
             />
           )}
         </Field>
-        <Field label={t("belongsTo")} optional>
+        <Field label={t("belongsTo")} description={t("projectOwnerHelp")} optional>
           {(field) => (
             <Input
               {...field}
+              placeholder="acme"
               value={owner}
               onChange={(event) => {
                 setOwner(event.target.value);
@@ -114,9 +119,9 @@ function ProjectMetadata({ project }: { readonly project: Schema<"Project"> }) {
 }
 
 const ttlFields = [
-  ["access_token_ttl_seconds", "accessTokenSeconds"],
-  ["application_session_ttl_seconds", "applicationSessionSeconds"],
-  ["browser_session_ttl_seconds", "browserSessionSeconds"],
+  ["access_token_ttl_seconds", "accessTokenSeconds", "accessTokenTtlHelp"],
+  ["application_session_ttl_seconds", "applicationSessionSeconds", "applicationSessionTtlHelp"],
+  ["browser_session_ttl_seconds", "browserSessionSeconds", "browserSessionTtlHelp"],
 ] as const;
 
 function PolicyForm({
@@ -159,11 +164,18 @@ function PolicyForm({
           }, "lifetimePolicySaved");
         }}
       >
-        {ttlFields.map(([key, label]) => (
+        {ttlFields.map(([key, label, help]) => (
           <Field
             key={key}
             label={t(label)}
-            description={formatDuration(Number(values[key]), locale)}
+            description={
+              <>
+                {t(help)}{" "}
+                <span className="font-mono">
+                  {values[key] === "" ? "—" : formatDuration(Number(values[key]), locale)}
+                </span>
+              </>
+            }
           >
             {(field) => (
               <Input
@@ -194,6 +206,8 @@ function PolicyForm({
 }
 
 function ProjectLifecycle({ project }: { readonly project: Schema<"Project"> }) {
+  const navigate = useNavigate();
+  const afterDiscard = useAfterDiscard();
   const t = useControlT();
   const { api, queries } = useUnlocked();
   const [decision, setDecision] = useState<Decision | null>(null);
@@ -203,48 +217,47 @@ function ProjectLifecycle({ project }: { readonly project: Schema<"Project"> }) 
   const body = { expected_revision: project.revision };
   return (
     <Section title={t("dangerZone")} description={t("projectLifecycleHelp")} bordered tone="danger">
-      {project.status !== "deleting" && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={() => {
-              setDecision({
-                title: label,
-                label,
-                action: async () => {
-                  await write(
-                    api.POST(disabled ? `${projectPath}/enable` : `${projectPath}/disable`, {
-                      params,
-                      body,
-                      headers: new IdempotencyAttempt().headers,
-                    }),
-                  );
-                  await queries.invalidateQueries({ queryKey: keys.projects });
-                },
-              });
-            }}
-          >
-            {t(label)}
-          </Button>
-          <Button
-            variant="danger"
-            onClick={() => {
-              setDecision({
-                title: "deleteProjectQuestion",
-                label: "deleteProject",
-                description: "deleteProjectWarning",
-                destructive: true,
-                exact: project.name,
-                action: async () => {
-                  await write(api.DELETE(projectPath, { params, body }));
-                  await queries.invalidateQueries({ queryKey: keys.projects });
-                },
-              });
-            }}
-          >
-            {t("deleteProject")}
-          </Button>
-        </div>
-      )}
+      <div className="flex flex-wrap gap-3">
+        <Button
+          onClick={() => {
+            setDecision({
+              title: label,
+              label,
+              action: async () => {
+                await write(
+                  api.POST(disabled ? `${projectPath}/enable` : `${projectPath}/disable`, {
+                    params,
+                    body,
+                    headers: new IdempotencyAttempt().headers,
+                  }),
+                );
+                await queries.invalidateQueries({ queryKey: keys.projects });
+              },
+            });
+          }}
+        >
+          {t(label)}
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => {
+            setDecision({
+              title: "deleteProjectQuestion",
+              label: "deleteProject",
+              description: "deleteProjectWarning",
+              destructive: true,
+              exact: project.name,
+              action: async () => {
+                await write(api.DELETE(projectPath, { params, body }));
+                void queries.invalidateQueries({ queryKey: keys.projects });
+                await afterDiscard(() => navigate("/", { replace: true }));
+              },
+            });
+          }}
+        >
+          {t("deleteProject")}
+        </Button>
+      </div>
       {decision !== null && (
         <DecisionDialog
           decision={decision}

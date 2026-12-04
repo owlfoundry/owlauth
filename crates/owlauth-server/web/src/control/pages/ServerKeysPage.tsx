@@ -13,6 +13,7 @@ import {
   PageHeader,
   SpecList,
   Timestamp,
+  truncateId,
 } from "../../shared/ui";
 import { IdempotencyAttempt, OneTimeAttempt, read, write } from "../api/client";
 import type { Schema } from "../api/client";
@@ -21,6 +22,7 @@ import { cursorQuery, keys, usePages, useRead } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
 import { useRouteId } from "../app/useRouteIds";
 import { DecisionDialog, OneTimeCommandError, useCommand } from "../components/Command";
+import { DocsLink } from "../components/DocsLink";
 import { LoadMore, NoRows, Resource, ResourceStatus } from "../components/Resources";
 import { useSecretReveal } from "../components/SecretRevealDialog";
 
@@ -44,22 +46,41 @@ export function ServerKeysPage() {
       <PageHeader
         eyebrow={t("security")}
         title={t("serverKeys")}
-        description={t("serverKeysHelp")}
+        description={
+          <>
+            {t("serverKeysHelp")} <DocsLink topic="security">{t("docs")}</DocsLink>
+          </>
+        }
         actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setCreate(true);
-            }}
-          >
-            {t("createServerKey")}
-          </Button>
+          keysQuery.items.length > 0 && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setCreate(true);
+              }}
+            >
+              {t("createServerKey")}
+            </Button>
+          )
         }
       />
       <InlineAlert title={t("serverKeyRotation")}>{t("serverKeyRotationHelp")}</InlineAlert>
       <Resource request={keysQuery}>
         {keysQuery.items.length === 0 ? (
-          <NoRows label={t("serverKeyRows")} />
+          <NoRows
+            label={t("serverKeyRows")}
+            description={t("serverKeysEmptyHelp")}
+            actions={
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCreate(true);
+                }}
+              >
+                {t("createServerKey")}
+              </Button>
+            }
+          />
         ) : (
           <DataTable<ServerKey>
             label={t("serverKeyList")}
@@ -94,7 +115,12 @@ export function ServerKeysPage() {
                 id: "id",
                 header: t("keyId"),
                 cell: (key) => (
-                  <CopyValue value={key.key_id} label={t("copyNamedKeyId", { name: key.name })} />
+                  <CopyValue
+                    size="xs"
+                    displayValue={truncateId(key.key_id)}
+                    value={key.key_id}
+                    label={t("copyNamedKeyId", { name: key.name })}
+                  />
                 ),
               },
               {
@@ -220,6 +246,16 @@ function InspectKey({
               { id: "id", term: t("keyId"), value: <CopyValue value={result.data.key_id} /> },
               { id: "fingerprint", term: t("displayPrefix"), value: result.data.display_prefix },
               {
+                id: "created",
+                term: t("created"),
+                value: <Timestamp value={result.data.created_at} />,
+              },
+              {
+                id: "used",
+                term: t("lastUsed"),
+                value: <Timestamp value={result.data.last_used_at} />,
+              },
+              {
                 id: "revoked",
                 term: t("revoked"),
                 value: <Timestamp value={result.data.revoked_at} />,
@@ -269,7 +305,16 @@ function CreateServerKey({
         }}
       >
         <Field label={t("keyName")}>
-          {(field) => <Input {...field} name="name" autoComplete="off" required />}
+          {(field) => (
+            <Input
+              {...field}
+              name="name"
+              placeholder="Backend production"
+              autoComplete="off"
+              maxLength={128}
+              required
+            />
+          )}
         </Field>
         <OneTimeCommandError error={command.error} attempt={attempt} onReset={command.clearError} />
         <div className="flex justify-end gap-2">

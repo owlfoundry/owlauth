@@ -2,6 +2,8 @@ import type { en } from "./en";
 
 export const zhCN = {
   language: "语言",
+  showPassword: "显示密码",
+  hidePassword: "隐藏密码",
   copyValue: "复制值",
   copied: "已复制到剪贴板。",
   copyFailed: "复制失败。",

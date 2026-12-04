@@ -1,6 +1,6 @@
 import { useSharedT } from "../i18n";
 import { X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { Button } from "./Button";
@@ -50,7 +50,7 @@ export function InlineAlert({
         {title !== undefined && <p className="font-semibold">{title}</p>}
         {children}
       </div>
-      {actions != null && <div className="mt-2 flex flex-wrap gap-2">{actions}</div>}
+      {actions != null && <div className="mt-2 flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -72,18 +72,34 @@ interface ToastItemProps {
 export function ToastItem({ toast, onDismiss }: ToastItemProps) {
   const t = useSharedT();
   const { id, durationMs = 6_000, tone = "info", title, message } = toast;
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
-    if (durationMs === null) return;
+    if (durationMs === null || hovered || focused) return;
     const timer = window.setTimeout(() => {
       onDismiss(id);
     }, durationMs);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [durationMs, id, onDismiss]);
+  }, [durationMs, id, onDismiss, hovered, focused]);
 
   return (
+    // The list item observes interaction solely to pause dismissal; its button handles actions.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <li
+      onPointerEnter={() => {
+        setHovered(true);
+      }}
+      onPointerLeave={() => {
+        setHovered(false);
+      }}
+      onFocus={() => {
+        setFocused(true);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
       className={`pointer-events-auto flex items-start justify-between gap-3 rounded-md border px-4 py-3 shadow-sm ${tones[tone]}`}
     >
       <div role="status" aria-atomic="true">
@@ -94,6 +110,7 @@ export function ToastItem({ toast, onDismiss }: ToastItemProps) {
         variant="quiet"
         size="sm"
         iconOnly
+        className="text-[inherit]! hover:bg-current/10!"
         aria-label={t("dismiss", { title: title })}
         onClick={() => {
           onDismiss(id);

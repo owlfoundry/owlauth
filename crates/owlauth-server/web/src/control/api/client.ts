@@ -19,17 +19,12 @@ interface ClientOptions {
   readonly signal?: AbortSignal;
 }
 
-export function createControlClient(
-  operatorKey: string,
-  options: ClientOptions = {},
-): ControlSession {
+export function createControlClient(options: ClientOptions = {}): ControlSession {
   const base = readConfiguredBase("control");
   const baseUrl = assertSameOriginPlaneUrl(base, base).href;
-  let activeKey = operatorKey;
   const lifetime = new AbortController();
   const fetcher = options.fetcher ?? ((request: Request) => window.fetch(request));
   function dispose() {
-    activeKey = "";
     options.signal?.removeEventListener("abort", dispose);
     lifetime.abort();
   }
@@ -38,7 +33,7 @@ export function createControlClient(
   const api = createClient<paths>({
     baseUrl,
     mode: "cors",
-    credentials: "omit",
+    credentials: "same-origin",
     redirect: "error",
     async fetch(request) {
       const signal = AbortSignal.any([request.signal, lifetime.signal]);
@@ -46,8 +41,7 @@ export function createControlClient(
       const url = assertSameOriginPlaneUrl(request.url, base);
       const headers = new Headers(request.headers);
       headers.delete("Authorization");
-      if (url.pathname.startsWith(`${base}v1/`))
-        headers.set("Authorization", `Bearer ${activeKey}`);
+      if (url.pathname.startsWith(`${base}v1/`)) headers.set("X-OwlAuth-Console", "1");
       else if (
         ![`${base}.well-known/owlauth`, `${base}health`, `${base}ready`].includes(url.pathname)
       ) {
@@ -58,7 +52,7 @@ export function createControlClient(
           headers,
           signal,
           mode: "cors",
-          credentials: "omit",
+          credentials: "same-origin",
           redirect: "error",
           cache: "no-store",
         }),
@@ -75,25 +69,55 @@ export function createControlClient(
   return { api, dispose };
 }
 
-export async function verifyControlKey(operatorKey: string, options: ClientOptions = {}) {
-  const session = createControlClient(operatorKey, options);
-  try {
-    const system = await read(session.api.GET("/v1/system"));
-    if (
-      typeof system.deployment_id !== "string" ||
-      !system.deployment_id ||
-      typeof system.api_version !== "string" ||
-      !system.api_version ||
-      !Array.isArray(system.capabilities) ||
-      !system.capabilities.every((capability) => typeof capability === "string")
-    ) {
-      throw new ControlRequestError(401);
-    }
-    return { session, system };
-  } catch {
-    session.dispose();
-    throw new ControlRequestError(401);
+export function requestConsoleSession(
+  method: "POST" | "DELETE",
+  body?: string,
+  signal?: AbortSignal,
+) {
+  const base = readConfiguredBase("control");
+  const url = assertSameOriginPlaneUrl(`${base}console/session`, base);
+  return window.fetch(
+    new Request(url, {
+      method,
+      headers: {
+        "X-OwlAuth-Console": "1",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      credentials: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+      ...(body === undefined ? {} : { body }),
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+}
+
+export async function sessionCapabilities(
+  response: Response,
+): Promise<Schema<"SystemCapabilities">> {
+  if (!response.ok) throw new ControlRequestError(response.status);
+  const data: unknown = await response.json();
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !("auth_url" in data) ||
+    typeof data.auth_url !== "string" ||
+    !("deployment_id" in data) ||
+    typeof data.deployment_id !== "string" ||
+    !("api_version" in data) ||
+    typeof data.api_version !== "string" ||
+    !("capabilities" in data) ||
+    !Array.isArray(data.capabilities) ||
+    !data.capabilities.every((capability) => typeof capability === "string")
+  ) {
+    throw new Error("Invalid Control system response");
   }
+  return {
+    auth_url: data.auth_url,
+    deployment_id: data.deployment_id,
+    api_version: data.api_version,
+    capabilities: data.capabilities,
+  };
 }
 
 interface Result<T = unknown> {

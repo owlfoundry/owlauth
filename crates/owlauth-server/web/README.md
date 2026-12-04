@@ -57,6 +57,7 @@ roots separately and never serves this directory from the filesystem.
 
 Runtime serves login, email verification (OTP and explicit magic-link confirmation), browser logout,
 and identity-mutation proof flows under Auth origin using transaction-scoped cookies and CSRF
-tokens. Control serves deployment and Project administration under Control origin using an in-memory
-operator key that is wiped on lock, `401`, `pagehide`, or bfcache restore and isolated from browser
-storage.
+tokens. Control serves deployment and Project administration under Control origin using a
+server-issued `HttpOnly; SameSite=Strict` browser session. The Console sends the operator key only
+to establish that session and never retains it. Explicit lock clears the cookie and the local query
+cache.

@@ -1,5 +1,5 @@
 import { useControlT } from "../i18n";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { OwlAuthMark } from "../../shared/brand/OwlAuthMark";
 import { Button, Field, InlineAlert, LanguageSwitcher, PasswordInput } from "../../shared/ui";
@@ -8,12 +8,15 @@ import { useControlSession } from "./ControlSessionProvider";
 
 export function LockedEntry() {
   const t = useControlT();
-  const { state, unlock } = useControlSession();
+  const { state, unlock, lock } = useControlSession();
   const ref = useRef<HTMLInputElement>(null);
   const verifying = state.status === "verifying";
-  useEffect(() => {
-    if (!verifying) ref.current?.focus();
-  }, [verifying]);
+  useLayoutEffect(() => {
+    const input = ref.current;
+    if (input === null || verifying) return;
+    if (state.status === "denied" || state.status === "unavailable") input.value = "";
+    input.focus();
+  }, [state.status, verifying]);
   useEffect(() => {
     const clearInput = () => {
       if (ref.current !== null) ref.current.value = "";
@@ -41,36 +44,52 @@ export function LockedEntry() {
           <p className="owl-marker-label">{t("controlPlane")}</p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">{t("consoleName")}</h1>
           <p className="mt-2 text-sm text-owl-muted">{t("unlockIntro")}</p>
-          <form
-            className="mt-6 grid gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const input = ref.current;
-              if (!verifying && input !== null && input.value !== "") {
-                const key = input.value;
-                input.value = "";
-                void unlock(key);
-              }
-            }}
-          >
-            <Field label={t("operatorKey")}>
-              {(field) => (
-                <PasswordInput
-                  {...field}
-                  ref={ref}
-                  required
-                  autoComplete="off"
-                  disabled={verifying}
-                />
+          {state.status === "checking" || state.status === "locking" ? (
+            <p role="status" className="mt-6 text-sm text-owl-muted">
+              {t(state.status === "checking" ? "checkingSession" : "lockingSession")}
+            </p>
+          ) : state.status === "lockFailed" ? (
+            <div className="mt-6 space-y-3">
+              <InlineAlert tone="danger">{t("lockFailed")}</InlineAlert>
+              <Button onClick={lock}>{t("lockConsole")}</Button>
+            </div>
+          ) : (
+            <form
+              className="mt-6 grid gap-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const input = ref.current;
+                if (!verifying && input !== null && input.value !== "") {
+                  void unlock(input.value);
+                }
+              }}
+            >
+              <Field label={t("operatorKey")}>
+                {(field) => (
+                  <PasswordInput
+                    {...field}
+                    ref={ref}
+                    required
+                    autoComplete="off"
+                    placeholder="owl_ctrl_v1_…"
+                    disabled={verifying}
+                  />
+                )}
+              </Field>
+              {state.status === "networkError" && (
+                <InlineAlert tone="danger">{t("unlockNetworkError")}</InlineAlert>
               )}
-            </Field>
-            {state.status === "denied" && (
-              <InlineAlert tone="danger">{t("verificationFailure")}</InlineAlert>
-            )}
-            <Button type="submit" variant="primary" busy={verifying} fullWidth>
-              {t("unlockConsole")}
-            </Button>
-          </form>
+              {state.status === "unavailable" && (
+                <InlineAlert tone="danger">{t("unlockFailed")}</InlineAlert>
+              )}
+              {state.status === "denied" && (
+                <InlineAlert tone="danger">{t("verificationFailure")}</InlineAlert>
+              )}
+              <Button type="submit" variant="primary" busy={verifying} fullWidth>
+                {t("unlockConsole")}
+              </Button>
+            </form>
+          )}
         </section>
         <p className="mt-4 text-center font-mono text-[11px] text-owl-subtle">
           {t("operatorKeyNotice")}

@@ -72,6 +72,7 @@ export default defineConfig({
             text: "产品",
             items: [
               { text: "托管登录界面与控制台", link: "/zh/guide/web-surfaces" },
+              { text: "配置身份提供商", link: "/zh/guide/providers" },
               { text: "架构", link: "/zh/guide/architecture" },
             ],
           },
@@ -134,6 +135,7 @@ export default defineConfig({
             text: "Hosted UI & Control Console",
             link: "/guide/web-surfaces",
           },
+          { text: "Configure identity providers", link: "/guide/providers" },
           { text: "Architecture", link: "/guide/architecture" },
         ],
       },

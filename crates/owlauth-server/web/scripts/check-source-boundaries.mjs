@@ -20,6 +20,69 @@ const forbiddenNames = new Map([
 ]);
 const remoteUrl = /https?:\/\/|(?:^|[\s(=])\/\/[\w\p{L}.[%-]/iu;
 
+const docsUrl =
+  /^https:\/\/owlauth-docs\.owlfoundry\.org\/(?:zh\/)?guide\/(?:providers#(?:google|github|custom-oidc)|web-surfaces|sdks|building-saas|security)$/u;
+
+function isDocsAnchorUrl(relative, node) {
+  if (
+    relative !== "control/components/DocsLink.tsx" ||
+    !ts.isStringLiteral(node) ||
+    !docsUrl.test(node.text)
+  )
+    return false;
+  // Only literal branches of the localized href, never remote fetch or computed destinations.
+  const conditional = node.parent;
+  if (
+    !ts.isConditionalExpression(conditional) ||
+    (node !== conditional.whenTrue && node !== conditional.whenFalse)
+  )
+    return false;
+  const expression = conditional.parent;
+  if (!ts.isJsxExpression(expression)) return false;
+  const attribute = expression.parent;
+  if (
+    !ts.isJsxAttribute(attribute) ||
+    !ts.isIdentifier(attribute.name) ||
+    attribute.name.text !== "href"
+  )
+    return false;
+  const opening = attribute.parent.parent;
+  return (
+    (ts.isJsxOpeningElement(opening) || ts.isJsxSelfClosingElement(opening)) &&
+    ts.isIdentifier(opening.tagName) &&
+    opening.tagName.text === "DocsAnchor"
+  );
+}
+
+function isExamplePlaceholder(relative, node) {
+  if (!ts.isStringLiteral(node)) return false;
+  const file = new Map([
+    [
+      "control/features/applications/ConfigurationFields.tsx",
+      new Set([
+        "https://app.example.com",
+        "http://localhost:3000",
+        "https://app.example.com/auth/callback",
+      ]),
+    ],
+    [
+      "control/features/webhooks/WebhookEndpointDetail.tsx",
+      new Set(["https://api.example.com/webhooks/owlauth"]),
+    ],
+  ]);
+  if (!file.get(relative)?.has(node.text)) return false;
+  let parent = node.parent;
+  if (ts.isArrayLiteralExpression(parent)) parent = parent.parent;
+  if (ts.isJsxExpression(parent)) parent = parent.parent;
+  if (!ts.isJsxAttribute(parent) || !ts.isIdentifier(parent.name)) return false;
+  const opening = parent.parent.parent;
+  if (!ts.isJsxSelfClosingElement(opening) || !ts.isIdentifier(opening.tagName)) return false;
+  return (
+    (parent.name.text === "placeholder" && opening.tagName.text === "Input") ||
+    (parent.name.text === "placeholders" && opening.tagName.text === "StringListField")
+  );
+}
+
 async function walk(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
   const nested = await Promise.all(
@@ -144,7 +207,12 @@ export function checkSource(relative, source) {
         if (forbidden !== undefined) fail(`forbidden ${forbidden} (${node.text})`);
       }
       if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) {
-        if (remoteUrl.test(node.text)) fail("forbidden remote URL");
+        if (
+          remoteUrl.test(node.text) &&
+          !isDocsAnchorUrl(relative, node) &&
+          !isExamplePlaceholder(relative, node)
+        )
+          fail("forbidden remote URL");
       }
 
       const propertyNode = ts.isPropertyAccessExpression(node)

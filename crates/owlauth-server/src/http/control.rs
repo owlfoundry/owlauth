@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     middleware::{Next, from_fn},
     response::{IntoResponse, Redirect, Response},
-    routing::{MethodFilter, get, on},
+    routing::{MethodFilter, get, on, post},
 };
 use owlauth_types::control::{ServiceDescriptor, SystemCapabilities};
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{
     Plane,
+    console_session::{ConsoleAuthorized, ConsoleSession},
     middleware::RequestContext,
     server::{authorization, credential, read_json},
 };
@@ -32,6 +33,8 @@ struct ControlState {
     key: ControlApiKey,
     descriptor: ServiceDescriptor,
     capabilities: Vec<String>,
+    auth_url: String,
+    session: ConsoleSession,
 }
 
 pub(crate) fn full_router(
@@ -68,12 +71,15 @@ pub(crate) fn full_router(
     } else {
         descriptor.mcp_url = None;
     }
+    let session = ConsoleSession::new(&key, &descriptor.instance_id, control_url);
     let api = business_routes(service.clone(), key.clone(), &catalog);
     let mut routes = base(ControlState {
         pool: service.pool,
         key: key.clone(),
         descriptor,
         capabilities,
+        auth_url: service.auth_url.origin().ascii_serialization(),
+        session: session.clone(),
     })
     .merge(api);
     if mcp_enabled {
@@ -89,7 +95,8 @@ pub(crate) fn full_router(
     let origin = control_url.origin().ascii_serialization();
     let routes = routes.layer(from_fn(move |request: Request, next: Next| {
         let origin = origin.clone();
-        async move { api_browser_admission(&origin, request, next).await }
+        let session = session.clone();
+        async move { api_browser_admission(&origin, Some(&session), request, next).await }
     }));
     super::shell(routes.merge(console(control_url)), true, timeout)
 }
@@ -113,7 +120,12 @@ fn console(url: &Url) -> Router {
         .merge(web_assets::assets(WebPlane::Control))
 }
 
-async fn api_browser_admission(origin: &str, request: Request, next: Next) -> Response {
+async fn api_browser_admission(
+    origin: &str,
+    session: Option<&ConsoleSession>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let ctx = request
         .extensions()
         .get::<RequestContext>()
@@ -127,10 +139,15 @@ async fn api_browser_admission(origin: &str, request: Request, next: Next) -> Re
             &ctx.id,
         );
     }
+    if request.uri().path().starts_with("/v1/")
+        && session.is_some_and(|session| session.authorize(request.headers(), request.method()))
+    {
+        request.extensions_mut().insert(ConsoleAuthorized);
+    }
     next.run(request).await
 }
 
-fn admitted_browser_request(headers: &HeaderMap, method: &Method, origin: &str) -> bool {
+pub(super) fn admitted_browser_request(headers: &HeaderMap, method: &Method, origin: &str) -> bool {
     let has_metadata = headers
         .keys()
         .any(|name| name.as_str().starts_with("sec-fetch-"));
@@ -162,6 +179,12 @@ fn base(state: ControlState) -> Router {
         .route("/ready", get(ready))
         .route("/.well-known/owlauth", get(discovery))
         .route("/v1/system", get(system))
+        .route(
+            "/console/session",
+            post(start_console_session)
+                .delete(end_console_session)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
         .with_state(state)
 }
 
@@ -187,17 +210,87 @@ async fn discovery(State(state): State<ControlState>) -> Json<Value> {
 async fn system(
     State(state): State<ControlState>,
     Extension(ctx): Extension<RequestContext>,
-    headers: HeaderMap,
+    request: Request,
 ) -> Response {
-    if let Err(error) = authentication(&state.key, &headers) {
+    if let Err(error) = control_authentication(&state.key, &request) {
         return super::error::response(&error, Plane::Control, &ctx.id);
     }
-    Json(SystemCapabilities {
+    Json(system_capabilities(state)).into_response()
+}
+
+fn system_capabilities(state: ControlState) -> SystemCapabilities {
+    SystemCapabilities {
         deployment_id: state.descriptor.instance_id,
         api_version: "v1".into(),
         capabilities: state.capabilities,
-    })
-    .into_response()
+        auth_url: state.auth_url,
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnlockConsole {
+    operator_key: String,
+}
+
+async fn start_console_session(
+    State(state): State<ControlState>,
+    Extension(ctx): Extension<RequestContext>,
+    request: Request,
+) -> Response {
+    use axum::extract::FromRequest;
+    let result = async {
+        if !state
+            .session
+            .endpoint_admitted(request.headers(), request.method())
+        {
+            return Err(AppError::new(
+                ErrorKind::Forbidden,
+                "Console browser origin",
+            ));
+        }
+        let Json(input) = Json::<UnlockConsole>::from_request(request, &())
+            .await
+            .map_err(|_| AppError::new(ErrorKind::Invalid, "Console session request"))?;
+        let key = zeroize::Zeroizing::new(input.operator_key);
+        if !state.key.matches(&key) {
+            return Err(AppError::new(ErrorKind::Unauthorized, "Control credential"));
+        }
+        let cookie = state.session.issue()?;
+        Ok((
+            [(header::SET_COOKIE, cookie)],
+            Json(system_capabilities(state)),
+        )
+            .into_response())
+    }
+    .await;
+    result.unwrap_or_else(|error| super::error::response(&error, Plane::Control, &ctx.id))
+}
+
+async fn end_console_session(
+    State(state): State<ControlState>,
+    Extension(ctx): Extension<RequestContext>,
+    request: Request,
+) -> Response {
+    if !state
+        .session
+        .endpoint_admitted(request.headers(), request.method())
+    {
+        let error = AppError::new(ErrorKind::Forbidden, "Console browser origin");
+        return super::error::response(&error, Plane::Control, &ctx.id);
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, state.session.clear())],
+    )
+        .into_response()
+}
+
+fn control_authentication(key: &ControlApiKey, request: &Request) -> Result<(), AppError> {
+    if request.extensions().get::<ConsoleAuthorized>().is_some() {
+        return Ok(());
+    }
+    authentication(key, request.headers())
 }
 
 pub(super) fn authentication(key: &ControlApiKey, headers: &HeaderMap) -> Result<(), AppError> {
@@ -349,7 +442,7 @@ async fn invoke(
     path: &str,
     request: Request,
 ) -> Result<Response, AppError> {
-    authentication(&state.key, request.headers())?;
+    control_authentication(&state.key, &request)?;
     let bad = || AppError::new(ErrorKind::Invalid, "Control request");
     let method = if request.method() == Method::HEAD {
         Method::GET
@@ -595,6 +688,10 @@ pub(super) mod tests {
         key: ControlApiKey,
         mcp: bool,
     ) -> Router {
+        router_at(service, key, CONTROL, mcp)
+    }
+
+    fn router_at(service: ControlService, key: ControlApiKey, control: &str, mcp: bool) -> Router {
         super::full_router(
             service,
             key,
@@ -602,12 +699,12 @@ pub(super) mod tests {
                 schema_version: "1".into(),
                 product: "owlauth-server".into(),
                 instance_id: "track2-test".into(),
-                api_base_url: format!("{CONTROL}v1/"),
+                api_base_url: format!("{control}v1/"),
                 api_versions: vec!["v1".into()],
                 credential_class: "operator-api-key".into(),
                 mcp_url: None,
             },
-            &Url::parse(CONTROL).unwrap(),
+            &Url::parse(control).unwrap(),
             mcp,
             TIMEOUT,
         )
@@ -713,10 +810,206 @@ pub(super) mod tests {
         (status, value)
     }
 
+    async fn provider_application_pages(
+        app: &Router,
+        project: &str,
+        first: &Value,
+        provider: &str,
+    ) {
+        let second = control(
+            app,
+            Method::POST,
+            &format!("{project}/applications"),
+            json!({"name":"Second app","allowed_origins":[],"redirect_uris":[],"projection_fields":[]}),
+            201,
+        )
+        .await;
+        let second_id = second["id"].as_str().unwrap();
+        control(
+            app,
+            Method::PUT,
+            &format!("{project}/applications/{second_id}/providers/{provider}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        let lookup = format!("{project}/providers/{provider}/applications");
+        let page = control(
+            app,
+            Method::GET,
+            &format!("{lookup}?limit=1"),
+            Value::Null,
+            200,
+        )
+        .await;
+        let cursor = page["next_cursor"].as_str().unwrap();
+        let next = control(
+            app,
+            Method::GET,
+            &format!("{lookup}?limit=1&cursor={cursor}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        let ids = [
+            &page["items"][0]["application_id"],
+            &next["items"][0]["application_id"],
+        ];
+        assert!(ids.contains(&&first["id"]) && ids.contains(&&second["id"]));
+        assert!(next["next_cursor"].is_null());
+        let other = control(
+            app,
+            Method::POST,
+            "/v1/projects",
+            json!({"name":"Other project"}),
+            201,
+        )
+        .await;
+        let other_id = other["id"].as_str().unwrap();
+        control(
+            app,
+            Method::GET,
+            &format!("/v1/projects/{other_id}/providers/{provider}/applications"),
+            Value::Null,
+            404,
+        )
+        .await;
+    }
+
     async fn control(app: &Router, method: Method, path: &str, body: Value, status: u16) -> Value {
         let result = request(app, method, path, &operator(), body, &[]).await;
         assert_eq!(result.0, status, "{path}: {}", result.1);
         result.1
+    }
+
+    async fn browser(
+        app: &Router,
+        method: Method,
+        path: &str,
+        origin: Option<&str>,
+        console: bool,
+        cookie: Option<&str>,
+    ) -> axum::response::Response {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("sec-fetch-site", "same-origin")
+            .header("content-type", "application/json");
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        if console {
+            request = request.header("x-owlauth-console", "1");
+        }
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
+        }
+        app.clone()
+            .oneshot(
+                request
+                    .body(Body::from(json!({"operator_key": operator()}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn console_session_stays_on_control_http_and_enforces_browser_admission() {
+        let Some(config) = config(
+            "http::control::tests::console_session_stays_on_control_http_and_enforces_browser_admission",
+        ) else {
+            return;
+        };
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://unused:unused@127.0.0.1/unused")
+            .unwrap();
+        let (service, key, _) = service(config, pool);
+        for (control, origin, name, secure) in [
+            (CONTROL, "https://control.test", "__Host-owl_console", true),
+            (
+                "http://localhost:8081/",
+                "http://localhost:8081",
+                "owl_console",
+                false,
+            ),
+        ] {
+            let app = router_at(service.clone(), key.clone(), control, true);
+            let endpoint = "/console/session";
+            for (supplied, header) in [
+                (None, true),
+                (Some("https://other.test"), true),
+                (Some(origin), false),
+            ] {
+                assert_eq!(
+                    browser(&app, Method::POST, endpoint, supplied, header, None)
+                        .await
+                        .status(),
+                    403
+                );
+            }
+            let started = browser(&app, Method::POST, endpoint, Some(origin), true, None).await;
+            assert_eq!(started.status(), 200);
+            let issued = started.headers()["set-cookie"].to_str().unwrap();
+            let (cookie, attributes) = issued.split_once(';').unwrap();
+            assert!(cookie.starts_with(&format!("{name}=v1.")));
+            assert!(!issued.contains(&operator()));
+            let flags = "; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400";
+            assert_eq!(
+                format!(";{attributes}"),
+                if secure {
+                    format!("{flags}; Secure")
+                } else {
+                    flags.into()
+                }
+            );
+            let probe = browser(&app, Method::GET, "/v1/system", None, true, Some(cookie)).await;
+            assert_eq!(probe.status(), 200);
+            let json: Value =
+                serde_json::from_slice(&to_bytes(probe.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(json["auth_url"], "https://auth.test");
+            assert_eq!(
+                browser(&app, Method::GET, "/v1/system", None, false, Some(cookie))
+                    .await
+                    .status(),
+                401
+            );
+            assert_eq!(
+                browser(&app, Method::POST, "/mcp", Some(origin), true, Some(cookie))
+                    .await
+                    .status(),
+                401
+            );
+            assert_eq!(
+                browser(&app, Method::DELETE, endpoint, None, true, Some(cookie))
+                    .await
+                    .status(),
+                403
+            );
+            let ended = browser(
+                &app,
+                Method::DELETE,
+                endpoint,
+                Some(origin),
+                true,
+                Some(cookie),
+            )
+            .await;
+            assert_eq!(ended.status(), 204);
+            assert_eq!(
+                ended.headers()["set-cookie"],
+                format!(
+                    "{name}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}",
+                    if secure { "; Secure" } else { "" }
+                )
+            );
+            assert_eq!(
+                browser(&app, Method::GET, "/v1/system", None, true, None)
+                    .await
+                    .status(),
+                401
+            );
+        }
     }
 
     #[tokio::test]
@@ -783,7 +1076,9 @@ pub(super) mod tests {
                 .starts_with("owl_pk_")
         );
         let a = format!("{apps}/{}", created["id"].as_str().unwrap());
-        let p=control(&app,Method::POST,&format!("{base}/providers"),json!({"key":"demo","kind":"oidc","display_name":"OIDC","issuer":"https://issuer.example.com/","client_id":"client","client_secret":"test-client-secret","scopes":["openid"]}),201).await;
+        let p=control(&app,Method::POST,&format!("{base}/providers"),json!({"key":"demo","kind":"oidc","display_name":"OIDC","issuer":"https://accounts.google.com/","client_id":"client","client_secret":"test-client-secret","scopes":["openid"]}),201).await;
+        assert_eq!(p["brand"], "google");
+        assert_eq!(p["kind"], "oidc");
         assert!(!p.to_string().contains("test-client-secret"));
         let pd = p["id"].as_str().unwrap();
         control(
@@ -794,6 +1089,7 @@ pub(super) mod tests {
             200,
         )
         .await;
+        provider_application_pages(&app, &base, &created, pd).await;
         assert_eq!(
             control(
                 &app,
@@ -975,7 +1271,7 @@ pub(super) mod tests {
                 .iter()
                 .filter(|action| action.as_str() == "createProject")
                 .count(),
-            1
+            2 // Original request once, plus the project used to verify assignment isolation.
         );
         assert!(audits.iter().any(|action| action == "deleteProject"));
         let stored:String=sqlx::query_scalar("SELECT response_body::text FROM control_idempotency_records WHERE operation='createServerKey'").fetch_one(&pool).await.unwrap();
@@ -1317,7 +1613,7 @@ mod web_tests {
                 )
                 .route("/mcp", get(|| async { StatusCode::OK }))
                 .layer(from_fn(move |request, next| {
-                    api_browser_admission(origin, request, next)
+                    api_browser_admission(origin, None, request, next)
                 })),
             true,
             Duration::from_secs(1),

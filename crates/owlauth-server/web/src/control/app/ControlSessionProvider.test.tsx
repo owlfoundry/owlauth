@@ -69,75 +69,61 @@ function mountSession() {
   };
 }
 
-function mockServer() {
-  const fetcher = vi.fn(() =>
-    Promise.resolve(
-      Response.json({ deployment_id: "d1", api_version: "v1", capabilities: ["projects"] }),
-    ),
-  );
+const system = {
+  deployment_id: "d1",
+  api_version: "v1",
+  auth_url: "https://auth.example.test",
+  capabilities: ["projects"],
+};
+
+it("probes an existing browser session without unlocking or retaining an operator key", async () => {
+  const fetcher = vi.fn((request: Request) => {
+    expect(new URL(request.url).pathname).toBe("/control/v1/system");
+    expect(request.headers.get("X-OwlAuth-Console")).toBe("1");
+    expect(request.headers.has("Authorization")).toBe(false);
+    expect(request.credentials).toBe("same-origin");
+    return Promise.resolve(Response.json(system));
+  });
   vi.stubGlobal("fetch", fetcher);
-  return fetcher;
-}
-async function unlockAndPrime() {
+  mountSession();
+  expect(await screen.findByText("unlocked")).toBeInTheDocument();
+  fireEvent(window, new Event("pagehide"));
+  expect(screen.getByText("unlocked")).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("exchanges an operator key, clears query state on lock, and requests cookie deletion", async () => {
+  const fetcher = vi.fn(async (request: Request) => {
+    const path = new URL(request.url).pathname;
+    if (request.method === "GET") return new Response(null, { status: 401 });
+    expect(path).toBe("/control/console/session");
+    expect(request.headers.get("X-OwlAuth-Console")).toBe("1");
+    expect(request.headers.has("Authorization")).toBe(false);
+    if (request.method === "DELETE") return new Response(null, { status: 204 });
+    expect(await request.json()).toEqual({ operator_key: "operator-test" });
+    return Response.json(system);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const session = mountSession();
+  expect(await screen.findByText("locked")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
   fireEvent.click(await screen.findByRole("button", { name: "Prime cache" }));
-}
-
-it.each(["lock", "pagehide", "bfcache"] as const)(
-  "disposes on %s and synchronously removes the previous query cache",
-  async (reason) => {
-    const fetcher = mockServer();
-    const session = mountSession();
-    await unlockAndPrime();
-    switch (reason) {
-      case "lock":
-        fireEvent.click(screen.getByRole("button", { name: "Lock" }));
-        break;
-      case "pagehide":
-        fireEvent(window, new Event("pagehide"));
-        break;
-      case "bfcache": {
-        fireEvent(window, new PageTransitionEvent("pageshow", { persisted: false }));
-        expect(screen.getByText("unlocked")).toBeInTheDocument();
-        fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
-        break;
-      }
-    }
-    expect(screen.getByText("locked")).toBeInTheDocument();
-    session.cacheClean();
-    await expect(session.api().GET("/v1/system")).rejects.toMatchObject({ name: "AbortError" });
-    expect(fetcher).toHaveBeenCalledOnce();
-  },
-);
+  fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+  session.cacheClean();
+  expect(await screen.findByText("locked")).toBeInTheDocument();
+  await expect(session.api().GET("/v1/system")).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetcher.mock.calls.map(([request]) => request.method)).toEqual(["GET", "POST", "DELETE"]);
+});
 
 it("clears the unlocked cache when a background request receives an unauthorized response", async () => {
-  const fetcher = mockServer();
+  const fetcher = vi.fn(() => Promise.resolve(Response.json(system)));
+  vi.stubGlobal("fetch", fetcher);
   const session = mountSession();
-  await unlockAndPrime();
+  fireEvent.click(await screen.findByRole("button", { name: "Prime cache" }));
   fetcher.mockResolvedValueOnce(new Response("private rejection", { status: 401 }));
   await act(async () => {
     await expect(session.api().GET("/v1/system")).rejects.toMatchObject({ status: 401 });
     session.cacheClean();
   });
-  expect(screen.getByText("denied")).toBeInTheDocument();
-});
-
-it("does not restore an unlock whose verification finishes after pagehide", async () => {
-  let finish: (response: Response) => void = () => {
-    throw new Error("Fetch did not start");
-  };
-  const pending = new Promise<Response>((resolve) => {
-    finish = resolve;
-  });
-  const fetcher = vi.fn(() => pending);
-  vi.stubGlobal("fetch", fetcher);
-  mountSession();
-  fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
-  expect(screen.getByText("verifying")).toBeInTheDocument();
-  fireEvent(window, new Event("pagehide"));
-  await act(async () => {
-    finish(Response.json({ deployment_id: "d1", api_version: "v1", capabilities: [] }));
-    await pending;
-  });
-  expect(screen.getByText("locked")).toBeInTheDocument();
+  expect(await screen.findByText("locked")).toBeInTheDocument();
 });

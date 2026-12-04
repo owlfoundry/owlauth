@@ -32,6 +32,7 @@ import { read } from "../api/client";
 import { appParams, applicationPath } from "../api/paths";
 import { keys, useProject, useProjects, useRead } from "../api/queries";
 import { useControlSession, useUnlocked } from "./ControlSessionProvider";
+import { DocsLink } from "../components/DocsLink";
 import { projectNavigation, projectUrl } from "./routes";
 
 type NavIcon = ComponentType<{ readonly size?: number; readonly className?: string }>;
@@ -60,7 +61,10 @@ function Navigation({
   const { system } = useUnlocked();
   const { lock } = useControlSession();
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      data-select-viewport={compactHeader ? "" : undefined}
+      className={`flex h-full min-h-0 flex-col ${compactHeader ? "overflow-y-auto" : ""}`}
+    >
       {!compactHeader && (
         <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-owl-border px-4">
           <OwlAuthMark size={28} />
@@ -70,7 +74,11 @@ function Navigation({
           </span>
         </header>
       )}
-      <nav aria-label={t("console")} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+      {projectId !== undefined && <ProjectSwitcher projectId={projectId} onNavigate={onNavigate} />}
+      <nav
+        aria-label={t("console")}
+        className={`flex-1 space-y-3 px-3 py-3 ${compactHeader ? "shrink-0" : "overflow-y-auto"}`}
+      >
         <div className="grid gap-0.5">
           <p className="owl-marker-label px-2 pb-1">{t("deployment")}</p>
           <NavItem to="/" end icon={FolderKanban} onNavigate={onNavigate}>
@@ -137,6 +145,96 @@ function NavItem({
   );
 }
 
+function ProjectSwitcher({
+  projectId,
+  onNavigate,
+}: {
+  readonly projectId: string;
+  readonly onNavigate?: (() => void) | undefined;
+}) {
+  const t = useControlT();
+  const projects = useProjects();
+  const project = useProject(projectId).data;
+  const navigate = useNavigate();
+  const listed = projects.items.filter(({ status }) => status !== "deleting");
+  const options = listed.map(({ id, name, status }) => ({
+    value: id,
+    label: name,
+    badge: status === "disabled" ? t("projectDisabledBadge") : undefined,
+  }));
+  if (!options.some(({ value }) => value === projectId))
+    options.unshift({
+      value: projectId,
+      label: project?.name ?? t("currentProject"),
+      badge: project?.status === "disabled" ? t("projectDisabledBadge") : undefined,
+    });
+  return (
+    <div className="relative z-30 grid shrink-0 gap-2 border-b border-owl-border px-3 py-3">
+      <Select
+        aria-label={t("switchProject")}
+        value={projectId}
+        options={options}
+        icon={<FolderKanban size={15} aria-hidden="true" className="shrink-0 text-owl-accent" />}
+        className="min-h-9 py-1.5 font-medium"
+        onValueChange={(value) => {
+          void navigate(projectUrl(value));
+          onNavigate?.();
+        }}
+        footer={
+          <>
+            {projects.hasNextPage && (
+              <Button
+                size="sm"
+                fullWidth
+                variant="quiet"
+                busy={projects.isFetchingNextPage}
+                onClick={() => {
+                  void projects.fetchNextPage();
+                }}
+              >
+                {t("loadMoreProjects")}
+              </Button>
+            )}
+            <Link
+              to="/"
+              onClick={onNavigate}
+              className="block rounded-md px-2 py-1.5 text-sm font-medium text-owl-accent hover:bg-owl-accent-soft"
+            >
+              {t("viewAllProjects")}
+            </Link>
+          </>
+        }
+      />
+      {project !== undefined && (
+        <dl className="grid gap-0.5 rounded-md border border-owl-border/80 bg-owl-surface/80 px-2.5 py-1.5 text-xs text-owl-muted">
+          <div className="flex items-center justify-between gap-2">
+            <dt className="shrink-0 text-[11px]">{t("publicIdShort")}</dt>
+            <dd>
+              <CopyValue
+                size="xs"
+                value={project.public_id}
+                displayValue={truncateId(project.public_id, 6, 3)}
+                label={t("copyProjectPublicId")}
+              />
+            </dd>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <dt className="shrink-0 text-[11px]">{t("internalIdShort")}</dt>
+            <dd>
+              <CopyValue
+                size="xs"
+                value={project.id}
+                displayValue={truncateId(project.id, 6, 3)}
+                label={t("copyProjectInternalId")}
+              />
+            </dd>
+          </div>
+        </dl>
+      )}
+    </div>
+  );
+}
+
 function ProjectNavigation({
   projectId,
   onNavigate,
@@ -146,64 +244,8 @@ function ProjectNavigation({
 }) {
   const t = useControlT();
   const { system } = useUnlocked();
-  const projects = useProjects();
-  const project = useProject(projectId).data;
-  const navigate = useNavigate();
-  const listed = projects.items.filter(({ status }) => status !== "deleting");
   return (
     <div className="grid gap-3 border-t border-owl-border pt-3">
-      <div className="grid gap-2">
-        <Select
-          aria-label={t("switchProject")}
-          value={projectId}
-          className="min-h-9 py-1.5 font-medium"
-          onChange={(event) => {
-            void navigate(projectUrl(event.target.value));
-          }}
-        >
-          {!listed.some(({ id }) => id === projectId) && (
-            <option value={projectId}>{project?.name ?? t("currentProject")}</option>
-          )}
-          {listed.map(({ id, name, status }) => (
-            <option key={id} value={id}>
-              {name}
-              {status === "disabled" ? t("projectDisabledSuffix") : ""}
-            </option>
-          ))}
-        </Select>
-        {projects.hasNextPage && (
-          <Button
-            size="sm"
-            variant="quiet"
-            busy={projects.isFetchingNextPage}
-            onClick={() => {
-              void projects.fetchNextPage();
-            }}
-          >
-            {t("loadMoreProjects")}
-          </Button>
-        )}
-        {project !== undefined && (
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded-md border border-owl-border/80 bg-owl-surface/80 px-2.5 py-1.5 text-xs text-owl-muted">
-            <dt className="text-[11px]">{t("publicIdShort")}</dt>
-            <dd>
-              <CopyValue
-                value={project.public_id}
-                displayValue={truncateId(project.public_id, 6, 3)}
-                label={t("copyProjectPublicId")}
-              />
-            </dd>
-            <dt className="text-[11px]">{t("internalIdShort")}</dt>
-            <dd>
-              <CopyValue
-                value={project.id}
-                displayValue={truncateId(project.id, 6, 3)}
-                label={t("copyProjectInternalId")}
-              />
-            </dd>
-          </dl>
-        )}
-      </div>
       {projectNavigation.map(({ labelKey, items }) => {
         const visible = items.filter(({ capability }) => system.capabilities.includes(capability));
         return visible.length === 0 ? null : (
@@ -392,6 +434,7 @@ export function WorkspaceShell() {
             <Breadcrumbs projectId={projectId} applicationId={applicationId} userId={userId} />
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <DocsLink topic="web">{t("docs")}</DocsLink>
             <LanguageSwitcher />
             <Button size="sm" variant="quiet" className="lg:hidden" onClick={lock}>
               {t("lock")}

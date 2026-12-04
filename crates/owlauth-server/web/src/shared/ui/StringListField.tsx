@@ -35,6 +35,8 @@ interface StringListFieldProps {
   readonly onChange: (values: string[]) => void;
   readonly validateItem?: ItemValidator;
   readonly itemLabel?: string;
+  readonly placeholder?: string;
+  readonly placeholders?: readonly string[];
   readonly addLabel?: string;
   readonly disabled?: boolean;
 }
@@ -47,6 +49,8 @@ export function StringListField({
   validateItem,
   itemLabel,
   addLabel,
+  placeholders,
+  placeholder,
   disabled = false,
 }: StringListFieldProps) {
   const t = useSharedT();
@@ -95,6 +99,7 @@ export function StringListField({
                   <Input
                     {...field}
                     value={row}
+                    placeholder={placeholders?.[index % placeholders.length] ?? placeholder}
                     onChange={(event) => {
                       onChange(
                         rows.map((current, position) =>

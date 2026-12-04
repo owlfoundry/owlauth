@@ -19,6 +19,7 @@ export function EmailMagicFlow({ data }: { readonly data: MagicBootstrap }) {
     return (
       <TerminalView
         projectName={project_name}
+        tone="danger"
         title={t("incompleteLink")}
         message={t("incompleteLinkHelp")}
       />

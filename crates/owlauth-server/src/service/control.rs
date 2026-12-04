@@ -382,6 +382,11 @@ impl ControlService {
                 self.provider_uri(&mut value, &project_public_id(conn, p).await?)?;
                 Ok(value)
             }
+            "listProviderApplications" => {
+                let provider = call.id("provider_id")?;
+                get_project_resource(conn, p, provider, db::PROVIDER).await?;
+                db::provider_applications(conn, p, provider, call.page()?).await
+            }
             "getProviderEgressPolicy" => db::get(conn, db::EGRESS, "id=$1", args![p]).await,
             "listServerKeys" => list_project(conn, call, p, db::SERVER_KEY).await,
             "getServerKey" => {
@@ -1313,6 +1318,16 @@ impl ControlService {
             self.auth_url.as_str().trim_end_matches('/')
         );
         value["callback_uri"] = Value::String(target);
+        let issuer = value["issuer"]
+            .as_str()
+            .ok_or_else(|| internal("provider issuer"))?;
+        let kind = value["kind"]
+            .as_str()
+            .ok_or_else(|| internal("provider kind"))?;
+        if let Some(brand) = super::auth::provider_brand(super::auth::provider_kind(kind)?, issuer)
+        {
+            value["brand"] = Value::String(brand);
+        }
         Ok(())
     }
 

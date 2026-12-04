@@ -129,6 +129,31 @@ pub(crate) async fn application_providers(
     .ok_or_else(|| AppError::new(ErrorKind::NotFound, "application"))
 }
 
+pub(crate) async fn provider_applications(
+    conn: &mut PgConnection,
+    project: Uuid,
+    provider: Uuid,
+    page: Page,
+) -> Result<Value, AppError> {
+    let mut rows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT application_id
+        FROM application_provider_assignments WHERE project_id=$1 AND provider_id=$2
+        AND ($3::uuid IS NULL OR application_id > $3) ORDER BY application_id LIMIT $4",
+    )
+    .bind(project)
+    .bind(provider)
+    .bind(page.after)
+    .bind(i64::from(page.limit) + 1)
+    .fetch_all(conn)
+    .await?;
+    let next = page.trim(&mut rows, Uuid::to_string);
+    let items: Vec<_> = rows
+        .into_iter()
+        .map(|application| json!({"application_id": application.to_string(), "provider_id": provider.to_string()}))
+        .collect();
+    Ok(json!({"items": items, "next_cursor": next}))
+}
+
 /// Run a fixed resource mutation; caller checks project ownership before reaching this boundary.
 pub(crate) async fn change(
     conn: &mut PgConnection,
@@ -238,7 +263,20 @@ pub(crate) async fn overview(conn: &mut PgConnection, p: Uuid) -> Result<Value, 
         "SELECT jsonb_build_object('project', to_jsonb(data),
         'application_count', (SELECT count(*) FROM applications WHERE project_id=r.id),
         'provider_count', (SELECT count(*) FROM provider_configurations WHERE project_id=r.id),
-        'user_count', (SELECT count(*) FROM project_users WHERE project_id=r.id))
+         'user_count', (SELECT count(*) FROM project_users WHERE project_id=r.id),
+        'redirect_configured', EXISTS(SELECT 1 FROM applications a WHERE a.project_id=r.id AND a.status='active'
+          AND cardinality(a.redirect_uris)>0),
+        'login_configured', EXISTS(SELECT 1 FROM applications a WHERE a.project_id=r.id AND a.status='active'
+          AND cardinality(a.redirect_uris)>0 AND (
+            (r.email_enabled AND a.email_enabled AND (r.email_otp_enabled OR r.email_magic_link_enabled)
+              AND EXISTS(SELECT 1 FROM smtp_configurations s WHERE (s.project_id=r.id OR s.project_id IS NULL) AND s.status='active'))
+            OR EXISTS(SELECT 1 FROM application_provider_assignments m JOIN provider_configurations p
+              ON p.project_id=m.project_id AND p.id=m.provider_id WHERE m.project_id=a.project_id AND m.application_id=a.id
+              AND p.status='active' AND p.secret_envelope IS NOT NULL))),
+        'integration_keys_available', (EXISTS(SELECT 1 FROM application_publishable_keys k JOIN applications a
+          ON a.project_id=k.project_id AND a.id=k.application_id WHERE a.project_id=r.id AND a.status='active'
+          AND cardinality(a.redirect_uris)>0 AND k.revoked_at IS NULL)
+          OR EXISTS(SELECT 1 FROM project_server_keys k WHERE k.project_id=r.id AND k.revoked_at IS NULL)))
         FROM projects r CROSS JOIN LATERAL (SELECT {}) data WHERE r.id=$1",
         PROJECT.fields
     );

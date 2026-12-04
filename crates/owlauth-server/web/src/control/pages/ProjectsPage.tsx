@@ -9,6 +9,7 @@ import {
   Checkbox,
   CopyValue,
   DataTable,
+  EmptyState,
   Field,
   Input,
   ModalDialog,
@@ -23,7 +24,7 @@ import { keys, useProjects } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
 import { projectUrl } from "../app/routes";
 import { CommandError, useCommand } from "../components/Command";
-import { LoadMore, NoRows, Resource, ResourceStatus } from "../components/Resources";
+import { LoadMore, Resource, ResourceStatus } from "../components/Resources";
 
 export function ProjectsPage() {
   const t = useControlT();
@@ -46,14 +47,16 @@ export function ProjectsPage() {
         title={t("projects")}
         description={t("projectsHelp")}
         actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setCreate(true);
-            }}
-          >
-            {t("createProject")}
-          </Button>
+          projects.items.length > 0 && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setCreate(true);
+              }}
+            >
+              {t("createProject")}
+            </Button>
+          )
         }
       />
       <div className="flex flex-wrap items-center gap-3">
@@ -86,7 +89,38 @@ export function ProjectsPage() {
       </div>
       <Resource request={projects}>
         {visible.length === 0 ? (
-          <NoRows label={t("matchProjectRows")} />
+          projects.items.length === 0 ? (
+            <EmptyState
+              title={t("noProjects")}
+              description={t("projectsEmptyHelp")}
+              actions={
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setCreate(true);
+                  }}
+                >
+                  {t("createProject")}
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              title={t("noProjectMatches")}
+              description={t("projectFiltersHelp")}
+              icon={<Search size={17} />}
+              actions={
+                <Button
+                  onClick={() => {
+                    setSearch("");
+                    setInactive(true);
+                  }}
+                >
+                  {t("resetProjectFilters")}
+                </Button>
+              }
+            />
+          )
         ) : (
           <DataTable<Schema<"Project">>
             label={t("projects")}
@@ -176,10 +210,21 @@ function CreateProject({ onClose }: { readonly onClose: () => void }) {
         }}
       >
         <Field label={t("name")}>
-          {(props) => <Input {...props} name="name" required autoComplete="off" maxLength={128} />}
+          {(props) => (
+            <Input
+              {...props}
+              name="name"
+              placeholder="Acme production"
+              required
+              autoComplete="off"
+              maxLength={128}
+            />
+          )}
         </Field>
-        <Field label={t("belongsTo")} optional>
-          {(props) => <Input {...props} name="owner" autoComplete="off" maxLength={128} />}
+        <Field label={t("belongsTo")} description={t("projectOwnerHelp")} optional>
+          {(props) => (
+            <Input {...props} name="owner" placeholder="acme" autoComplete="off" maxLength={128} />
+          )}
         </Field>
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">

@@ -1,4 +1,11 @@
 export const en = {
+  logoutContinuing: "Signing out…",
+  logoutContinuingHelp: "You’ll return to the app shortly.",
+  secondExistingAccount: "Second account",
+  proofsRequired: "Verify each account above before continuing.",
+  emailMethodFixedLogin: "To use another method, return to the app and start a new sign-in.",
+  emailMethodFixedMutation:
+    "Ask the person who sent this request for a new verification link to use another method.",
   documentTitle: "OwlAuth Hosted Authentication",
   unavailableTitle: "Authentication is temporarily unavailable",
   unavailableHelp: "Return to the app and try again in a moment.",
@@ -59,8 +66,8 @@ export const en = {
     "Open the latest link from your email again. If it still doesn’t work, return to the original page and request a new link.",
   confirmEmailVerification: "Confirm email verification",
   confirmEmailSignIn: "Confirm email sign-in",
-  confirmMutationHelp: "Confirm this email address for the identity request you started.",
-  confirmSignInHelp: "Confirm that you want to use this email address to sign in.",
+  confirmMutationHelp: "Confirm the verification request using the link you opened.",
+  confirmSignInHelp: "Continue signing in using the link you opened.",
   linkExpired: "This link is invalid or expired. Open the latest email or request a new link.",
   confirmLinkError:
     "We couldn’t confirm this email link. Try reopening the latest link from your email.",
@@ -79,7 +86,7 @@ export const en = {
     "No verification methods are available. Ask the person who sent this request for help.",
   verificationComplete: "Verification complete",
   verificationCompleteHelp:
-    "The operator can now finalize this change in the Control Console. Identity ownership hasn’t changed yet.",
+    "The person who sent this request can now finish the change. Identity ownership hasn’t changed yet.",
   identityCancelled: "Identity request cancelled",
   identityFinalized: "Identity request already finalized",
   identityRecovery:
@@ -87,7 +94,7 @@ export const en = {
   identityVerificationHelp: "Verify the identities below so the operator can finalize this change.",
   confirmProofError:
     "We couldn’t confirm these proofs. Try again or ask the person who sent the request for help.",
-  confirmProof: "Confirm proof ready",
+  confirmProof: "Complete verification",
   signInExpired: "Sign-in request expired",
   signInEnded: "This sign-in request has ended",
   signInRecovery: "Return to the app and start a new sign-in if you still need access.",
@@ -95,6 +102,7 @@ export const en = {
   continuingHelp: "If you aren’t redirected, return to the app and start a new sign-in.",
   noSignInMethods: "No sign-in methods available",
   noSignInMethodsHelp: "Return to the app or ask the project operator for help signing in.",
+  quickContinue: "Already signed in",
   signInTo: "Sign in to {application}",
   chooseSignIn: "Choose how you’d like to continue.",
   signInProviderError:

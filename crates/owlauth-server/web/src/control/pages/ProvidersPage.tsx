@@ -2,8 +2,8 @@ import { useControlT } from "../i18n";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 
-import { ProviderIcon } from "../../shared/brand/ProviderIcon";
-import { Button, CopyValue, PageHeader, Section, SpecList } from "../../shared/ui";
+import { ProviderIcon, providerBrandIcon } from "../../shared/brand/ProviderIcon";
+import { Button, CopyValue, PageHeader, Section, SideSheet, SpecList } from "../../shared/ui";
 import { read, write } from "../api/client";
 import type { Schema } from "../api/client";
 import { projectParams, providerPath, providersPath } from "../api/paths";
@@ -12,6 +12,8 @@ import { useUnlocked } from "../app/ControlSessionProvider";
 import { useRouteId } from "../app/useRouteIds";
 import { DecisionDialog } from "../components/Command";
 import { LoadMore, NoRows, Resource, ResourceStatus } from "../components/Resources";
+import { ProviderApplications } from "../features/providers/ProviderApplications";
+import type { Preset } from "../features/providers/ProviderEditor";
 import { ProviderEditor, ReplaceProviderSecret } from "../features/providers/ProviderEditor";
 import { ProviderEgressPolicy } from "../features/providers/ProviderEgressPolicy";
 
@@ -27,24 +29,43 @@ export function ProvidersPage() {
       }),
     ),
   );
-  const [create, setCreate] = useState(false);
+  const [preset, setPreset] = useState<Preset | null>(null);
+  const [saved, setSaved] = useState<Schema<"Provider"> | null>(null);
   return (
     <>
       <PageHeader
         eyebrow={t("authentication")}
         title={t("providers")}
         description={t("providersHelp")}
-        actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setCreate(true);
-            }}
-          >
-            {t("createProviderAction")}
-          </Button>
-        }
       />
+      <Section title={t("chooseProvider")} bordered={false}>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {(
+            [
+              ["google", "Google", "googleCatalog"],
+              ["github", "GitHub", "githubCatalog"],
+              ["oidc", t("customOidc"), "oidcCatalog"],
+            ] as const
+          ).map(([kind, name, description]) => (
+            <button
+              type="button"
+              key={kind}
+              aria-label={name}
+              aria-describedby={`provider-${kind}-summary`}
+              className="grid gap-2 rounded-lg border border-owl-border bg-owl-surface p-4 text-left hover:border-owl-accent"
+              onClick={() => {
+                setPreset(kind);
+              }}
+            >
+              <ProviderIcon provider={kind} size={26} />
+              <span className="font-semibold">{name}</span>
+              <span id={`provider-${kind}-summary`} className="text-sm text-owl-muted">
+                {t(description)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </Section>
       <Section title={t("configuredProviders")} bordered={false}>
         <Resource request={list}>
           {list.items.length === 0 ? (
@@ -58,7 +79,7 @@ export function ProvidersPage() {
                   id={provider.id}
                   providerKey={provider.key}
                   name={provider.display_name}
-                  kind={provider.kind}
+                  kind={providerBrandIcon(provider.kind, provider.brand)}
                   status={provider.status}
                 />
               ))}
@@ -68,13 +89,30 @@ export function ProvidersPage() {
         </Resource>
       </Section>
       <ProviderEgressPolicy projectId={projectId} />
-      {create && (
+      {preset !== null && (
         <ProviderEditor
           projectId={projectId}
+          preset={preset}
           onClose={() => {
-            setCreate(false);
+            setPreset(null);
+          }}
+          onCreated={(provider) => {
+            setPreset(null);
+            setSaved(provider);
           }}
         />
+      )}
+      {saved !== null && (
+        <SideSheet
+          open
+          side="right"
+          title={t("providerSaved")}
+          onClose={() => {
+            setSaved(null);
+          }}
+        >
+          <ProviderApplications projectId={projectId} provider={saved} />
+        </SideSheet>
       )}
     </>
   );
@@ -92,7 +130,7 @@ function ProviderRow({
   readonly id: string;
   readonly providerKey: string;
   readonly name: string;
-  readonly kind: "github" | "oidc";
+  readonly kind: "google" | "github" | "oidc";
   readonly status: string;
 }) {
   const t = useControlT();
@@ -159,6 +197,7 @@ function ProviderRow({
                   ]}
                 />
                 <p className="text-sm text-owl-muted">{t("callbackHelp")}</p>
+                <ProviderApplications projectId={projectId} provider={data} />
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"

@@ -6,10 +6,11 @@ import {
   IdempotencyAttempt,
   read,
   OneTimeAttempt,
-  verifyControlKey,
+  sessionCapabilities,
 } from "./client";
 
 const system = {
+  auth_url: "https://auth.example.test",
   deployment_id: "deployment-1",
   api_version: "v1",
   capabilities: ["projects", "users"],
@@ -26,20 +27,21 @@ afterEach(() => document.querySelector('meta[name="owlauth-control-base"]')?.rem
 it("verifies using only a same-origin, non-redirecting request and preserves the full capability envelope", async () => {
   const fetcher = vi.fn((request: Request) => {
     expect(request.url).toBe(`${window.location.origin}/control/v1/system`);
-    expect(request.headers.get("Authorization")).toBe("Bearer operator-test");
+    expect(request.headers.get("Authorization")).toBeNull();
+    expect(request.headers.get("X-OwlAuth-Console")).toBe("1");
     expect(request.mode).toBe("cors");
-    expect(request.credentials).toBe("omit");
+    expect(request.credentials).toBe("same-origin");
     expect(request.redirect).toBe("error");
     expect(request.cache).toBe("no-store");
     return Promise.resolve(Response.json(system));
   });
-  const result = await verifyControlKey("operator-test", { fetcher });
-  expect(result.system).toEqual(system);
+  const session = createControlClient({ fetcher });
+  expect(await read(session.api.GET("/v1/system"))).toEqual(system);
   await expect(
-    result.session.api.GET("/v1/system", { baseUrl: "https://different.invalid/control/" }),
+    session.api.GET("/v1/system", { baseUrl: "https://different.invalid/control/" }),
   ).rejects.toThrow("outside");
   await expect(
-    result.session.api.GET("/v1/system", { baseUrl: `${window.location.origin}/outside/` }),
+    session.api.GET("/v1/system", { baseUrl: `${window.location.origin}/outside/` }),
   ).rejects.toThrow("outside");
   expect(fetcher).toHaveBeenCalledOnce();
 });
@@ -50,7 +52,7 @@ it("intercepts a 401 before returning it even without the result helper, and rev
     expect(request.signal.aborted).toBe(false);
     return Promise.resolve(new Response("private rejection text", { status: 401 }));
   });
-  const session = createControlClient("operator-test", { fetcher, onUnauthorized });
+  const session = createControlClient({ fetcher, onUnauthorized });
   await expect(session.api.GET("/v1/system")).rejects.toMatchObject({
     status: 401,
     name: "ControlRequestError",
@@ -68,7 +70,7 @@ it("keeps probes anonymous and hides malformed error bodies and server-supplied 
     }
     return Promise.resolve(new Response("secret-shaped raw rejection", { status: 422 }));
   });
-  const { api } = createControlClient("operator-test", { fetcher });
+  const { api } = createControlClient({ fetcher });
   await expect(
     read(api.GET("/health", { headers: { Authorization: "should-not-be-sent" } })),
   ).resolves.toEqual({ status: "ok" });
@@ -90,7 +92,7 @@ it("sends a reusable attempt key and describes a one-time conflict without promi
       Response.json({ code: "conflict", detail: "private detail" }, { status: 409 }),
     );
   });
-  const { api } = createControlClient("operator-test", { fetcher });
+  const { api } = createControlClient({ fetcher });
   const oneTime = new OneTimeAttempt();
   const submit = (name: string) =>
     oneTime.run({ name }, (headers) =>
@@ -118,11 +120,9 @@ it("sends a reusable attempt key and describes a one-time conflict without promi
 });
 
 it("denies an unrecognized system envelope with no diagnostic metadata", async () => {
-  const fetcher = () => Promise.resolve(Response.json({ ...system, capabilities: [42] }));
-  await expect(verifyControlKey("operator-test", { fetcher })).rejects.toMatchObject({
-    status: 401,
-    name: "ControlRequestError",
-  });
+  await expect(
+    sessionCapabilities(Response.json({ ...system, capabilities: [42] })),
+  ).rejects.toThrow("Invalid Control system response");
 });
 
 it("maps public codes and HTTP fallbacks without rendering untrusted problem details", () => {

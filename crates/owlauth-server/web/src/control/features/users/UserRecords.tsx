@@ -1,7 +1,7 @@
 import { useControlT } from "../../i18n";
 import { useState } from "react";
 
-import { Button, CopyValue, DataTable, Section, Timestamp } from "../../../shared/ui";
+import { Button, CopyValue, DataTable, Section, Timestamp, truncateId } from "../../../shared/ui";
 import { IdempotencyAttempt, read, write } from "../../api/client";
 import type { Schema } from "../../api/client";
 import { userParams, userPath } from "../../api/paths";
@@ -114,14 +114,25 @@ export function UserSessions({ projectId, userId }: UserScope) {
                       id: "id",
                       header: t("sessionId"),
                       rowHeader: true,
-                      cell: (entry) => <CopyValue value={entry.id} />,
+                      cell: (entry) => (
+                        <CopyValue value={entry.id} displayValue={truncateId(entry.id)} size="xs" />
+                      ),
                     },
                     ...(type === "application"
                       ? [
                           {
                             id: "application",
                             header: t("applicationId"),
-                            cell: (entry: Session) => entry.application_id ?? "—",
+                            cell: (entry: Session) =>
+                              entry.application_id ? (
+                                <CopyValue
+                                  value={entry.application_id}
+                                  displayValue={truncateId(entry.application_id)}
+                                  size="xs"
+                                />
+                              ) : (
+                                "—"
+                              ),
                           },
                         ]
                       : []),

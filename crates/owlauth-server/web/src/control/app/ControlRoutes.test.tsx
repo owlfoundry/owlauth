@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
@@ -10,6 +10,7 @@ import { controlRoutes } from "./router";
 const time = "2026-01-01T12:00:00Z";
 const consolePath = "/control/console";
 const system: Schema<"SystemCapabilities"> = {
+  auth_url: "https://auth.example.test",
   deployment_id: "deployment-test",
   api_version: "v1",
   capabilities: [
@@ -20,6 +21,7 @@ const system: Schema<"SystemCapabilities"> = {
     "users",
     "identity_mutation",
     "server_keys",
+    "signing_keys",
   ],
 };
 const project = {
@@ -67,11 +69,13 @@ function mount(path: string, handle: Handle) {
     if (request.method === "GET") {
       switch (url.pathname) {
         case "/control/v1/system":
-          return Response.json(system);
+          return new Response(null, { status: 401 });
         case "/control/v1/projects":
           return Response.json({ items: [project] });
         case apiProject:
           return Response.json(project);
+        case "/control/v1/projects/p4":
+          return Response.json({ ...project, id: "p4", name: "New project" });
       }
       if (url.pathname.endsWith("/overview")) {
         const id = url.pathname.split("/").at(-2);
@@ -83,6 +87,8 @@ function mount(path: string, handle: Handle) {
         });
       }
     }
+    if (request.method === "POST" && url.pathname === "/control/console/session")
+      return Response.json(system);
     throw new Error(`Unexpected ${request.method} ${url.pathname}`);
   });
   vi.stubGlobal("fetch", fetcher);
@@ -99,24 +105,26 @@ function mount(path: string, handle: Handle) {
   );
   return { router, fetcher };
 }
-function submitKey(key = "operator-test") {
-  const input = screen.getByLabelText("Operator API key");
-  expect(input).toHaveFocus();
+async function submitKey(key = "operator-test") {
+  const input = await screen.findByLabelText("Operator API key");
+  await waitFor(() => {
+    expect(input).toHaveFocus();
+  });
   expect(input).toHaveAttribute("type", "password");
   fireEvent.change(input, { target: { value: key } });
   fireEvent.click(screen.getByRole("button", { name: "Unlock console" }));
-  expect(input).toHaveValue("");
 }
 
 it("fails closed at the focused entry and reveals neither server details nor private route data", async () => {
   const { fetcher } = mount("/projects/p1/security/server-keys", () =>
     Response.json({ detail: "private diagnostic" }, { status: 401 }),
   );
-  submitKey("bad-key");
-  expect(await screen.findByRole("alert")).toHaveTextContent("The API key could not be verified.");
+  await submitKey("bad-key");
+  expect(await screen.findByRole("alert")).toHaveTextContent("The operator key is invalid.");
   expect(document.body).not.toHaveTextContent(/private diagnostic|bad-key|deployment-test/u);
   expect(screen.getByLabelText("Operator API key")).toHaveFocus();
-  expect(fetcher).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText("Operator API key")).toHaveValue("");
+  expect(fetcher.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
 });
 
 it("filters project rows, never links deleting projects, and creates into the project workspace", async () => {
@@ -135,7 +143,7 @@ it("filters project rows, never links deleting projects, and creates into the pr
       ],
     });
   });
-  submitKey();
+  await submitKey();
   expect(await screen.findByRole("link", { name: "Primary" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Disabled project" })).not.toBeInTheDocument();
   expect(screen.getByText("Deleting project")).toBeInTheDocument();
@@ -155,33 +163,81 @@ it("filters project rows, never links deleting projects, and creates into the pr
   fireEvent.click(dialog.getByRole("button", { name: "Create Project" }));
   expect(await screen.findByRole("heading", { name: "New project" })).toBeInTheDocument();
   expect(router.state.location.pathname).toBe(`${consolePath}/projects/p4`);
-  expect(screen.getByRole("combobox", { name: "Switch project" })).toHaveValue("p4");
+  await waitFor(() => {
+    expect(screen.getByRole("combobox", { name: "Switch project" })).toHaveTextContent(
+      "New project",
+    );
+  });
 });
 
-it("switches provider creation defaults without overwriting customized fields", async () => {
-  mount("/projects/p1/authentication/providers", (_request, url) => {
-    if (url.pathname === `${apiProject}/providers`) return Response.json({ items: [] });
+it("previews the Google callback before saving and connects the new provider to an application", async () => {
+  let assigned = false;
+  let saved = false;
+  const provider = {
+    id: "google-id",
+    key: "workspace",
+    kind: "oidc",
+    brand: "google",
+    display_name: "Google",
+    issuer: "https://accounts.google.com",
+    client_id: "test-client",
+    scopes: ["openid", "email", "profile"],
+    status: "active",
+    revision: 1,
+    callback_uri: `${system.auth_url}/projects/${project.public_id}/auth/callback/workspace`,
+  };
+  mount("/projects/p1/authentication/providers", async (request, url) => {
+    if (url.pathname === `${apiProject}/providers`) {
+      if (request.method === "POST") {
+        expect(await request.json()).toMatchObject({
+          kind: "oidc",
+          issuer: "https://accounts.google.com",
+          key: "workspace",
+          client_id: "test-client",
+        });
+        saved = true;
+        return Response.json(provider, { status: 201 });
+      }
+      return Response.json({ items: saved ? [provider] : [] });
+    }
+    if (url.pathname === `${apiProject}/applications`)
+      return Response.json({ items: [{ id: "a1", name: "Portal" }] });
+    if (url.pathname === `${apiProject}/providers/google-id/applications`)
+      return Response.json({
+        items: assigned ? [{ provider_id: "google-id", application_id: "a1" }] : [],
+      });
+    if (url.pathname === `${apiProject}/applications/a1/providers/google-id`) {
+      assigned = true;
+      return new Response(null, { status: 204 });
+    }
     return undefined;
   });
-  submitKey();
-  fireEvent.click(await screen.findByRole("button", { name: "Create Provider" }));
-  const kind = screen.getByLabelText("Provider kind");
-  const issuer = screen.getByLabelText("Issuer URL");
-  const scopes = screen.getByLabelText("Scopes");
-  expect(kind).toHaveValue("oidc");
-  expect(issuer).toHaveValue("");
-  expect(scopes).toHaveValue("openid\nprofile\nemail");
-  fireEvent.change(kind, { target: { value: "github" } });
-  expect(issuer).toHaveValue("https://github.com");
-  expect(scopes).toHaveValue("read:user\nuser:email");
-  fireEvent.change(issuer, { target: { value: "https://issuer.example" } });
-  fireEvent.change(kind, { target: { value: "oidc" } });
-  expect(issuer).toHaveValue("https://issuer.example");
-  expect(scopes).toHaveValue("openid\nprofile\nemail");
-  fireEvent.change(scopes, { target: { value: "profile\ncustom" } });
-  fireEvent.change(kind, { target: { value: "github" } });
-  expect(issuer).toHaveValue("https://issuer.example");
-  expect(scopes).toHaveValue("profile\ncustom");
+  await submitKey();
+  fireEvent.click(await screen.findByRole("button", { name: "Google" }));
+  const dialog = within(screen.getByRole("dialog", { name: "1. Set up Google" }));
+  expect(
+    await dialog.findByText(
+      `${system.auth_url}/projects/${project.public_id}/auth/callback/google`,
+    ),
+  ).toBeVisible();
+  const guide = dialog.getByRole("link", { name: "Read the setup guide" });
+  expect(guide.getAttribute("href")).toMatch(/\/guide\/providers#google$/u);
+  expect(guide).toHaveAttribute("rel", "noopener noreferrer");
+  fireEvent.click(dialog.getByText("Advanced settings"));
+  fireEvent.change(dialog.getByLabelText("Provider key"), { target: { value: "workspace" } });
+  expect(dialog.getByText(provider.callback_uri)).toBeVisible();
+  fireEvent.change(dialog.getByLabelText("Client ID"), { target: { value: "test-client" } });
+  fireEvent.change(dialog.getByLabelText("Client secret"), { target: { value: "test-secret" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save provider" }));
+  const connect = within(await screen.findByRole("dialog", { name: "Provider saved" }));
+  const toggle = await connect.findByRole("switch", {
+    name: "Offer this sign-in method in Portal",
+  });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  await waitFor(() => {
+    expect(toggle).toBeChecked();
+  });
 });
 
 it("reads actual provider and email assignments, then writes and refetches each change", async () => {
@@ -244,8 +300,12 @@ it("reads actual provider and email assignments, then writes and refetches each 
         return undefined;
     }
   });
-  submitKey();
+  await submitKey();
   expect(await screen.findByRole("heading", { name: "Portal" })).toBeInTheDocument();
+  const integration = within(screen.getByRole("region", { name: "Quick integration" }));
+  expect(integration.getByText(system.auth_url, { exact: true })).toBeVisible();
+  expect(integration.getByText(project.public_id)).toBeVisible();
+  expect(integration.getByText(app.public_id)).toBeVisible();
   expect(screen.getByRole("link", { name: "Authentication" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -278,6 +338,8 @@ it("validates enabled email locally and points a disabled project to Settings an
   mount("/projects/p1/authentication/email", (request, url) => {
     switch (url.pathname) {
       case "/control/v1/system":
+        return undefined;
+      case "/control/console/session":
         return Response.json({ ...system, capabilities: [...system.capabilities, "smtp"] });
       case apiProject:
         return Response.json({ ...project, status: "disabled" });
@@ -291,7 +353,7 @@ it("validates enabled email locally and points a disabled project to Settings an
         return undefined;
     }
   });
-  submitKey();
+  await submitKey();
   const settings = await screen.findByRole("link", { name: "Project Settings" });
   expect(settings).toHaveAttribute("href", `${consolePath}/projects/p1/settings`);
   expect(screen.getByText(/This project is disabled/u)).toBeVisible();
@@ -309,7 +371,16 @@ it("validates enabled email locally and points a disabled project to Settings an
   );
   fireEvent.click(screen.getByRole("switch", { name: "Allow one-time codes" }));
   expect(screen.getByRole("button", { name: "Save email policy" })).toBeEnabled();
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const smtpSection = document.getElementById("project-smtp");
+  if (smtpSection === null) throw new Error("Missing SMTP configuration section");
+  const scroll = vi.fn();
+  smtpSection.scrollIntoView = scroll;
   fireEvent.click(projectSmtp);
+  expect(scroll).toHaveBeenCalledWith({ behavior: "smooth" });
   await waitFor(() => {
     expect(document.getElementById("project-smtp")).toHaveFocus();
   });
@@ -345,7 +416,7 @@ it("reveals the Server Key once and clears even a retained DOM reference after a
     }
     return Response.json({ items: created ? [key] : [] });
   });
-  submitKey();
+  await submitKey();
   const open = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Create Server Key" }));
     return screen.getByRole("dialog", { name: "Create Server Key" });
@@ -376,7 +447,7 @@ it("reveals the Server Key once and clears even a retained DOM reference after a
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   expect(dialog).toBeInTheDocument();
   expect(reveal.queryByRole("button", { name: "Close dialog" })).not.toBeInTheDocument();
-  fireEvent.click(reveal.getByRole("button", { name: "Copy server key" }));
+  fireEvent.click(reveal.getByRole("button", { name: "Copy Server key" }));
   expect(await reveal.findByText("Copied to clipboard.")).toBeInTheDocument();
   expect(clipboard).toHaveBeenCalledWith(secret);
   fireEvent.click(reveal.getByRole("checkbox", { name: "I have stored this key securely" }));
@@ -387,7 +458,7 @@ it("reveals the Server Key once and clears even a retained DOM reference after a
   expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
 });
 
-it("locates an exact user, scopes intent reads, and only offers Control Confirm once proof is ready", async () => {
+it("locates an exact user, scopes intent reads, and only offers Confirm once proof is ready", async () => {
   const user = {
     id: "u1",
     project_id: "p1",
@@ -443,7 +514,7 @@ it("locates an exact user, scopes intent reads, and only offers Control Confirm 
     }
     return undefined;
   });
-  submitKey();
+  await submitKey();
   fireEvent.change(await screen.findByLabelText("Exact email address"), {
     target: { value: "user@example.test" },
   });
@@ -459,13 +530,13 @@ it("locates an exact user, scopes intent reads, and only offers Control Confirm 
   expect(dialog.getByRole("textbox", { name: "Hosted URL" })).toHaveValue(proofUrl);
   fireEvent.click(dialog.getByRole("checkbox"));
   fireEvent.click(dialog.getByRole("button", { name: "Done" }));
-  expect(await screen.findByRole("button", { name: "Control Confirm" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "Confirm" })).toBeDisabled();
   ready = true;
   fireEvent.click(screen.getByRole("button", { name: "Refresh intents" }));
   await waitFor(() => {
-    expect(screen.getByRole("button", { name: "Control Confirm" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
   });
-  fireEvent.click(screen.getByRole("button", { name: "Control Confirm" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm mutation" }),
   );
@@ -473,19 +544,17 @@ it("locates an exact user, scopes intent reads, and only offers Control Confirm 
   expect(screen.queryByDisplayValue(proofUrl)).not.toBeInTheDocument();
 });
 
-it.each([new Event("pagehide"), new PageTransitionEvent("pageshow", { persisted: true })])(
-  "clears an unsubmitted key on %s",
-  (event) => {
-    const { fetcher } = mount("/", () => undefined);
-    const input = screen.getByLabelText("Operator API key");
-    fireEvent.change(input, { target: { value: "unsent-test-key" } });
-    fireEvent(window, event);
-    expect(input).toHaveValue("");
-    expect(fetcher).not.toHaveBeenCalled();
-  },
-);
+it.each(["pagehide", "pageshow"])("clears an unsubmitted key on %s", async (type) => {
+  const event = new PageTransitionEvent(type, { persisted: true });
+  const { fetcher } = mount("/", () => undefined);
+  const input = await screen.findByLabelText("Operator API key");
+  fireEvent.change(input, { target: { value: "unsent-test-key" } });
+  fireEvent(window, event);
+  expect(input).toHaveValue("");
+  expect(fetcher.mock.calls.every(([request]) => request.method === "GET")).toBe(true);
+});
 
-it("switches live locale on locked, unlocked, and modal surfaces without losing state", async () => {
+it("switches locale without losing page state and keeps the modal header focused", async () => {
   const { router, fetcher } = mount("/", (request, url) => {
     if (request.method === "POST" && url.pathname === "/control/v1/projects") {
       return Response.json(
@@ -495,7 +564,7 @@ it("switches live locale on locked, unlocked, and modal surfaces without losing 
     }
     return undefined;
   });
-  fireEvent.change(screen.getByLabelText("Operator API key"), {
+  fireEvent.change(await screen.findByLabelText("Operator API key"), {
     target: { value: "operator-test" },
   });
   fireEvent.click(screen.getByRole("button", { name: "中文" }));
@@ -524,12 +593,9 @@ it("switches live locale on locked, unlocked, and modal surfaces without losing 
   });
   fireEvent.click(entry.getByRole("button", { name: "Create Project" }));
   expect(await entry.findByRole("alert")).toHaveTextContent("The server rejected the request.");
-  fireEvent.click(entry.getByRole("button", { name: "中文" }));
-  expect(screen.getByRole("dialog", { name: "创建项目" })).toBe(dialog);
-  expect(entry.getByRole("textbox", { name: "名称" })).toHaveValue("Unsaved name");
-  expect(entry.getByRole("alert")).toHaveTextContent("服务器拒绝了请求。");
+  expect(entry.queryByRole("button", { name: "中文" })).not.toBeInTheDocument();
+  expect(entry.getByRole("textbox", { name: "Name" })).toHaveValue("Unsaved name");
   expect(entry.queryByText(/private diagnostics/u)).not.toBeInTheDocument();
-  expect(document.documentElement.lang).toBe("zh-CN");
 });
 
 it("switches an open destructive decision and its existing toast without resetting the confirmation field", async () => {
@@ -546,7 +612,7 @@ it("switches an open destructive decision and its existing toast without resetti
       return new Response(null, { status: 204 });
     return undefined;
   });
-  submitKey();
+  await submitKey();
   expect(await screen.findByRole("link", { name: "Passwordless Email" })).toBeInTheDocument();
   fireEvent.change(await screen.findByLabelText(/Belongs to/u), { target: { value: "Platform" } });
   fireEvent.click(screen.getByRole("button", { name: "Save metadata" }));
@@ -557,12 +623,103 @@ it("switches an open destructive decision and its existing toast without resetti
   fireEvent.change(entry.getByRole("textbox"), { target: { value: "Prim" } });
   expect(entry.getByRole("button", { name: "Delete Project" })).toBeDisabled();
 
-  fireEvent.click(entry.getByRole("button", { name: "中文" }));
-  expect(screen.getByRole("link", { name: "无密码邮件" })).toBeInTheDocument();
-  expect(screen.getByRole("dialog", { name: "永久删除项目？" })).toBe(decision);
-  expect(entry.getByText(/删除无法撤销/u)).toBeInTheDocument();
-  expect(entry.getByRole("button", { name: "删除项目" })).toBeDisabled();
+  expect(entry.queryByRole("button", { name: "中文" })).not.toBeInTheDocument();
   expect(entry.getByRole("textbox")).toHaveValue("Prim");
-  expect(screen.getByText("项目信息已保存")).toBeInTheDocument();
   expect(fetcher.mock.calls.some(([request]) => request.method === "DELETE")).toBe(false);
+});
+
+it("returns to Projects after deleting even with an unsaved settings draft", async () => {
+  let deleted = false;
+  const { router } = mount("/projects/p1/settings", (request, url) => {
+    if (request.method === "DELETE" && url.pathname === apiProject) {
+      deleted = true;
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === `${apiProject}/policy`)
+      return Response.json({
+        revision: 1,
+        access_token_ttl_seconds: 300,
+        application_session_ttl_seconds: 600,
+        browser_session_ttl_seconds: 1200,
+      });
+    return undefined;
+  });
+  await submitKey();
+  fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), {
+    target: { value: "Unsaved draft" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Delete Project" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Permanently delete project?" }));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: project.name } });
+  fireEvent.click(dialog.getByRole("button", { name: "Delete Project" }));
+  await waitFor(() => {
+    expect(router.state.location.pathname).toBe(consolePath);
+  });
+  expect(deleted).toBe(true);
+  expect(
+    screen.queryByRole("dialog", { name: "Discard unsaved changes?" }),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps a typed operator key in the input after a network error only", async () => {
+  let exchanges = 0;
+  mount("/", (request, url) => {
+    if (url.pathname === "/control/console/session" && request.method === "POST") {
+      exchanges += 1;
+      if (exchanges === 1) throw new TypeError("Failed to fetch");
+      return Response.json({ code: "unauthorized" }, { status: 401 });
+    }
+    return undefined;
+  });
+  const input = await screen.findByLabelText("Operator API key");
+  fireEvent.change(input, { target: { value: "retry-fixture" } });
+  const unlock = screen.getByRole("button", { name: "Unlock console" });
+  await act(async () => {
+    fireEvent.click(unlock);
+    await Promise.resolve();
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("The console could not be reached");
+  expect(screen.getByLabelText("Operator API key")).toHaveValue("retry-fixture");
+  await act(async () => {
+    fireEvent.click(unlock);
+    await Promise.resolve();
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("The operator key is invalid");
+  expect(screen.getByLabelText("Operator API key")).toHaveValue("");
+});
+
+it.each([
+  { description: "HTTP 403", response: () => new Response(null, { status: 403 }) },
+  { description: "malformed response", response: () => Response.json({}) },
+])("clears the key after $description without calling it invalid", async ({ response }) => {
+  mount("/", (request) => (request.method === "POST" ? response() : undefined));
+  await submitKey("do-not-retain");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The console could not verify the session",
+  );
+  expect(screen.getByLabelText("Operator API key")).toHaveValue("");
+});
+
+it("shows JWKS and issuer endpoints using the public project ID and labels software custody", async () => {
+  mount("/projects/p1/security/signing-keys", (_, url) => {
+    if (url.pathname === `${apiProject}/signing-keys`)
+      return Response.json({
+        items: [
+          { key_id: "fixture-key", status: "active", provider_id: "software", created_at: time },
+        ],
+      });
+    return undefined;
+  });
+  await submitKey();
+  const section = within(
+    await screen.findByRole("region", { name: "Token verification endpoints" }),
+  );
+  expect(
+    await section.findByText(
+      `${system.auth_url}/projects/${project.public_id}/.well-known/jwks.json`,
+    ),
+  ).toBeVisible();
+  expect(section.getByText(`${system.auth_url}/projects/${project.public_id}`)).toBeVisible();
+  expect(await screen.findByRole("columnheader", { name: "Key custody" })).toBeVisible();
+  expect(screen.getByText("Built-in software")).toBeVisible();
 });

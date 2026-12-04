@@ -48,19 +48,34 @@ export function ApplicationsPage() {
         title={t("applications")}
         description={t("applicationsHelp")}
         actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setCreate(true);
-            }}
-          >
-            {t("createApplication")}
-          </Button>
+          apps.items.length > 0 && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setCreate(true);
+              }}
+            >
+              {t("createApplication")}
+            </Button>
+          )
         }
       />
       <Resource request={apps}>
         {apps.items.length === 0 ? (
-          <NoRows label={t("applicationRows")} />
+          <NoRows
+            label={t("applicationRows")}
+            description={t("applicationsEmptyHelp")}
+            actions={
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCreate(true);
+                }}
+              >
+                {t("createApplication")}
+              </Button>
+            }
+          />
         ) : (
           <DataTable<Schema<"Application">>
             label={t("applications")}
@@ -165,7 +180,15 @@ function CreateApplication({
         }}
       >
         <Field label={t("name")}>
-          {(props) => <Input {...props} name="name" required maxLength={128} />}
+          {(props) => (
+            <Input
+              {...props}
+              name="name"
+              placeholder="Customer dashboard"
+              required
+              maxLength={128}
+            />
+          )}
         </Field>
         <ApplicationFields value={config} onChange={setConfig} disabled={command.busy} />
         <CommandError error={command.error} />

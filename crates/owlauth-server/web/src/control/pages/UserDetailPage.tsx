@@ -1,11 +1,13 @@
 import { useControlT } from "../i18n";
 import { useState } from "react";
+import { Link } from "react-router";
 
-import { Button, CopyValue, PageHeader, Timestamp } from "../../shared/ui";
+import { Button, CopyValue, InlineAlert, PageHeader, Timestamp } from "../../shared/ui";
 import { IdempotencyAttempt, read, write } from "../api/client";
 import { userParams, userPath } from "../api/paths";
 import { keys, useRead } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
+import { projectUrl } from "../app/routes";
 import { useRouteId } from "../app/useRouteIds";
 import { DecisionDialog } from "../components/Command";
 import { Resource, ResourceStatus } from "../components/Resources";
@@ -45,7 +47,7 @@ export function UserDetailPage() {
           user && (
             <>
               <CopyValue value={user.id} label={t("copyUserId")} />{" "}
-              <span className="text-xs">
+              <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
                 {t("created")}
                 <Timestamp value={user.created_at} />
               </span>
@@ -68,6 +70,21 @@ export function UserDetailPage() {
       <Resource request={result}>
         {user && (
           <>
+            {user.status === "merged" && user.merged_into_user_id && (
+              <InlineAlert
+                tone="info"
+                actions={
+                  <Link
+                    to={`${projectUrl(projectId)}/users/${encodeURIComponent(user.merged_into_user_id)}`}
+                    className="font-semibold underline underline-offset-4"
+                  >
+                    {t("openSurvivingUser")}
+                  </Link>
+                }
+              >
+                {t("mergedUserHelp")}
+              </InlineAlert>
+            )}
             {bar}
             {active === "identities" && <UserIdentities projectId={projectId} userId={userId} />}
             {active === "sessions" && <UserSessions projectId={projectId} userId={userId} />}

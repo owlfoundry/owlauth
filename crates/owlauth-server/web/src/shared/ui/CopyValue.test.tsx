@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
 
 import { CopyValue } from "./CopyValue";
@@ -22,6 +22,30 @@ it("copies the complete value and announces confirmation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Copy project ID" }));
   expect(writeText).toHaveBeenCalledWith("project-00001");
   expect(await screen.findByText("Copied to clipboard.")).toHaveAttribute("role", "status");
+});
+
+it("restores the copy indicator 1.8 seconds after confirmation", async () => {
+  vi.useFakeTimers();
+  try {
+    writeText.mockResolvedValue(undefined);
+    render(<CopyValue value="id" label="Copy ID" size="xs" />);
+    const button = screen.getByRole("button", { name: "Copy ID" });
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+    expect(button).toHaveAttribute("title", "Copied to clipboard.");
+    act(() => {
+      vi.advanceTimersByTime(1799);
+    });
+    expect(button).toHaveAttribute("title", "Copied to clipboard.");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(button).toHaveAttribute("title", "Copy ID");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("gives a visible fallback when the clipboard is unavailable", async () => {

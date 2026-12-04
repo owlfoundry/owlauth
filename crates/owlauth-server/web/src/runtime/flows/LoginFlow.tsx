@@ -1,6 +1,7 @@
 import { useRuntimeT } from "../i18n";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 
+import { providerBrandIcon } from "../../shared/brand/ProviderIcon";
 import { Button, InlineAlert } from "../../shared/ui";
 import type { InteractionBootstrap } from "../bootstrap";
 import { checkedReply, navigateToReply, runtimeClient } from "../client";
@@ -22,15 +23,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     email_proof_modes,
     session_reuse_available,
   } = data;
-  const [step, setStep] = useState<"methods" | "email" | "leaving">("methods");
-  const emailButton = useRef<HTMLButtonElement>(null);
-  const returningToMethods = useRef(false);
-  useLayoutEffect(() => {
-    if (step === "methods" && returningToMethods.current) {
-      returningToMethods.current = false;
-      emailButton.current?.focus();
-    }
-  }, [step]);
+  const [leaving, setLeaving] = useState(false);
   const [expired] = useState(() => Date.parse(data.expires_at) <= Date.now());
   const submission = useSubmission();
   const params = { path: { project_public_id, interaction: interaction_id } };
@@ -42,12 +35,13 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     return (
       <TerminalView
         projectName={project_name}
+        tone={expired ? "danger" : "neutral"}
         title={expired ? t("signInExpired") : t("signInEnded")}
         message={t("signInRecovery")}
       />
     );
   }
-  if (step === "leaving") {
+  if (leaving) {
     return (
       <TerminalView
         projectName={project_name}
@@ -60,108 +54,95 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     return (
       <TerminalView
         projectName={project_name}
+        tone="danger"
         title={t("noSignInMethods")}
         message={t("noSignInMethodsHelp")}
       />
     );
   }
 
+  const methods = (
+    <>
+      {session_reuse_available && (
+        <div className="grid gap-2 rounded-lg border border-owl-accent-border bg-owl-accent-soft p-3">
+          <p className="text-sm font-semibold text-owl-accent">{t("quickContinue")}</p>
+          <Button
+            variant="secondary"
+            fullWidth
+            disabled={busy}
+            busy={submission.pending === "reuse"}
+            className="min-h-11 whitespace-normal"
+            onClick={() => {
+              submission.submit(
+                "reuse",
+                async () => {
+                  const reply = checkedReply(
+                    await runtimeClient().POST(
+                      "/v1/projects/{project_public_id}/auth/interactions/{interaction}/session/reuse",
+                      { params, body: { csrf } },
+                    ),
+                  );
+                  navigateToReply(reply, true);
+                  setLeaving(true);
+                },
+                "reuseSessionError",
+              );
+            }}
+          >
+            {t("reuseSession")}
+          </Button>
+        </div>
+      )}
+      {providers.map((provider) => (
+        <MethodButton
+          key={provider.key}
+          provider={providerBrandIcon(provider.kind, provider.brand)}
+          disabled={busy}
+          busy={submission.pending === `provider:${provider.key}`}
+          onClick={() => {
+            submission.submit(
+              `provider:${provider.key}`,
+              async () => {
+                const reply = checkedReply(
+                  await runtimeClient().POST(
+                    "/v1/projects/{project_public_id}/auth/interactions/{interaction}/provider",
+                    {
+                      params,
+                      body: { csrf, provider_key: provider.key },
+                    },
+                  ),
+                );
+                navigateToReply(reply);
+                setLeaving(true);
+              },
+              "signInProviderError",
+            );
+          }}
+        >
+          {t("continueWithProvider", { provider: provider.display_name })}
+        </MethodButton>
+      ))}
+      {providers.length > 0 && hasEmail && (
+        <div className="flex items-center gap-3 py-1 text-xs text-owl-muted">
+          <span aria-hidden="true" className="h-px flex-1 bg-owl-border" />
+          {t("or")}
+          <span aria-hidden="true" className="h-px flex-1 bg-owl-border" />
+        </div>
+      )}
+    </>
+  );
   return (
     <HostedShell
       projectName={project_name}
       title={t("signInTo", { application: application_name })}
-      subtitle={step === "methods" ? t("chooseSignIn") : ""}
+      subtitle={t("chooseSignIn")}
     >
-      {step === "methods" ? (
-        <div className="grid gap-3">
-          {submission.error !== null && <InlineAlert tone="danger">{submission.error}</InlineAlert>}
-          {hasEmail && (
-            <MethodButton
-              provider="email"
-              ref={emailButton}
-              disabled={busy}
-              onClick={() => {
-                submission.clearError();
-                setStep("email");
-              }}
-            >
-              {t("continueEmail")}
-            </MethodButton>
-          )}
-          {providers.map((provider) => (
-            <MethodButton
-              key={provider.key}
-              provider={provider.kind}
-              disabled={busy}
-              busy={submission.pending === `provider:${provider.key}`}
-              onClick={() => {
-                submission.submit(
-                  `provider:${provider.key}`,
-                  async () => {
-                    const reply = checkedReply(
-                      await runtimeClient().POST(
-                        "/v1/projects/{project_public_id}/auth/interactions/{interaction}/provider",
-                        {
-                          params,
-                          body: { csrf, provider_key: provider.key },
-                        },
-                      ),
-                    );
-                    navigateToReply(reply);
-                    setStep("leaving");
-                  },
-                  "signInProviderError",
-                );
-              }}
-            >
-              {t("continueWithProvider", { provider: provider.display_name })}
-            </MethodButton>
-          ))}
-          {session_reuse_available && (
-            <>
-              {hasMethods && (
-                <div className="flex items-center gap-3 py-1 text-xs text-owl-muted">
-                  <span aria-hidden="true" className="h-px flex-1 bg-owl-border" />
-                  {t("or")}
-                  <span aria-hidden="true" className="h-px flex-1 bg-owl-border" />
-                </div>
-              )}
-              <Button
-                variant="secondary"
-                fullWidth
-                disabled={busy}
-                busy={submission.pending === "reuse"}
-                className="min-h-11 whitespace-normal"
-                onClick={() => {
-                  submission.submit(
-                    "reuse",
-                    async () => {
-                      const reply = checkedReply(
-                        await runtimeClient().POST(
-                          "/v1/projects/{project_public_id}/auth/interactions/{interaction}/session/reuse",
-                          { params, body: { csrf } },
-                        ),
-                      );
-                      navigateToReply(reply, true);
-                      setStep("leaving");
-                    },
-                    "reuseSessionError",
-                  );
-                }}
-              >
-                {t("reuseSession")}
-              </Button>
-            </>
-          )}
-        </div>
-      ) : (
+      {hasEmail ? (
         <EmailProof
           modes={email_proof_modes}
           purpose="login"
-          onBack={() => {
-            returningToMethods.current = true;
-            setStep("methods");
-          }}
+          sharedSubmission={submission}
+          entryBefore={methods}
           createChallenge={async (email, method) =>
             checkedReply(
               await runtimeClient().POST(
@@ -184,9 +165,14 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
               ),
             );
             navigateToReply(reply, true);
-            setStep("leaving");
+            setLeaving(true);
           }}
         />
+      ) : (
+        <div className="grid gap-3">
+          {methods}
+          {submission.error !== null && <InlineAlert tone="danger">{submission.error}</InlineAlert>}
+        </div>
       )}
     </HostedShell>
   );

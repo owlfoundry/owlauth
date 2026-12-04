@@ -13,10 +13,10 @@ export const emptyConfiguration: ConfigurationFields = {
 };
 
 const projectionFields = [
-  ["display_name", "displayName"],
-  ["picture_url", "pictureUrl"],
-  ["locale", "locale"],
-  ["verified_email", "verifiedEmail"],
+  ["display_name", "displayName", "profileDisplayNameHelp"],
+  ["picture_url", "pictureUrl", "profilePictureHelp"],
+  ["locale", "locale", "profileLocaleHelp"],
+  ["verified_email", "verifiedEmail", "profileEmailHelp"],
 ] as const;
 
 export function ApplicationFields({
@@ -34,6 +34,8 @@ export function ApplicationFields({
       <StringListField
         label={t("allowedOrigins")}
         itemLabel={t("origin")}
+        description={t("allowedApplicationOriginsHelp")}
+        placeholders={["https://app.example.com", "http://localhost:3000"]}
         value={value.allowed_origins}
         onChange={(items) => {
           onChange({ ...value, allowed_origins: items });
@@ -43,6 +45,7 @@ export function ApplicationFields({
         label={t("redirectUris")}
         itemLabel={t("redirectUri")}
         description={t("redirectUriHelp")}
+        placeholders={["https://app.example.com/auth/callback"]}
         value={value.redirect_uris}
         onChange={(items) => {
           onChange({ ...value, redirect_uris: items });
@@ -50,7 +53,8 @@ export function ApplicationFields({
       />
       <fieldset className="grid gap-2">
         <legend className="mb-2 text-sm font-semibold">{t("projectionFields")}</legend>
-        {projectionFields.map(([field, label]) => (
+        <p className="text-sm text-owl-muted">{t("profileFieldsHelp")}</p>
+        {projectionFields.map(([field, label, help]) => (
           <label className="flex items-center gap-2 text-sm" key={field}>
             <Checkbox
               checked={value.projection_fields.includes(field)}
@@ -61,7 +65,9 @@ export function ApplicationFields({
                 onChange({ ...value, projection_fields: fields });
               }}
             />
-            {t(label)}
+            <span>
+              {t(label)} <small className="block text-owl-muted">{t(help)}</small>
+            </span>
           </label>
         ))}
       </fieldset>

@@ -234,6 +234,8 @@ operations! {
     "project update" PATCH "/v1/projects/{project_id}"
         200 None false: UpdateProject { name: Text, belongs_to: OptionalText, expected_revision: Revision } => Project;
 
+    "provider applications" GET "/v1/projects/{project_id}/providers/{provider_id}/applications"
+        200 Page false: - => ProviderApplicationAssignments;
     "provider create" POST "/v1/projects/{project_id}/providers"
         201 None false: CreateProvider {
             key: Text, kind: ProviderKind, display_name: Text,

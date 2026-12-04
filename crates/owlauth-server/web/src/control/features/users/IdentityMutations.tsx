@@ -80,19 +80,34 @@ export function IdentityMutations(scope: UserScope) {
       title={t("identityMutations")}
       description={t("identityMutationHelp")}
       actions={
-        <Button
-          variant="primary"
-          onClick={() => {
-            setCreate(true);
-          }}
-        >
-          {t("createIntent")}
-        </Button>
+        list.items.length > 0 && (
+          <Button
+            variant="primary"
+            onClick={() => {
+              setCreate(true);
+            }}
+          >
+            {t("createIntent")}
+          </Button>
+        )
       }
     >
       <Resource request={list}>
         {list.items.length === 0 ? (
-          <NoRows label={t("identityIntentRows")} />
+          <NoRows
+            label={t("identityIntentRows")}
+            description={t("identityMutationHelp")}
+            actions={
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCreate(true);
+                }}
+              >
+                {t("createIntent")}
+              </Button>
+            }
+          />
         ) : (
           <DataTable<Intent>
             label={t("identityIntents")}
@@ -107,6 +122,7 @@ export function IdentityMutations(scope: UserScope) {
                   <Button
                     variant="quiet"
                     size="sm"
+                    className="-ml-2.5"
                     onClick={() => {
                       setInspect(intent.id);
                     }}
@@ -135,27 +151,36 @@ export function IdentityMutations(scope: UserScope) {
                 header: t("actions"),
                 cell: (intent) =>
                   intent.status === "pending" && (
-                    <div className="flex flex-wrap gap-1">
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          setDecision({ intent, action: "cancel" });
-                        }}
-                      >
-                        {t("cancel")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={
-                          intent.ready_at == null || Date.parse(intent.expires_at) <= Date.now()
-                        }
-                        onClick={() => {
-                          setDecision({ intent, action: "confirm" });
-                        }}
-                      >
-                        {t("controlConfirm")}
-                      </Button>
+                    <div className="grid justify-items-start gap-1">
+                      <div className="flex flex-wrap gap-1">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setDecision({ intent, action: "cancel" });
+                          }}
+                        >
+                          {t("cancel")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={
+                            intent.ready_at == null || Date.parse(intent.expires_at) <= Date.now()
+                          }
+                          onClick={() => {
+                            setDecision({ intent, action: "confirm" });
+                          }}
+                        >
+                          {t("controlConfirm")}
+                        </Button>
+                      </div>
+                      {Date.parse(intent.expires_at) <= Date.now() ? (
+                        <p className="text-xs text-owl-muted">{t("intentExpiredHint")}</p>
+                      ) : (
+                        intent.ready_at == null && (
+                          <p className="text-xs text-owl-muted">{t("intentWaitingHint")}</p>
+                        )
+                      )}
                     </div>
                   ),
               },
@@ -182,7 +207,7 @@ export function IdentityMutations(scope: UserScope) {
           onClose={() => {
             setCreate(false);
           }}
-          onCreated={(url) => {
+          onCreated={(url, expires) => {
             setCreate(false);
             reveal.show(
               {
@@ -190,6 +215,7 @@ export function IdentityMutations(scope: UserScope) {
                 acknowledgement: "acknowledgeHostedLink",
                 label: "hostedUrl",
                 description: "hostedLinkHelp",
+                expiresAt: expires,
               },
               url,
             );
@@ -270,8 +296,16 @@ function IntentDetails({
                 term: t("status"),
                 value: <ResourceStatus value={detail.data.status} />,
               },
-              { id: "user", term: t("userId"), value: detail.data.user_id },
-              { id: "other", term: t("otherUserId"), value: detail.data.other_user_id ?? "—" },
+              { id: "user", term: t("userId"), value: <CopyValue value={detail.data.user_id} /> },
+              {
+                id: "other",
+                term: t("otherUserId"),
+                value: detail.data.other_user_id ? (
+                  <CopyValue value={detail.data.other_user_id} />
+                ) : (
+                  "—"
+                ),
+              },
               { id: "identity", term: t("identityId"), value: detail.data.identity_id ?? "—" },
             ]}
           />
@@ -290,11 +324,13 @@ function CreateIntent({
 }: UserScope & {
   readonly attempt: OneTimeAttempt;
   readonly onClose: () => void;
-  readonly onCreated: (url: string) => void;
+  readonly onCreated: (url: string, expires: string) => void;
 }) {
   const t = useControlT();
   const { api, queries } = useUnlocked();
   const identities = useIdentities({ projectId, userId });
+  const [identity, setIdentity] = useState("");
+  const [selfMerge, setSelfMerge] = useState(false);
   const [kind, setKind] = useState<Schema<"MutationKind">>("link");
   const command = useCommand();
   return (
@@ -309,25 +345,26 @@ function CreateIntent({
         onSubmit={(event) => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
-          const target = formText(fields, "identity");
           const other = formText(fields, "other").trim();
-          if ((kind === "unlink" && !target) || (kind === "merge" && (!other || other === userId)))
+          const sameUser = kind === "merge" && other.toLowerCase() === userId.toLowerCase();
+          setSelfMerge(sameUser);
+          if ((kind === "unlink" && !identity) || (kind === "merge" && (!other || sameUser)))
             return;
           const body = {
             kind,
             user_id: userId,
-            ...(kind === "unlink" ? { identity_id: target } : {}),
+            ...(kind === "unlink" ? { identity_id: identity } : {}),
             ...(kind === "merge" ? { other_user_id: other } : {}),
           };
           void command.run(async () => {
-            const { hosted_url } = await attempt.run(body, (headers) =>
+            const { hosted_url, intent } = await attempt.run(body, (headers) =>
               api.POST(intentsPath, {
                 params: projectParams(projectId),
                 headers,
                 body,
               }),
             );
-            onCreated(hosted_url);
+            onCreated(hosted_url, intent.expires_at);
             await queries.invalidateQueries({
               queryKey: keys.resource(projectId, "user", userId, "intents"),
             });
@@ -339,42 +376,62 @@ function CreateIntent({
             <Select
               {...field}
               value={kind}
-              onChange={(event) => {
-                const value = event.target.value;
+              options={[
+                { value: "link", label: t("linkIdentity") },
+                { value: "unlink", label: t("unlinkIdentity") },
+                { value: "merge", label: t("mergeUsers") },
+              ]}
+              onValueChange={(value) => {
+                setSelfMerge(false);
                 if (value === "link" || value === "unlink" || value === "merge") setKind(value);
               }}
-            >
-              <option value="link">{t("linkIdentity")}</option>
-              <option value="unlink">{t("unlinkIdentity")}</option>
-              <option value="merge">{t("mergeUsers")}</option>
-            </Select>
+            />
           )}
         </Field>
         {kind === "unlink" && (
           <Resource request={identities}>
             <Field label={t("identityToUnlink")}>
               {(field) => (
-                <Select {...field} name="identity" required defaultValue="">
-                  <option value="">{t("selectIdentity")}</option>
-                  {identities.items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.kind === "email"
+                <Select
+                  {...field}
+                  value={identity}
+                  onValueChange={setIdentity}
+                  required
+                  placeholder={t("selectIdentity")}
+                  options={identities.items.map((item) => ({
+                    value: item.id,
+                    label:
+                      item.kind === "email"
                         ? t("emailKind")
                         : item.kind === "oidc"
                           ? "OpenID Connect"
-                          : "GitHub"}
-                      : {item.subject}
-                    </option>
-                  ))}
-                </Select>
+                          : "GitHub",
+                    detail: item.subject,
+                  }))}
+                />
               )}
             </Field>
             <LoadMore page={identities} />
           </Resource>
         )}
         {kind === "merge" && (
-          <Field label={t("otherUserId")} description={t("mergeUserHelp")}>
-            {(field) => <Input {...field} name="other" required autoComplete="off" />}
+          <Field
+            label={t("otherUserId")}
+            description={t("mergeUserHelp")}
+            {...(selfMerge ? { error: t("selfMergeError") } : {})}
+          >
+            {(field) => (
+              <Input
+                {...field}
+                name="other"
+                placeholder="123e4567-e89b-12d3-a456-426614174000"
+                required
+                autoComplete="off"
+                onChange={() => {
+                  setSelfMerge(false);
+                }}
+              />
+            )}
           </Field>
         )}
         <InlineAlert>{t("intentPendingHelp")}</InlineAlert>
@@ -383,7 +440,12 @@ function CreateIntent({
           <Button disabled={command.busy} onClick={onClose}>
             {t("cancel")}
           </Button>
-          <Button type="submit" variant="primary" busy={command.busy}>
+          <Button
+            type="submit"
+            variant="primary"
+            busy={command.busy}
+            disabled={kind === "unlink" && !identity}
+          >
             {t("createIntent")}
           </Button>
         </div>

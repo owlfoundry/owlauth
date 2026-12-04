@@ -575,6 +575,7 @@ export interface components {
             x: string;
         };
         PublicProvider: {
+            brand?: string | null;
             display_name: string;
             key: string;
             kind: components["schemas"]["ProviderKind"];

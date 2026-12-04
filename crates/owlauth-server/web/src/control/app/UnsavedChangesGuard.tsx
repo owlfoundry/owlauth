@@ -1,5 +1,5 @@
 import { useControlT } from "../i18n";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useBlocker } from "react-router";
 
@@ -7,6 +7,8 @@ import { ConfirmDialog } from "../../shared/ui";
 
 type Register = (id: symbol, dirty: boolean) => void;
 const Context = createContext<Register>(() => undefined);
+type AfterDiscard = <T>(navigate: () => T) => T;
+const DiscardContext = createContext<AfterDiscard>((navigate) => navigate());
 
 export function UnsavedChangesGuard({ children }: { readonly children: ReactNode }) {
   const t = useControlT();
@@ -21,7 +23,16 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
     });
   }, []);
   const hasChanges = dirty.size > 0;
-  const blocker = useBlocker(hasChanges);
+  const discarding = useRef(false);
+  const afterDiscard = useCallback<AfterDiscard>((navigate) => {
+    discarding.current = true;
+    try {
+      return navigate();
+    } finally {
+      discarding.current = false;
+    }
+  }, []);
+  const blocker = useBlocker(() => hasChanges && !discarding.current);
   useEffect(() => {
     if (!hasChanges) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -34,7 +45,7 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
   }, [hasChanges]);
   return (
     <Context.Provider value={register}>
-      {children}
+      <DiscardContext.Provider value={afterDiscard}>{children}</DiscardContext.Provider>
       {blocker.state === "blocked" && (
         <ConfirmDialog
           open
@@ -48,6 +59,10 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
       )}
     </Context.Provider>
   );
+}
+
+export function useAfterDiscard() {
+  return useContext(DiscardContext);
 }
 
 export function useUnsavedChanges(dirty: boolean) {

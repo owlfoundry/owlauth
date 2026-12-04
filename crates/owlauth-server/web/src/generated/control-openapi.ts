@@ -596,6 +596,22 @@ export interface paths {
         patch: operations["updateProvider"];
         trace?: never;
     };
+    "/v1/projects/{project_id}/providers/{provider_id}/applications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listProviderApplications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/providers/{provider_id}/replace-secret": {
         parameters: {
             query?: never;
@@ -1239,9 +1255,12 @@ export interface components {
         ProjectOverview: {
             /** Format: int64 */
             application_count: number;
+            integration_keys_available?: boolean;
+            login_configured?: boolean;
             project: components["schemas"]["Project"];
             /** Format: int64 */
             provider_count: number;
+            redirect_configured?: boolean;
             /** Format: int64 */
             user_count: number;
         };
@@ -1272,6 +1291,7 @@ export interface components {
         /** @enum {string} */
         ProjectStatus: "active" | "disabled" | "deleting";
         Provider: {
+            brand?: string | null;
             callback_uri: string;
             client_id: string;
             display_name: string;
@@ -1283,6 +1303,10 @@ export interface components {
             revision: number;
             scopes: string[];
             status: components["schemas"]["ResourceStatus"];
+        };
+        ProviderApplicationAssignments: {
+            items: components["schemas"]["ProviderAssignment"][];
+            next_cursor?: string | null;
         };
         ProviderAssignment: {
             application_id: string;
@@ -1426,6 +1450,7 @@ export interface components {
         SmtpTlsMode: "implicit_tls" | "starttls";
         SystemCapabilities: {
             api_version: string;
+            auth_url: string;
             capabilities: string[];
             deployment_id: string;
         };
@@ -6810,6 +6835,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Credentials are missing or invalid */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listProviderApplications: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderApplicationAssignments"];
                 };
             };
             /** @description Invalid request */

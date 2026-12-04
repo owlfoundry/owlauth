@@ -116,6 +116,14 @@ impl fmt::Debug for ControlApiKey {
 }
 
 impl ControlApiKey {
+    #[cfg(test)]
+    pub(crate) fn console_test_key(byte: u8) -> Self {
+        Self(Zeroizing::new(format!(
+            "owl_ctrl_v1_{}",
+            URL_SAFE_NO_PAD.encode([byte; 32])
+        )))
+    }
+
     fn parse(value: String, rings: [&VersionedKeyRing; 3]) -> Result<Self, ConfigError> {
         const KEY: &str = "OWLAUTH_CONTROL_API_KEY";
         let bearer = Zeroizing::new(value);
@@ -131,6 +139,24 @@ impl ControlApiKey {
             ));
         }
         Ok(Self(bearer))
+    }
+
+    pub(crate) fn console_signing_key(
+        &self,
+        deployment: &str,
+        origin: &str,
+    ) -> Zeroizing<[u8; 32]> {
+        let hkdf = hkdf::Hkdf::<sha2::Sha256>::new(
+            Some(b"owlauth/v1/control-console-session"),
+            self.0.as_bytes(),
+        );
+        let mut key = Zeroizing::new([0; 32]);
+        hkdf.expand_multi_info(
+            &[deployment.as_bytes(), b"\0", origin.as_bytes()],
+            key.as_mut(),
+        )
+        .expect("valid Console session key length");
+        key
     }
 
     pub(crate) fn matches(&self, bearer: &str) -> bool {

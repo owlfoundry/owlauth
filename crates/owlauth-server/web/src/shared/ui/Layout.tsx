@@ -1,5 +1,5 @@
 import { useSharedT } from "../i18n";
-import { LoaderCircle } from "lucide-react";
+import { Inbox, LoaderCircle } from "lucide-react";
 import { useId } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
@@ -57,11 +57,11 @@ export function Section({
   const danger = tone === "danger";
   const containerClass = bordered
     ? danger
-      ? "overflow-hidden rounded-lg border border-owl-danger-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
-      : "overflow-hidden rounded-lg border border-owl-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
+      ? "rounded-lg border border-owl-danger-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
+      : "rounded-lg border border-owl-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
     : undefined;
   const headerClass = bordered
-    ? `flex flex-wrap items-start justify-between gap-3 border-b ${danger ? "border-owl-danger-border bg-owl-danger-soft/60" : "border-owl-border bg-owl-surface-subtle/60"} px-5 py-3.5`
+    ? `flex flex-wrap items-start justify-between gap-3 rounded-t-lg border-b ${danger ? "border-owl-danger-border bg-owl-danger-soft/60" : "border-owl-border bg-owl-surface-subtle/60"} px-5 py-3.5`
     : `flex flex-wrap items-start justify-between gap-3 border-b ${danger ? "border-owl-danger-border" : "border-owl-border"} pb-3`;
   return (
     <section aria-labelledby={titleId} className={containerClass}>
@@ -76,7 +76,7 @@ export function Section({
         </div>
         {actions != null && <div className="flex flex-wrap gap-2">{actions}</div>}
       </header>
-      <div className={bordered ? "p-5" : "pt-4"}>{children}</div>
+      <div className={bordered ? "rounded-b-lg p-5" : "pt-4"}>{children}</div>
     </section>
   );
 }
@@ -116,11 +116,13 @@ export function DataTable<Row>({
   rows,
   columns,
   rowKey,
+  selectedKey,
 }: {
   readonly label: string;
   readonly rows: readonly Row[];
   readonly columns: readonly DataColumn<Row>[];
   readonly rowKey: (row: Row) => string;
+  readonly selectedKey?: string | null;
 }) {
   const id = useId();
   return (
@@ -130,7 +132,7 @@ export function DataTable<Row>({
       tabIndex={0}
       className="max-h-[60dvh] overflow-auto rounded-lg border border-owl-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
     >
-      <table className="w-full border-separate border-spacing-0 text-left text-sm">
+      <table className="w-full border-separate border-spacing-0 text-left text-sm [&_tbody_tr:last-child_th]:border-b-0 [&_tbody_tr:last-child_td]:border-b-0">
         <caption id={id} className="sr-only">
           {label}
         </caption>
@@ -149,7 +151,14 @@ export function DataTable<Row>({
         </thead>
         <tbody className="bg-owl-surface font-sans text-sm text-owl-ink tabular-nums">
           {rows.map((row) => (
-            <tr key={rowKey(row)} className="transition-colors hover:bg-owl-surface-hover">
+            <tr
+              key={rowKey(row)}
+              className={
+                rowKey(row) === selectedKey
+                  ? "bg-owl-accent-soft transition-colors"
+                  : "transition-colors hover:bg-owl-surface-hover"
+              }
+            >
               {columns.map(({ id: columnId, cell, rowHeader = false, wrap = false }) => {
                 const Tag = rowHeader ? "th" : "td";
                 return (
@@ -180,7 +189,7 @@ interface ButtonTab {
 export const tabBarClassName = "flex gap-6 overflow-x-auto border-b border-owl-border";
 
 export function tabItemClassName(active: boolean): string {
-  return `inline-flex min-h-10 shrink-0 items-center border-b-2 px-0.5 text-sm font-semibold transition-colors focus-visible:-outline-offset-2 ${active ? "border-owl-accent text-owl-accent forced-colors:border-[Highlight]" : "border-transparent text-owl-muted hover:text-owl-ink"}`;
+  return `inline-flex min-h-10 shrink-0 cursor-pointer items-center border-b-2 px-0.5 text-sm font-semibold transition-colors focus-visible:-outline-offset-2 ${active ? "border-owl-accent text-owl-accent forced-colors:border-[Highlight]" : "border-transparent text-owl-muted hover:text-owl-ink"}`;
 }
 
 export function Tabs({
@@ -285,9 +294,20 @@ export function LoadingState({ label }: { readonly label?: string }) {
   );
 }
 
-export function EmptyState({ title, description, actions }: HeadingProps) {
+export function EmptyState({
+  title,
+  description,
+  actions,
+  icon,
+}: HeadingProps & { readonly icon?: ReactNode }) {
   return (
-    <div className="rounded-md border border-dashed border-owl-border-strong bg-owl-surface-subtle p-4">
+    <div className="rounded-lg border border-dashed border-owl-border-strong bg-owl-surface-subtle p-5">
+      <div
+        className="mb-3 grid size-8 place-items-center rounded-md border border-owl-border bg-owl-surface text-owl-muted"
+        aria-hidden="true"
+      >
+        {icon ?? <Inbox size={17} />}
+      </div>
       <p className="text-sm font-semibold">{title}</p>
       {description != null && <div className="mt-1 text-sm text-owl-muted">{description}</div>}
       {actions != null && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}

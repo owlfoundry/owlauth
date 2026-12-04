@@ -9,6 +9,7 @@ import { keys, useRead } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
 import { projectUrl } from "../app/routes";
 import { useRouteId } from "../app/useRouteIds";
+import { DocsLink } from "../components/DocsLink";
 import { Resource, ResourceStatus } from "../components/Resources";
 
 export function ProjectOverviewPage() {
@@ -30,6 +31,55 @@ export function ProjectOverviewPage() {
       <Resource request={overview}>
         {data !== undefined && (
           <>
+            {data.project.status === "active" &&
+              !(
+                data.redirect_configured &&
+                data.login_configured &&
+                data.integration_keys_available
+              ) && (
+                <Section title={t("projectQuickstart")} description={t("projectQuickstartHelp")}>
+                  <ol className="grid gap-3">
+                    {(
+                      [
+                        [data.redirect_configured, "quickstartRedirect", "applications"],
+                        [data.login_configured, "quickstartLogin", "authentication/providers"],
+                        [data.integration_keys_available, "quickstartKeys", "applications"],
+                      ] as const
+                    ).map(([done, label, path], index) => (
+                      <li className="flex flex-wrap items-center gap-2 text-sm" key={label}>
+                        <span className="text-xs font-medium text-owl-muted">
+                          {index + 1}. {t(done ? "quickstartDone" : "quickstartPending")}
+                        </span>
+                        <Link
+                          className="font-medium text-owl-accent underline"
+                          to={`${projectUrl(id)}/${path}`}
+                        >
+                          {t(label)}
+                        </Link>
+                        {index === 1 && (
+                          <Link
+                            className="text-owl-accent underline"
+                            to={`${projectUrl(id)}/authentication/email`}
+                          >
+                            {t("passwordlessEmail")}
+                          </Link>
+                        )}
+                        {index === 2 && (
+                          <Link
+                            className="text-owl-accent underline"
+                            to={`${projectUrl(id)}/security/server-keys`}
+                          >
+                            {t("serverKeys")}
+                          </Link>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="mt-3">
+                    <DocsLink topic="saas">{t("saasDocs")}</DocsLink>
+                  </div>
+                </Section>
+              )}
             <div className="grid gap-3 sm:grid-cols-3">
               {(
                 [

@@ -32,7 +32,8 @@ response!(RuntimeError {
 response!(PublicProvider {
     key: String,
     display_name: String,
-    kind: ProviderKind
+    kind: ProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")] brand: Option<String>,
 });
 response!(PublicApplicationConfig {
     project_id: String, application_id: String, application_name: String,

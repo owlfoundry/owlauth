@@ -6,6 +6,7 @@ import { OneTimeAttempt, read } from "../../api/client";
 import type { Schema } from "../../api/client";
 import { appParams, endpointsPath } from "../../api/paths";
 import { cursorQuery, keys, usePages } from "../../api/queries";
+import { DocsLink } from "../../components/DocsLink";
 import { LoadMore, NoRows, Resource, ResourceStatus } from "../../components/Resources";
 import { useSecretReveal } from "../../components/SecretRevealDialog";
 import { EndpointEditor, WebhookEndpointDetail } from "./WebhookEndpointDetail";
@@ -49,27 +50,47 @@ export function WebhooksPanel(scope: WebhookScope) {
       <Section
         title={t("webhookEndpoints")}
         bordered={false}
-        description={t("webhookEndpointsHelp")}
+        description={
+          <>
+            {t("webhookEndpointsHelp")} <DocsLink topic="saas">{t("docs")}</DocsLink>
+          </>
+        }
         actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setActiveId(null);
-              setCreate(true);
-            }}
-          >
-            {t("createEndpoint")}
-          </Button>
+          list.items.length > 0 && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setActiveId(null);
+                setCreate(true);
+              }}
+            >
+              {t("createEndpoint")}
+            </Button>
+          )
         }
       >
         <Resource request={list}>
           {list.items.length === 0 ? (
-            <NoRows label={t("webhookEndpointRows")} />
+            <NoRows
+              label={t("webhookEndpointRows")}
+              description={t("webhookEndpointsHelp")}
+              actions={
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setCreate(true);
+                  }}
+                >
+                  {t("createEndpoint")}
+                </Button>
+              }
+            />
           ) : (
             <DataTable<Schema<"WebhookEndpoint">>
               label={t("webhookEndpoints")}
               rows={list.items}
               rowKey={(entry) => entry.id}
+              selectedKey={activeId}
               columns={[
                 {
                   id: "destination",
@@ -120,7 +141,7 @@ export function WebhooksPanel(scope: WebhookScope) {
           endpointId={activeId}
           rotationAttempts={attempts}
           onSecret={showSecret}
-          onDeleted={() => {
+          onClose={() => {
             setActiveId(null);
           }}
         />
@@ -130,6 +151,7 @@ export function WebhooksPanel(scope: WebhookScope) {
         <EndpointEditor
           attempt={creationAttempt}
           {...scope}
+          onCreated={setActiveId}
           onClose={() => {
             setCreate(false);
           }}

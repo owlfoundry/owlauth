@@ -4,7 +4,7 @@
 
 - **Publishable keys (`owl_pk_...`):** Identify an Application when starting Runtime login flows. Protect PKCE verifiers, handoff codes, session tokens, and hosted proof URLs as secrets.
 - **Project server keys (`owl_sk_v1_...`):** Authorize backend Server API reads and live token introspection within one Project. Store them in a backend secret manager, capture them once on creation, and revoke them on rotation or exposure.
-- **Control operator key (`owl_ctrl_v1_...`):** Grants deployment-wide Control authority across HTTP, CLI, Control Console, and optional remote MCP. Keep it out of end-user application browsers, source repositories, logs, and untrusted prompts. In the official [Control Console](web-surfaces.md) on the Control origin, operators supply it interactively into page memory only; locking, reloading, or leaving the page wipes it immediately.
+- **Control operator key (`owl_ctrl_v1_...`):** Grants deployment-wide Control authority across HTTP, CLI, Control Console, and optional remote MCP. Keep it out of end-user application browsers, source repositories, logs, and untrusted prompts. In the official [Control Console](web-surfaces.md) on the Control origin, operators exchange it for a signed, 24-hour `HttpOnly` browser session. The Console does not retain the key; locking clears the cookie and key rotation invalidates prior sessions.
 
 ## Application sign-in hygiene
 

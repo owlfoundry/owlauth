@@ -1,12 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { flushSync } from "react-dom";
 
-import { verifyControlKey } from "../api/client";
+import { createControlClient, requestConsoleSession, sessionCapabilities } from "../api/client";
+import { ControlRequestError } from "../api/errors";
 import type { ControlApi, ControlSession, Schema } from "../api/client";
 
-type SessionStatus = "locked" | "verifying" | "denied";
+type SessionStatus =
+  | "checking"
+  | "locked"
+  | "verifying"
+  | "denied"
+  | "networkError"
+  | "unavailable"
+  | "locking"
+  | "lockFailed";
 interface Unlocked {
   readonly status: "unlocked";
   readonly api: ControlApi;
@@ -24,7 +32,7 @@ interface SessionContext {
 const Context = createContext<SessionContext | null>(null);
 
 export function ControlSessionProvider({ children }: { readonly children: ReactNode }) {
-  const [state, setState] = useState<State>({ status: "locked" });
+  const [state, setState] = useState<State>({ status: "checking" });
   const active = useRef<{ session: ControlSession; queries: QueryClient } | null>(null);
   const current = useRef<AbortController | null>(null);
   const clear = useCallback(() => {
@@ -39,56 +47,90 @@ export function ControlSessionProvider({ children }: { readonly children: ReactN
   }, []);
   const lock = useCallback(() => {
     clear();
-    setState({ status: "locked" });
+    setState({ status: "locking" });
+    const attempt = new AbortController();
+    current.current = attempt;
+    void requestConsoleSession("DELETE", undefined, attempt.signal).then(
+      (response) => {
+        if (current.current === attempt)
+          setState({ status: response.ok ? "locked" : "lockFailed" });
+      },
+      () => {
+        if (current.current === attempt) setState({ status: "lockFailed" });
+      },
+    );
   }, [clear]);
 
-  useEffect(() => {
-    const hide = () => {
-      flushSync(lock);
-    };
-    const show = (event: PageTransitionEvent) => {
-      if (event.persisted) flushSync(lock);
-    };
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", show);
-    return () => {
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", show);
-      clear();
-    };
-  }, [clear, lock]);
+  const establish = useCallback(
+    async (attempt: AbortController, exchange?: Promise<Response>) => {
+      const session = createControlClient({
+        signal: attempt.signal,
+        onUnauthorized() {
+          if (current.current === attempt && active.current !== null) {
+            clear();
+            setState({ status: "locked" });
+          }
+        },
+      });
+      let response: Response | undefined;
+      try {
+        response =
+          exchange === undefined
+            ? (
+                await session.api.GET("/v1/system", {
+                  // Preserve the HTTP status without requiring the API middleware to parse the response body.
+                  parseAs: "stream",
+                })
+              ).response
+            : await exchange;
+        const system = await sessionCapabilities(response);
+        if (current.current !== attempt) {
+          session.dispose();
+          return;
+        }
+        const queries = new QueryClient({
+          defaultOptions: {
+            queries: { retry: false, staleTime: 15_000 },
+            mutations: { retry: false },
+          },
+        });
+        active.current = { session, queries };
+        setState({ status: "unlocked", api: session.api, system, queries });
+      } catch (error) {
+        session.dispose();
+        if (current.current !== attempt) return;
+        clear();
+        const unauthorized = error instanceof ControlRequestError && error.status === 401;
+        setState({
+          status: unauthorized
+            ? exchange === undefined
+              ? "locked"
+              : "denied"
+            : response === undefined
+              ? "networkError"
+              : "unavailable",
+        });
+      }
+    },
+    [clear],
+  );
 
-  async function unlock(input: string) {
+  useEffect(() => {
+    const attempt = new AbortController();
+    current.current = attempt;
+    void establish(attempt);
+    return clear;
+  }, [clear, establish]);
+
+  function unlock(input: string): Promise<void> {
     clear();
     const attempt = new AbortController();
     current.current = attempt;
     setState({ status: "verifying" });
-    try {
-      const result = await verifyControlKey(input, {
-        signal: attempt.signal,
-        onUnauthorized() {
-          if (current.current !== attempt) return;
-          clear();
-          setState({ status: "denied" });
-        },
-      });
-      if (current.current !== attempt) {
-        result.session.dispose();
-        return;
-      }
-      const queries = new QueryClient({
-        defaultOptions: {
-          queries: { retry: false, staleTime: 15_000 },
-          mutations: { retry: false },
-        },
-      });
-      active.current = { session: result.session, queries };
-      setState({ status: "unlocked", api: result.session.api, system: result.system, queries });
-    } catch {
-      if (current.current !== attempt) return;
-      clear();
-      setState({ status: "denied" });
-    }
+    return establish(
+      attempt,
+      requestConsoleSession("POST", JSON.stringify({ operator_key: input }), attempt.signal),
+    );
   }
 
   return (

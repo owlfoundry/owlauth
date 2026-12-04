@@ -27,10 +27,16 @@ export function SmtpEditor({
   projectId,
   initial,
   onClose,
-}: FormProps & { readonly initial?: SmtpConfiguration }) {
+  onSaved,
+}: FormProps & {
+  readonly initial?: SmtpConfiguration;
+  readonly onSaved?: (config: SmtpConfiguration) => void;
+}) {
   const t = useControlT();
   const { api, queries } = useUnlocked();
   const password = useRef<HTMLInputElement>(null);
+  const portTouched = useRef(initial !== undefined);
+  const [port, setPort] = useState(String(initial?.port ?? 465));
   const command = useCommand();
   const [attempt] = useState(() => new IdempotencyAttempt());
   const [invalidCredentials, setInvalidCredentials] = useState(false);
@@ -49,6 +55,7 @@ export function SmtpEditor({
       side="right"
       title={initial === undefined ? t("createSmtpConfiguration") : t("editSmtpConfiguration")}
       onClose={close}
+      dismissible={!command.busy}
     >
       <form
         className="grid gap-4"
@@ -58,7 +65,6 @@ export function SmtpEditor({
           const text = (name: string) => formText(fields, name).trim();
           const username = text("username");
           const secret = password.current?.value ?? "";
-          clear();
           if (
             (username === "" && secret !== "") ||
             (username !== "" && username !== initial?.username && secret === "")
@@ -78,7 +84,9 @@ export function SmtpEditor({
             ...(initial === undefined ? {} : { expected_revision: initial.revision }),
           };
           void command.run(async () => {
-            await smtpApi(api, projectId).save(body, attempt, initial?.id);
+            const saved = await smtpApi(api, projectId).save(body, attempt, initial?.id);
+            clear();
+            onSaved?.(saved);
             await queries.invalidateQueries({ queryKey: smtpKey(projectId) });
             onClose();
           }, "smtpDraftSaved");
@@ -88,11 +96,26 @@ export function SmtpEditor({
           <InlineAlert tone="warning">{t("editSmtpWarning")}</InlineAlert>
         )}
         <Field label={t("name")}>
-          {(field) => <Input {...field} name="name" required defaultValue={initial?.name} />}
+          {(field) => (
+            <Input
+              {...field}
+              name="name"
+              required
+              defaultValue={initial?.name}
+              placeholder="Production email"
+            />
+          )}
         </Field>
         <Field label={t("smtpHost")}>
           {(field) => (
-            <Input {...field} name="host" required defaultValue={initial?.host} maxLength={253} />
+            <Input
+              {...field}
+              name="host"
+              placeholder="smtp.example.com"
+              required
+              defaultValue={initial?.host}
+              maxLength={253}
+            />
           )}
         </Field>
         <div className="grid grid-cols-2 gap-4">
@@ -105,16 +128,28 @@ export function SmtpEditor({
                 min={1}
                 max={65535}
                 required
-                defaultValue={initial?.port ?? 465}
+                value={port}
+                onChange={(event) => {
+                  portTouched.current = true;
+                  setPort(event.target.value);
+                }}
               />
             )}
           </Field>
           <Field label={t("tlsMode")}>
             {(field) => (
-              <Select {...field} name="tls" defaultValue={initial?.tls_mode ?? "implicit_tls"}>
-                <option value="implicit_tls">{t("implicitTls")}</option>
-                <option value="starttls">STARTTLS</option>
-              </Select>
+              <Select
+                {...field}
+                name="tls"
+                defaultValue={initial?.tls_mode ?? "implicit_tls"}
+                onValueChange={(value) => {
+                  if (!portTouched.current) setPort(value === "starttls" ? "587" : "465");
+                }}
+                options={[
+                  { value: "implicit_tls", label: t("implicitTls") },
+                  { value: "starttls", label: "STARTTLS" },
+                ]}
+              />
             )}
           </Field>
         </div>
@@ -123,6 +158,7 @@ export function SmtpEditor({
             <Input
               {...field}
               name="sender"
+              placeholder="auth@example.com"
               type="email"
               required
               defaultValue={initial?.sender_address}
@@ -134,6 +170,7 @@ export function SmtpEditor({
             <Input
               {...field}
               name="username"
+              placeholder="auth@example.com"
               defaultValue={initial?.username ?? ""}
               autoComplete="off"
             />
@@ -181,7 +218,15 @@ export function SmtpTestDialog({
         }}
       >
         <Field label={t("recipient")}>
-          {(field) => <Input {...field} name="recipient" type="email" required />}
+          {(field) => (
+            <Input
+              {...field}
+              name="recipient"
+              placeholder="you@example.com"
+              type="email"
+              required
+            />
+          )}
         </Field>
         {status != null && (
           <InlineAlert tone={status === "succeeded" ? "success" : "danger"} title={t("testResult")}>

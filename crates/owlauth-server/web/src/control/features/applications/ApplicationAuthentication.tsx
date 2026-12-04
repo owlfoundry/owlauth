@@ -1,5 +1,7 @@
+import { projectUrl } from "../../app/routes";
 import { useControlT } from "../../i18n";
-import { ProviderIcon } from "../../../shared/brand/ProviderIcon";
+import { Link } from "react-router";
+import { ProviderIcon, providerBrandIcon } from "../../../shared/brand/ProviderIcon";
 import { Section, Switch } from "../../../shared/ui";
 import { read, write } from "../../api/client";
 import { appParams, applicationPath, projectParams, providersPath } from "../../api/paths";
@@ -53,7 +55,15 @@ export function ApplicationAuthentication({
           <Resource request={providers}>
             <Resource request={assignments}>
               {providers.items.length === 0 ? (
-                <NoRows label={t("providerRows")} />
+                <div className="grid gap-2">
+                  <NoRows label={t("providerRows")} />
+                  <Link
+                    className="text-sm text-owl-accent underline"
+                    to={`${projectUrl(projectId)}/authentication/providers`}
+                  >
+                    {t("manageProviders")}
+                  </Link>
+                </div>
               ) : (
                 <ul className="-mx-5 -my-5 divide-y divide-owl-border">
                   {providers.items.map((provider) => {
@@ -66,7 +76,9 @@ export function ApplicationAuthentication({
                         className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-owl-surface-subtle/60"
                       >
                         <span className="flex items-center gap-3">
-                          <ProviderIcon provider={provider.kind} />
+                          <ProviderIcon
+                            provider={providerBrandIcon(provider.kind, provider.brand)}
+                          />
                           <span className="flex flex-wrap items-baseline gap-2">
                             <span className="font-medium text-owl-ink">
                               {provider.display_name}
@@ -141,6 +153,12 @@ export function ApplicationAuthentication({
                   {t("allowPasswordlessEmail")}
                 </Switch>
                 {email.data.enabled && <SmtpReadiness projectId={projectId} />}
+                <Link
+                  className="text-sm text-owl-accent underline"
+                  to={`${projectUrl(projectId)}/authentication/email`}
+                >
+                  {t("configureEmailLogin")}
+                </Link>
                 <CommandError error={emailCommand.error} />
               </div>
             )}

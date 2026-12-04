@@ -20,7 +20,7 @@ export function LanguageSwitcher() {
           lang={option}
           title={names[option]}
           aria-pressed={locale === option}
-          className="min-h-7 rounded-sm px-2 text-xs font-semibold whitespace-nowrap text-owl-muted transition-colors hover:text-owl-ink aria-pressed:bg-owl-surface aria-pressed:text-owl-accent aria-pressed:shadow-sm"
+          className="min-h-7 cursor-pointer rounded-sm px-2 text-xs font-semibold whitespace-nowrap text-owl-muted transition-colors hover:text-owl-ink aria-pressed:bg-owl-surface aria-pressed:text-owl-accent aria-pressed:shadow-sm"
           onClick={() => {
             setLocale(option);
           }}

@@ -1,6 +1,8 @@
 import { useControlT } from "../../i18n";
 import { formText } from "../../components/formText";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { useLocale } from "../../../shared/i18n";
+import { formatDuration } from "../../../shared/i18n/format";
 
 import {
   Button,
@@ -34,12 +36,12 @@ type Endpoint = Schema<"WebhookEndpoint">;
 type DetailProps = WebhookScope & {
   readonly endpointId: string;
   readonly rotationAttempts: Map<string, OneTimeAttempt>;
-  readonly onDeleted: () => void;
+  readonly onClose: () => void;
   readonly onSecret: (secret: string) => void;
 };
 export function WebhookEndpointDetail({
   endpointId,
-  onDeleted,
+  onClose,
   onSecret,
   rotationAttempts,
   ...scope
@@ -70,7 +72,14 @@ export function WebhookEndpointDetail({
           <Section
             title={t("selectedEndpoint")}
             bordered
-            actions={<ResourceStatus value={endpoint.status} />}
+            actions={
+              <>
+                <ResourceStatus value={endpoint.status} />
+                <Button size="sm" variant="quiet" onClick={onClose}>
+                  {t("close")}
+                </Button>
+              </>
+            }
           >
             <SpecList
               rows={[
@@ -170,7 +179,7 @@ export function WebhookEndpointDetail({
                           body: { expected_revision: endpoint.revision },
                         }),
                       );
-                      onDeleted();
+                      onClose();
                       await refresh();
                     },
                   });
@@ -217,9 +226,9 @@ export function WebhookEndpointDetail({
 }
 
 const eventTypes = [
-  "user.projection.created",
-  "user.projection.updated",
-  "user.projection.disabled",
+  ["user.projection.created", "webhookCreatedHelp"],
+  ["user.projection.updated", "webhookUpdatedHelp"],
+  ["user.projection.disabled", "webhookDisabledHelp"],
 ] as const;
 export function EndpointEditor({
   attempt,
@@ -228,15 +237,20 @@ export function EndpointEditor({
   endpoint,
   onSecret,
   onClose,
+  onCreated,
 }: WebhookScope & {
   readonly endpoint?: Endpoint;
+  readonly onCreated?: (id: string) => void;
   readonly attempt?: OneTimeAttempt;
   readonly onSecret: (secret: string) => void;
   readonly onClose: () => void;
 }) {
   const t = useControlT();
   const { api, queries } = useUnlocked();
-  const [events, setEvents] = useState<readonly string[]>(endpoint?.event_types ?? eventTypes);
+  const eventId = useId();
+  const [events, setEvents] = useState<readonly string[]>(
+    endpoint?.event_types ?? eventTypes.map(([kind]) => kind),
+  );
   const params = appParams(projectId, applicationId);
   const command = useCommand();
   return (
@@ -259,13 +273,14 @@ export function EndpointEditor({
               if (endpoint === undefined) {
                 if (attempt === undefined) throw new Error("Missing create attempt");
                 const body = { url, event_types: [...events].sort() };
-                const { secret } = await attempt.run(body, (headers) =>
+                const { secret, endpoint: saved } = await attempt.run(body, (headers) =>
                   api.POST(endpointsPath, {
                     params,
                     headers,
                     body,
                   }),
                 );
+                onCreated?.(saved.id);
                 onSecret(secret);
               } else {
                 await write(
@@ -294,6 +309,7 @@ export function EndpointEditor({
             <Input
               {...field}
               name="url"
+              placeholder="https://api.example.com/webhooks/owlauth"
               type="url"
               required
               readOnly={endpoint !== undefined}
@@ -303,9 +319,14 @@ export function EndpointEditor({
         </Field>
         <fieldset className="grid gap-2">
           <legend className="mb-2 text-sm font-semibold">{t("subscribedEvents")}</legend>
-          {eventTypes.map((kind) => (
-            <label className="flex items-center gap-2 font-mono text-xs" key={kind}>
+          {eventTypes.map(([kind, help]) => (
+            <label
+              htmlFor={`${eventId}-${kind}`}
+              className="flex items-start gap-2 text-sm"
+              key={kind}
+            >
               <Checkbox
+                id={`${eventId}-${kind}`}
                 checked={events.includes(kind)}
                 onChange={(event) => {
                   setEvents(
@@ -315,10 +336,14 @@ export function EndpointEditor({
                   );
                 }}
               />
-              {kind}
+              <span>
+                <span className="block font-mono text-xs">{kind}</span>
+                <span className="text-xs text-owl-muted">{t(help)}</span>
+              </span>
             </label>
           ))}
         </fieldset>
+        {events.length === 0 && <p className="text-sm text-owl-muted">{t("webhookSelectEvent")}</p>}
         {attempt === undefined ? (
           <CommandError error={command.error} />
         ) : (
@@ -362,6 +387,8 @@ function RotateSecret({
   const t = useControlT();
   const { api, queries } = useUnlocked();
   const command = useCommand();
+  const { locale } = useLocale();
+  const [overlapValue, setOverlapValue] = useState("3600");
   return (
     <ModalDialog
       open
@@ -393,7 +420,17 @@ function RotateSecret({
           });
         }}
       >
-        <Field label={t("webhookOverlap")} description={t("webhookOverlapHelp")}>
+        <Field
+          label={t("webhookOverlap")}
+          description={
+            <>
+              {t("webhookOverlapHelp")}{" "}
+              <span className="font-mono">
+                {overlapValue === "" ? "—" : formatDuration(Number(overlapValue), locale)}
+              </span>
+            </>
+          }
+        >
           {(field) => (
             <Input
               {...field}
@@ -403,7 +440,10 @@ function RotateSecret({
               max={86_400}
               step={1}
               required
-              defaultValue={3_600}
+              value={overlapValue}
+              onChange={(event) => {
+                setOverlapValue(event.target.value);
+              }}
             />
           )}
         </Field>

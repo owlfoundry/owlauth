@@ -6,7 +6,6 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { Button } from "./Button";
 import { Field, Input } from "./Field";
-import { LanguageSwitcher } from "./LanguageSwitcher";
 
 interface DialogProps {
   readonly open: boolean;
@@ -24,6 +23,7 @@ interface ModalDialogProps extends DialogProps {
 
 interface SideSheetProps extends DialogProps {
   readonly side: "left" | "right";
+  readonly dismissible?: boolean;
   readonly size?: "md" | "lg";
   readonly flush?: boolean;
 }
@@ -89,7 +89,7 @@ function NativeDialog({
       }}
     >
       <div className={flush ? "flex h-full min-h-0 flex-col" : "flex min-h-full flex-col"}>
-        <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-owl-border px-5 py-4">
+        <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-owl-border px-6 py-4">
           <div className="min-w-0 flex-1 basis-36 wrap-anywhere">
             <h2 id={`${id}-title`} className="text-lg font-semibold text-owl-ink">
               {title}
@@ -101,7 +101,6 @@ function NativeDialog({
             )}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <LanguageSwitcher />
             {dismissible && (
               <Button
                 iconOnly
@@ -116,12 +115,12 @@ function NativeDialog({
           </div>
         </header>
         {children != null && (
-          <div className={flush ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "grow p-5"}>
+          <div className={flush ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "grow p-6"}>
             {children}
           </div>
         )}
         {actions != null && (
-          <footer className="mt-auto flex flex-wrap justify-end gap-2 border-t border-owl-border bg-owl-surface-subtle px-5 py-4">
+          <footer className="mt-auto flex flex-wrap justify-end gap-2 border-t border-owl-border bg-owl-surface-subtle px-6 py-4">
             {actions}
           </footer>
         )}

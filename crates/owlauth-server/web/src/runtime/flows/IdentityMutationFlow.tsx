@@ -10,6 +10,7 @@ import type { MutationBootstrap } from "../bootstrap";
 import { checkedReply, navigateToReply, runtimeClient } from "../client";
 import { EmailProof } from "../components/EmailProof";
 import { HostedShell } from "../components/HostedShell";
+import { providerBrandIcon } from "../../shared/brand/ProviderIcon";
 import { MethodButton } from "../components/MethodButton";
 import { TerminalView } from "../components/TerminalView";
 import { identityErrorKey } from "../errors";
@@ -52,7 +53,11 @@ function ProofSlot({
         <div>
           <p className="font-mono text-xs text-owl-muted">{t("proofNumber", { number })}</p>
           <h2 id={headingId} className="mt-0.5 text-sm font-semibold">
-            {slot.purpose === "existing_identity" ? t("existingIdentity") : t("newIdentity")}
+            {data.kind === "merge" && number === 2
+              ? t("secondExistingAccount")
+              : slot.purpose === "existing_identity"
+                ? t("existingIdentity")
+                : t("newIdentity")}
           </h2>
         </div>
         {slot.verified ? (
@@ -63,66 +68,59 @@ function ProofSlot({
       </div>
       {!slot.verified && (
         <div className="mt-3 grid gap-2.5">
-          {emailSelected ? (
-            <EmailProof
-              modes={email_proof_modes}
-              purpose="identity"
-              onBack={() => {
-                setEmailSelected(false);
-              }}
-              createChallenge={async (email, method) =>
-                checkedReply(
-                  await runtimeClient().POST(
-                    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/challenges",
-                    {
-                      params,
-                      body: { csrf, email, method },
-                    },
-                  ),
-                )
-              }
-              verifyCode={async (challenge_id, code) => {
-                const reply = checkedReply(
-                  await runtimeClient().POST(
-                    "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/otp/verify",
-                    {
-                      params,
-                      body: { csrf, challenge_id, code },
-                    },
-                  ),
-                );
-                if (
-                  !isSlot(reply.slot) ||
-                  reply.slot.id !== slot.id ||
-                  reply.slot.purpose !== slot.purpose ||
-                  !reply.slot.verified
-                ) {
-                  throw new Error("Proof slot was not verified");
+          {email_proof_modes.length > 0 && (
+            <div hidden={!emailSelected}>
+              <EmailProof
+                modes={email_proof_modes}
+                purpose="identity"
+                visible={emailSelected}
+                sharedSubmission={submission}
+                onBack={() => {
+                  setEmailSelected(false);
+                }}
+                createChallenge={async (email, method) =>
+                  checkedReply(
+                    await runtimeClient().POST(
+                      "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/challenges",
+                      {
+                        params,
+                        body: { csrf, email, method },
+                      },
+                    ),
+                  )
                 }
-                onVerified(slot.id);
-              }}
-            />
-          ) : (
+                verifyCode={async (challenge_id, code) => {
+                  const reply = checkedReply(
+                    await runtimeClient().POST(
+                      "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/otp/verify",
+                      {
+                        params,
+                        body: { csrf, challenge_id, code },
+                      },
+                    ),
+                  );
+                  if (
+                    !isSlot(reply.slot) ||
+                    reply.slot.id !== slot.id ||
+                    reply.slot.purpose !== slot.purpose ||
+                    !reply.slot.verified
+                  ) {
+                    throw new Error("Proof slot was not verified");
+                  }
+                  onVerified(slot.id);
+                }}
+              />
+            </div>
+          )}
+          {!emailSelected && (
             <>
               {submission.error !== null && (
                 <InlineAlert tone="danger">{submission.error}</InlineAlert>
               )}
-              {email_proof_modes.length > 0 && (
-                <MethodButton
-                  provider="email"
-                  disabled={busy}
-                  onClick={() => {
-                    submission.clearError();
-                    setEmailSelected(true);
-                  }}
-                >
-                  {t("verifyEmail")}
-                </MethodButton>
-              )}
               {providers.map((provider) => (
                 <MethodButton
                   key={provider.key}
-                  provider={provider.kind}
+                  provider={providerBrandIcon(provider.kind, provider.brand)}
                   disabled={busy}
                   busy={submission.pending === provider.key}
                   onClick={() => {
@@ -148,6 +146,18 @@ function ProofSlot({
                   {t("verifyWithProvider", { provider: provider.display_name })}
                 </MethodButton>
               ))}
+              {email_proof_modes.length > 0 && (
+                <MethodButton
+                  provider="email"
+                  disabled={busy}
+                  onClick={() => {
+                    submission.clearError();
+                    setEmailSelected(true);
+                  }}
+                >
+                  {t("verifyEmail")}
+                </MethodButton>
+              )}
               {email_proof_modes.length === 0 && providers.length === 0 && (
                 <InlineAlert tone="warning">{t("noVerificationMethods")}</InlineAlert>
               )}
@@ -171,6 +181,7 @@ export function IdentityMutationFlow({ data }: { readonly data: MutationBootstra
       <TerminalView
         wide
         projectName={project_name}
+        tone="success"
         title={t("verificationComplete")}
         message={t("verificationCompleteHelp")}
       />
@@ -181,6 +192,7 @@ export function IdentityMutationFlow({ data }: { readonly data: MutationBootstra
       <TerminalView
         wide
         projectName={project_name}
+        tone={state === "confirmed" ? "success" : "neutral"}
         title={state === "cancelled" ? t("identityCancelled") : t("identityFinalized")}
         message={t("identityRecovery")}
       />
@@ -210,9 +222,10 @@ export function IdentityMutationFlow({ data }: { readonly data: MutationBootstra
           />
         ))}
         {submission.error !== null && <InlineAlert tone="danger">{submission.error}</InlineAlert>}
+        {!allVerified && <p className="text-sm text-owl-muted">{t("proofsRequired")}</p>}
         <Button
           variant="primary"
-          className="justify-self-end"
+          fullWidth
           busy={submission.pending !== null}
           disabled={!allVerified}
           onClick={() => {

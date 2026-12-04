@@ -90,6 +90,7 @@ pub(crate) struct Method {
     pub provider_key: String,
     pub kind: String,
     pub display_name: String,
+    pub issuer: String,
     pub security_revision: i64,
 }
 
@@ -97,7 +98,6 @@ pub(crate) struct Method {
 pub(crate) struct Provider {
     #[sqlx(flatten)]
     pub method: Method,
-    pub issuer: String,
     pub client_id: String,
     pub scopes: Vec<String>,
     pub secret_envelope: Vec<u8>,
@@ -111,7 +111,7 @@ pub(crate) async fn methods(
     project: Uuid,
     application: Option<Uuid>,
 ) -> Result<Vec<Method>, AppError> {
-    Ok(sqlx::query_as("SELECT id,provider_key,kind,display_name,security_revision FROM provider_configurations c
+    Ok(sqlx::query_as("SELECT id,provider_key,kind,display_name,issuer,security_revision FROM provider_configurations c
         WHERE c.project_id=$1 AND c.status='active' AND c.secret_envelope IS NOT NULL AND ($2::uuid IS NULL OR EXISTS(
           SELECT 1 FROM application_provider_assignments x WHERE x.project_id=c.project_id AND x.provider_id=c.id AND x.application_id=$2))
         ORDER BY provider_key LIMIT 64").bind(project).bind(application).fetch_all(&mut **tx).await?)

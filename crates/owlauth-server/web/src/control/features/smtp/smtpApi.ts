@@ -32,12 +32,12 @@ export function smtpApi(api: ControlApi, projectId?: string) {
     save(body: SmtpInput, attempt: IdempotencyAttempt, id?: string) {
       if (id !== undefined) {
         return projectId === undefined
-          ? write(api.PATCH(deployments, { params: path(id), body }))
-          : write(api.PATCH(projects, { params: projectPath(projectId, id), body }));
+          ? read(api.PATCH(deployments, { params: path(id), body }))
+          : read(api.PATCH(projects, { params: projectPath(projectId, id), body }));
       }
       return projectId === undefined
-        ? write(api.POST(deploymentSmtpPath, { body, headers: attempt.headers }))
-        : write(
+        ? read(api.POST(deploymentSmtpPath, { body, headers: attempt.headers }))
+        : read(
             api.POST(projectSmtpPath, {
               params: projectParams(projectId),
               body,

@@ -1,5 +1,7 @@
 export const en = {
   language: "Language",
+  showPassword: "Show password",
+  hidePassword: "Hide password",
   copyValue: "Copy value",
   copied: "Copied to clipboard.",
   copyFailed: "Copy failed.",
@@ -22,7 +24,7 @@ export const en = {
   active: "active",
   disabled: "disabled",
   draft: "draft",
-  pending: "Pending",
+  pending: "pending",
   revoked: "revoked",
   retired: "retired",
   merged: "merged",

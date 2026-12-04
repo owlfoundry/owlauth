@@ -1,7 +1,7 @@
 import { useControlT } from "../i18n";
 import { useRef, useState } from "react";
 
-import { Button, InlineAlert, ModalDialog } from "../../shared/ui";
+import { Button, Field, InlineAlert, Input, ModalDialog } from "../../shared/ui";
 import { useSharedT } from "../../shared/i18n";
 import { splitMessage } from "../../shared/i18n/messages";
 import { controlErrorKey } from "../api/errors";
@@ -85,6 +85,7 @@ export interface Decision {
   readonly label: ControlMessageKey;
   readonly destructive?: boolean;
   readonly exact?: string;
+  readonly successMessage?: ControlMessageKey;
   readonly action: () => Promise<void>;
 }
 
@@ -103,6 +104,7 @@ export function DecisionDialog({
   return (
     <ModalDialog
       open
+      size="sm"
       title={renderMessage(t, decision.title)}
       description={
         decision.description === undefined ? undefined : renderMessage(t, decision.description)
@@ -122,7 +124,7 @@ export function DecisionDialog({
               void command.run(async () => {
                 await decision.action();
                 onClose();
-              });
+              }, decision.successMessage ?? "changeSaved");
             }}
           >
             {t(decision.label)}
@@ -131,20 +133,29 @@ export function DecisionDialog({
       }
     >
       {decision.exact !== undefined && (
-        <label className="mb-3 grid gap-2 text-sm">
-          {before}
-          <code className="font-mono">{decision.exact}</code>
-          {after}
-          <input
-            className="rounded border border-owl-border-strong px-3 py-2"
-            value={typed}
-            autoComplete="off"
-            disabled={command.busy}
-            onChange={(event) => {
-              setTyped(event.target.value);
-            }}
-          />
-        </label>
+        <div className="mb-3">
+          <Field
+            label={
+              <span>
+                {before}
+                <code className="font-mono">{decision.exact}</code>
+                {after}
+              </span>
+            }
+          >
+            {(field) => (
+              <Input
+                {...field}
+                value={typed}
+                autoComplete="off"
+                disabled={command.busy}
+                onChange={(event) => {
+                  setTyped(event.target.value);
+                }}
+              />
+            )}
+          </Field>
+        </div>
       )}
       <CommandError error={command.error} />
     </ModalDialog>

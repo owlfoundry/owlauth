@@ -1,7 +1,7 @@
 import { useControlT } from "../../i18n";
 import { useState } from "react";
 
-import { Button, DataTable, Section, SpecList, Timestamp } from "../../../shared/ui";
+import { Button, DataTable, InlineAlert, Section, SpecList, Timestamp } from "../../../shared/ui";
 import { cursorQuery, usePages, useRead } from "../../api/queries";
 import { useUnlocked } from "../../app/ControlSessionProvider";
 import { DecisionDialog } from "../../components/Command";
@@ -38,33 +38,51 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
           projectId === undefined ? t("deploymentSmtpFallback") : t("projectSmtpFallback")
         }
         actions={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setCreate(true);
-            }}
-          >
-            {t("addSmtpConfiguration")}
-          </Button>
+          list.items.length > 0 && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setCreate(true);
+              }}
+            >
+              {t("addSmtpConfiguration")}
+            </Button>
+          )
         }
       >
         <Resource request={list}>
           {list.items.length === 0 ? (
-            <NoRows label={t("smtpConfigurations")} />
+            <NoRows
+              label={t("smtpConfigurations")}
+              description={t("smtpEmptyHelp")}
+              actions={
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setCreate(true);
+                  }}
+                >
+                  {t("addSmtpConfiguration")}
+                </Button>
+              }
+            />
           ) : (
             <DataTable<SmtpConfiguration>
               label={t("smtpConfigurations")}
               rows={list.items}
               rowKey={(config) => config.id}
+              selectedKey={inspect}
               columns={[
                 {
                   id: "name",
-                  header: t("configuration"),
+                  header: t("name"),
                   rowHeader: true,
                   cell: (config) => (
                     <Button
                       size="sm"
                       variant="quiet"
+                      className="-ml-2.5"
+                      aria-expanded={inspect === config.id}
                       onClick={() => {
                         setInspect(config.id);
                       }}
@@ -105,7 +123,20 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
             <Section
               title={current.name}
               bordered
-              actions={<ResourceStatus value={current.status} />}
+              actions={
+                <>
+                  <ResourceStatus value={current.status} />
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    onClick={() => {
+                      setInspect(null);
+                    }}
+                  >
+                    {t("close")}
+                  </Button>
+                </>
+              }
             >
               <SpecList
                 rows={[
@@ -123,6 +154,16 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                   },
                 ]}
               />
+              {current.status === "compromised" && (
+                <div className="mt-4">
+                  <InlineAlert tone="danger">{t("smtpCompromisedHelp")}</InlineAlert>
+                </div>
+              )}
+              {current.status !== "active" &&
+                current.status !== "compromised" &&
+                current.last_test_status !== "succeeded" && (
+                  <p className="mt-4 text-sm text-owl-muted">{t("smtpNeedsTest")}</p>
+                )}
               <div className="mt-4 flex flex-wrap gap-2">
                 {current.status !== "compromised" && (
                   <>
@@ -204,6 +245,9 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
       {create && (
         <SmtpEditor
           projectId={projectId}
+          onSaved={(config) => {
+            setInspect(config.id);
+          }}
           onClose={() => {
             setCreate(false);
           }}

@@ -30,12 +30,12 @@ function RuntimeFlow({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
       return <EmailMagicFlow data={bootstrap.data} />;
     case "error":
       return bootstrap.code === "unavailable" ? (
-        <TerminalView title={t("unavailableTitle")} message={t("unavailableHelp")} />
+        <TerminalView tone="danger" title={t("unavailableTitle")} message={t("unavailableHelp")} />
       ) : (
-        <TerminalView title={t("failedTitle")} message={t("failedHelp")} />
+        <TerminalView tone="danger" title={t("failedTitle")} message={t("failedHelp")} />
       );
     case "invalid":
-      return <TerminalView title={t("invalidTitle")} message={t("invalidHelp")} />;
+      return <TerminalView tone="danger" title={t("invalidTitle")} message={t("invalidHelp")} />;
     case null:
       return <TerminalView title={t("hostedTitle")} message={t("hostedHelp")} />;
   }

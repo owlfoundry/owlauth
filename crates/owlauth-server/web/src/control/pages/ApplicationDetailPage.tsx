@@ -1,9 +1,10 @@
-import { PageHeader } from "../../shared/ui";
+import { CopyValue, PageHeader, Section, SpecList } from "../../shared/ui";
 import { read } from "../api/client";
 import { appParams, applicationPath } from "../api/paths";
-import { keys, useRead } from "../api/queries";
+import { keys, useProject, useRead } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
 import { useRouteId } from "../app/useRouteIds";
+import { DocsLink } from "../components/DocsLink";
 import { Resource, ResourceStatus } from "../components/Resources";
 import { useRouteTabs } from "../components/RouteTabs";
 import { ApplicationAuthentication } from "../features/applications/ApplicationAuthentication";
@@ -21,6 +22,7 @@ export function ApplicationDetailPage() {
   const projectId = useRouteId("projectId");
   const applicationId = useRouteId("applicationId");
   const { system } = useUnlocked();
+  const project = useProject(projectId);
   const app = useRead(keys.resource(projectId, "application", applicationId), (api, signal) =>
     read(api.GET(applicationPath, { params: appParams(projectId, applicationId), signal })),
   );
@@ -44,6 +46,57 @@ export function ApplicationDetailPage() {
       <Resource request={app}>
         {app.data && (
           <>
+            <Section title={t("quickIntegration")} description={t("quickIntegrationHelp")}>
+              <Resource request={project}>
+                {project.data && (
+                  <SpecList
+                    rows={[
+                      {
+                        id: "auth",
+                        term: t("authBaseUrl"),
+                        value: <CopyValue value={system.auth_url} label={t("authBaseUrl")} />,
+                      },
+                      {
+                        id: "project",
+                        term: t("projectPublicId"),
+                        value: (
+                          <CopyValue value={project.data.public_id} label={t("projectPublicId")} />
+                        ),
+                      },
+                      {
+                        id: "application",
+                        term: t("applicationPublicId"),
+                        value: (
+                          <CopyValue value={app.data.public_id} label={t("applicationPublicId")} />
+                        ),
+                      },
+                      ...(app.data.publishable_keys.length === 0
+                        ? [
+                            {
+                              id: "no-key",
+                              term: t("publishableKeys"),
+                              value: t("noPublishableKeys"),
+                            },
+                          ]
+                        : app.data.publishable_keys.map((key, index) => ({
+                            id: key,
+                            term: t("numberedKey", { number: String(index + 1) }),
+                            value: (
+                              <CopyValue
+                                value={key}
+                                label={t("copyPublishableKey", { number: String(index + 1) })}
+                              />
+                            ),
+                          }))),
+                    ]}
+                  />
+                )}
+              </Resource>
+              <div className="mt-3 flex flex-wrap gap-4">
+                <DocsLink topic="sdks">{t("sdkDocs")}</DocsLink>
+                <DocsLink topic="saas">{t("saasDocs")}</DocsLink>
+              </div>
+            </Section>
             {bar}
             {active === "configuration" && <ApplicationConfiguration application={app.data} />}
             {active === "authentication" && (

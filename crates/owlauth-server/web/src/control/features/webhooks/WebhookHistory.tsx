@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import {
   Button,
+  CopyButton,
   CopyValue,
   DataTable,
   Section,
@@ -91,9 +92,16 @@ export function WebhookEvents({ projectId, applicationId }: WebhookScope) {
         >
           <Resource request={detail}>
             {detail.data && (
-              <pre className="overflow-auto whitespace-pre-wrap break-all rounded-md border border-owl-border bg-owl-sidebar p-4 font-mono text-xs">
-                {JSON.stringify(detail.data.payload, null, 2)}
-              </pre>
+              <div className="grid gap-2">
+                <CopyButton
+                  size="sm"
+                  label={t("copyEventPayload")}
+                  value={JSON.stringify(detail.data.payload, null, 2)}
+                />
+                <pre className="overflow-auto whitespace-pre-wrap break-all rounded-md border border-owl-border bg-owl-sidebar p-4 font-mono text-xs">
+                  {JSON.stringify(detail.data.payload, null, 2)}
+                </pre>
+              </div>
             )}
           </Resource>
         </SideSheet>
@@ -152,11 +160,13 @@ export function WebhookDeliveries({
                   <Button
                     variant="quiet"
                     size="sm"
+                    className="-ml-2.5 max-w-56 font-mono text-xs"
+                    title={entry.id}
                     onClick={() => {
                       setSelected(entry.id);
                     }}
                   >
-                    {entry.id}
+                    <span className="truncate">{entry.id}</span>
                   </Button>
                 ),
               },
@@ -204,7 +214,11 @@ export function WebhookDeliveries({
               <SpecList
                 rows={[
                   { id: "id", term: t("deliveryId"), value: <CopyValue value={detail.data.id} /> },
-                  { id: "event", term: t("eventId"), value: detail.data.event_id },
+                  {
+                    id: "event",
+                    term: t("eventId"),
+                    value: <CopyValue value={detail.data.event_id} />,
+                  },
                   {
                     id: "status",
                     term: t("status"),
@@ -215,7 +229,15 @@ export function WebhookDeliveries({
                     term: t("lastHttpStatus"),
                     value: detail.data.last_http_status ?? "—",
                   },
-                  { id: "replay", term: t("replayOf"), value: detail.data.replay_of ?? "—" },
+                  {
+                    id: "replay",
+                    term: t("replayOf"),
+                    value: detail.data.replay_of ? (
+                      <CopyValue value={detail.data.replay_of} />
+                    ) : (
+                      "—"
+                    ),
+                  },
                 ]}
               />
             )}

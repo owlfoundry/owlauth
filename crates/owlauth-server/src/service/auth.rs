@@ -389,7 +389,7 @@ impl Runtime {
             })
             .transpose()
             .map_err(internal)?;
-        let issuer = Url::parse(&provider.issuer).map_err(internal)?;
+        let issuer = Url::parse(&provider.method.issuer).map_err(internal)?;
         let url = self
             .upstream
             .authorization_url(
@@ -565,7 +565,7 @@ impl Runtime {
             .verify(
                 UpstreamProof {
                     kind,
-                    issuer: Url::parse(&provider.issuer).map_err(internal)?,
+                    issuer: Url::parse(&provider.method.issuer).map_err(internal)?,
                     client_id: provider.client_id.clone(),
                     client_secret: self.provider_secret(project, provider).await?,
                     callback_uri: self.callback_uri(public, &provider.method.provider_key)?,
@@ -1291,20 +1291,60 @@ pub(crate) fn provider_kind(value: &str) -> Result<control::ProviderKind, AppErr
     }
 }
 
+pub(crate) fn provider_brand(kind: control::ProviderKind, issuer: &str) -> Option<String> {
+    (kind == control::ProviderKind::Oidc
+        && matches!(
+            issuer,
+            "https://accounts.google.com" | "https://accounts.google.com/"
+        ))
+    .then(|| "google".into())
+}
+
 pub(crate) fn public_methods(methods: &[Method]) -> Result<Vec<PublicProvider>, AppError> {
     methods
         .iter()
         .map(|m| {
+            let kind = provider_kind(&m.kind)?;
             Ok(PublicProvider {
                 key: m.provider_key.clone(),
                 display_name: m.display_name.clone(),
-                kind: match provider_kind(&m.kind)? {
+                brand: provider_brand(kind, &m.issuer),
+                kind: match kind {
                     control::ProviderKind::Oidc => runtime::ProviderKind::Oidc,
                     control::ProviderKind::Github => runtime::ProviderKind::Github,
                 },
             })
         })
         .collect()
+}
+
+#[test]
+fn runtime_provider_brand_comes_only_from_the_canonical_oidc_issuer() {
+    let methods = [
+        ("work", "oidc", "https://accounts.google.com"),
+        ("personal", "oidc", "https://accounts.google.com/"),
+        ("google", "oidc", "https://accounts.google.com.example.com"),
+        ("google", "oidc", "https://accounts.google.com/other"),
+        ("google", "github", "https://accounts.google.com"),
+    ]
+    .map(|(key, kind, issuer)| Method {
+        id: Uuid::nil(),
+        provider_key: key.into(),
+        kind: kind.into(),
+        display_name: "Google".into(),
+        issuer: issuer.into(),
+        security_revision: 1,
+    });
+    let public = serde_json::to_value(public_methods(&methods).unwrap()).unwrap();
+    for (i, method) in public.as_array().unwrap().iter().enumerate() {
+        assert!(method.get("issuer").is_none());
+        if i < 2 {
+            assert_eq!(method["brand"], "google");
+            assert_eq!(method["kind"], "oidc");
+        } else {
+            assert!(method.get("brand").is_none());
+        }
+    }
 }
 
 pub(crate) fn modes(otp: bool, magic: bool) -> Vec<EmailProofMode> {

@@ -2,7 +2,7 @@ import { LoaderCircle } from "lucide-react";
 import type { ComponentPropsWithRef } from "react";
 
 type ButtonVariant = "primary" | "secondary" | "quiet" | "danger";
-type ButtonSize = "sm" | "md" | "lg";
+type ButtonSize = "xs" | "sm" | "md" | "lg";
 
 type ButtonProps = Omit<ComponentPropsWithRef<"button">, "style" | "dangerouslySetInnerHTML"> & {
   readonly variant?: ButtonVariant;
@@ -19,12 +19,14 @@ const variants: Record<ButtonVariant, string> = {
 };
 
 const sizes: Record<ButtonSize, string> = {
+  xs: "min-h-6 px-2 text-xs",
   sm: "min-h-8 px-2.5 text-xs",
   md: "min-h-10 px-3.5 text-sm",
   lg: "min-h-12 px-5 text-sm",
 };
 
 const iconSizes: Record<ButtonSize, string> = {
+  xs: "size-6",
   sm: "size-8",
   md: "size-10",
   lg: "size-12",
@@ -43,7 +45,7 @@ export function Button({
   ...props
 }: ButtonProps) {
   const classes = [
-    "inline-flex shrink-0 items-center justify-center gap-2 rounded-md border font-semibold",
+    "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border font-semibold transition-colors",
     "disabled:cursor-not-allowed disabled:opacity-60 forced-colors:border-[ButtonText]",
     variants[variant],
     iconOnly ? iconSizes[size] : sizes[size],

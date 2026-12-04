@@ -16,12 +16,13 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
   const { csrf, project_name, project_public_id, preparation_id } = data;
   const [state, setState] = useState<"ready" | "expired" | "cancelled" | "continuing">("ready");
   const submission = useSubmission();
-  const busy = submission.pending !== null || state === "continuing";
+  const busy = submission.pending !== null;
 
   if (state === "expired") {
     return (
       <TerminalView
         projectName={project_name}
+        tone="danger"
         title={t("logoutExpiredTitle")}
         message={t("logoutExpiredHelp")}
       />
@@ -36,6 +37,14 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
       />
     );
   }
+  if (state === "continuing")
+    return (
+      <TerminalView
+        projectName={project_name}
+        title={t("logoutContinuing")}
+        message={t("logoutContinuingHelp")}
+      />
+    );
   return (
     <HostedShell
       projectName={project_name}
@@ -46,7 +55,7 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
         {submission.error !== null && <InlineAlert tone="danger">{submission.error}</InlineAlert>}
         <Button
           fullWidth
-          variant="danger"
+          variant="primary"
           busy={busy}
           onClick={() => {
             submission.submit(

@@ -11,6 +11,7 @@ import { useRouteId } from "../app/useRouteIds";
 import { useUnsavedChanges } from "../app/UnsavedChangesGuard";
 import { CommandError, useCommand } from "../components/Command";
 import { Resource } from "../components/Resources";
+import { DocsLink } from "../components/DocsLink";
 import { SmtpConfigurationsPanel } from "../features/smtp/SmtpConfigurationsPanel";
 import { SmtpReadiness } from "../features/smtp/SmtpReadiness";
 
@@ -32,7 +33,11 @@ export function EmailPage() {
       <PageHeader
         eyebrow={t("authentication")}
         title={t("passwordlessEmail")}
-        description={t("emailPolicyIntro")}
+        description={
+          <>
+            {t("emailPolicyIntro")} <DocsLink topic="web">{t("docs")}</DocsLink>
+          </>
+        }
       />
       <Resource request={policy}>
         {policy.data && (
@@ -44,7 +49,7 @@ export function EmailPage() {
         )}
       </Resource>
       {system.capabilities.includes("smtp") && (
-        <div id="project-smtp" className="grid scroll-mt-20 gap-6" tabIndex={-1}>
+        <div id="project-smtp" className="grid scroll-mt-20 gap-6 focus:outline-none" tabIndex={-1}>
           <SmtpConfigurationsPanel key={projectId} projectId={projectId} />
         </div>
       )}

@@ -1,5 +1,5 @@
 import { useControlT } from "../i18n";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { Button, EmptyState, InlineAlert, LoadingState, StatusBadge } from "../../shared/ui";
 import { useSharedT } from "../../shared/i18n";
@@ -71,9 +71,12 @@ export function LoadMore({
   );
 }
 
-export function NoRows({ label }: { readonly label: string }) {
+export function NoRows({
+  label,
+  ...props
+}: Omit<ComponentProps<typeof EmptyState>, "title"> & { readonly label: string }) {
   const t = useControlT();
-  return <EmptyState title={t("noRows", { resource: label })} />;
+  return <EmptyState title={t("noRows", { resource: label })} {...props} />;
 }
 
 const commonStatus: Readonly<Partial<Record<string, SharedMessageKey>>> = {
@@ -106,11 +109,11 @@ export function ResourceStatus({ value }: { readonly value: string }) {
   const controlKey = Object.hasOwn(controlStatus, value) ? controlStatus[value] : undefined;
   const label =
     commonKey !== undefined ? shared(commonKey) : controlKey !== undefined ? t(controlKey) : value;
-  const tone = ["active", "delivered", "confirmed", "succeeded", "ready"].includes(value)
+  const tone = ["active", "delivered", "confirmed", "succeeded", "ok"].includes(value)
     ? "success"
     : ["pending", "sending", "verify_only", "deleting"].includes(value)
       ? "warning"
-      : ["failed", "compromised", "revoked"].includes(value)
+      : ["failed", "compromised", "revoked", "unavailable"].includes(value)
         ? "danger"
         : undefined;
   return <StatusBadge label={label} {...(tone === undefined ? {} : { tone })} />;

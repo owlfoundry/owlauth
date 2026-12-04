@@ -1,15 +1,25 @@
 import { useSharedT } from "../../shared/i18n";
 import type { ControlMessageKey } from "../i18n";
 import { useControlT } from "../i18n";
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { useEffect, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { Button, Checkbox, Field, InlineAlert, ModalDialog, Textarea } from "../../shared/ui";
+import {
+  Button,
+  Checkbox,
+  Field,
+  InlineAlert,
+  ModalDialog,
+  Textarea,
+  Timestamp,
+} from "../../shared/ui";
 
 interface Reveal {
   readonly title: ControlMessageKey;
   readonly label: ControlMessageKey;
   readonly description: ControlMessageKey;
   readonly acknowledgement: ControlMessageKey;
+  readonly expiresAt?: string | undefined;
 }
 
 export function useSecretReveal() {
@@ -55,6 +65,16 @@ export function SecretRevealDialog({
   const [stored, setStored] = useState(false);
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => {
+      setCopied(false);
+    }, 1800);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [copied]);
+  const Icon = copied ? Check : Copy;
   // Callback ref manages the DOM copy without putting secret material in React props/state.
   const populate = useCallback(
     (element: HTMLTextAreaElement | null) => {
@@ -107,12 +127,18 @@ export function SecretRevealDialog({
               })();
             }}
           >
-            {t("copyLabel", { label: t(details.label).toLowerCase() })}
+            <Icon size={14} aria-hidden="true" />
+            {t("copyLabel", { label: t(details.label) })}
           </Button>
           <span role="status" className="text-xs text-owl-muted">
             {copied ? shared("copied") : ""}
           </span>
         </div>
+        {details.expiresAt !== undefined && (
+          <p className="text-sm text-owl-muted">
+            {t("expires")}: <Timestamp value={details.expiresAt} />
+          </p>
+        )}
         {failed && <InlineAlert tone="warning">{shared("copyFailedManual")}</InlineAlert>}
         <label htmlFor={acknowledgementId} className="flex items-center gap-2 text-sm">
           <Checkbox

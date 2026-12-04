@@ -1,4 +1,5 @@
 import { useRuntimeT } from "../i18n";
+import type { ReactNode } from "react";
 import { ArrowLeft, Mail } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
@@ -19,7 +20,10 @@ type EmailStep =
 interface EmailProofProps {
   readonly modes: readonly Mode[];
   readonly purpose: "login" | "identity";
-  readonly onBack: () => void;
+  readonly onBack?: () => void;
+  readonly entryBefore?: ReactNode;
+  readonly visible?: boolean;
+  readonly sharedSubmission?: ReturnType<typeof useSubmission>;
   readonly createChallenge: (email: string, method: Mode) => Promise<Challenge>;
   readonly verifyCode: (challengeId: string, code: string) => Promise<void>;
 }
@@ -40,6 +44,9 @@ export function EmailProof({
   modes,
   purpose,
   onBack,
+  entryBefore,
+  visible = true,
+  sharedSubmission,
   createChallenge,
   verifyCode,
 }: EmailProofProps) {
@@ -51,12 +58,14 @@ export function EmailProof({
   const [fieldError, setFieldError] = useState<RuntimeMessageKey | undefined>();
   const [resendAt, setResendAt] = useState(0);
   const [remaining, setRemaining] = useState(0);
-  const [showSwitchGuidance, setShowSwitchGuidance] = useState(false);
-  const submission = useSubmission();
-  const selectingMode = resendAt === 0 && modes.length > 1;
+  const [sentMode, setSentMode] = useState<Mode | null>(null);
+  const localSubmission = useSubmission();
+  const submission = sharedSubmission ?? localSubmission;
+  const selectingMode = modes.length > 1;
   const busy = submission.pending !== null;
+  const otherMode = sentMode !== null && mode !== sentMode;
   const modeGroup = useId();
-  const heading = useHeadingFocus(step.kind);
+  const heading = useHeadingFocus(`${step.kind}:${String(visible)}`);
 
   useEffect(() => {
     if (resendAt === 0) return;
@@ -71,7 +80,7 @@ export function EmailProof({
   }, [resendAt]);
 
   function send(label: "send" | "resend") {
-    if (performance.now() < resendAt) return;
+    if (otherMode || performance.now() < resendAt) return;
     const address = email.trim();
     setFieldError(undefined);
     submission.clearError();
@@ -87,6 +96,7 @@ export function EmailProof({
           throw new Error("Invalid email challenge response");
         }
         setEmail(address);
+        setSentMode(mode);
         setCode("");
         setResendAt(performance.now() + resendDelay);
         setRemaining(resendDelay / 1000);
@@ -126,7 +136,8 @@ export function EmailProof({
   if (step.kind === "email-entry") {
     return (
       <div className="grid gap-4">
-        {resendAt === 0 && (
+        {sentMode === null && entryBefore}
+        {onBack !== undefined && (
           <Button
             className="-ml-2.5 justify-self-start text-owl-muted hover:text-owl-ink"
             variant="quiet"
@@ -138,9 +149,11 @@ export function EmailProof({
           </Button>
         )}
         <div>
-          <h2 ref={heading} tabIndex={-1} className="text-base font-semibold">
-            {purpose === "login" ? t("continueEmail") : t("verifyEmail")}
-          </h2>
+          {onBack !== undefined && (
+            <h2 ref={heading} tabIndex={-1} className="text-base font-semibold">
+              {purpose === "login" ? t("continueEmail") : t("verifyEmail")}
+            </h2>
+          )}
           <p className="mt-1 text-sm leading-relaxed text-owl-muted">
             {mode === "otp" ? t("enterEmailForCode") : t("enterEmailForLink")}
           </p>
@@ -159,6 +172,7 @@ export function EmailProof({
                 {...props}
                 type="email"
                 name="email"
+                placeholder="name@example.com"
                 autoComplete="email"
                 required
                 maxLength={254}
@@ -211,8 +225,19 @@ export function EmailProof({
               </div>
             </fieldset>
           )}
+          {(otherMode || (sentMode !== null && purpose === "login" && entryBefore != null)) && (
+            <InlineAlert>
+              {t(purpose === "login" ? "emailMethodFixedLogin" : "emailMethodFixedMutation")}
+            </InlineAlert>
+          )}
           {error}
-          <Button variant="primary" type="submit" fullWidth busy={busy} disabled={remaining > 0}>
+          <Button
+            variant="primary"
+            type="submit"
+            fullWidth
+            busy={busy}
+            disabled={remaining > 0 || otherMode}
+          >
             {mode === "otp"
               ? t("sendVerificationCode")
               : purpose === "login"
@@ -265,6 +290,8 @@ export function EmailProof({
                 {...props}
                 type="text"
                 name="code"
+                placeholder="123456"
+                maxLength={6}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 required
@@ -325,18 +352,16 @@ export function EmailProof({
             size="sm"
             disabled={busy}
             onClick={() => {
-              setShowSwitchGuidance(true);
+              setMode("otp");
+              setFieldError(undefined);
+              submission.clearError();
+              setStep({ kind: "email-entry" });
             }}
           >
             {t("switchToCode")}
           </Button>
         )}
       </div>
-      {step.kind === "email-magic-sent" && showSwitchGuidance && (
-        <InlineAlert>
-          {t(purpose === "login" ? "switchToCodeLogin" : "switchToCodeMutation")}
-        </InlineAlert>
-      )}
     </div>
   );
 }

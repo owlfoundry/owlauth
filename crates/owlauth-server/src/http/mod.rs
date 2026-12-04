@@ -1,3 +1,4 @@
+mod console_session;
 pub(crate) mod control;
 mod error;
 mod mcp;

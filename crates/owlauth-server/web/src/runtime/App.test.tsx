@@ -91,7 +91,7 @@ async function request(index: number, pathname: string, body: object) {
   expect(await sent.json()).toEqual(body);
 }
 
-test("lists email first and keeps server provider order; POSTs the selected provider and replaces navigation", async () => {
+test("lists social methods first and keeps server provider order; POSTs the selected provider and replaces navigation", async () => {
   const destination = "https://identity.test/authorize?state=abc";
   json({ url: destination });
   showLogin();
@@ -100,10 +100,10 @@ test("lists email first and keeps server provider order; POSTs the selected prov
       .getAllByRole("button")
       .map((element) => element.textContent),
   ).toEqual([
-    "Continue with email",
+    "Continue with your existing session",
     "Continue with Work Account",
     "Continue with GitHub",
-    "Continue with your existing session",
+    "Send verification code",
   ]);
   click("Continue with Work Account");
   await waitFor(() => {
@@ -148,13 +148,9 @@ test.each([
   expect(replace).not.toHaveBeenCalled();
 });
 
-test("email entry can go back, validates inline, and preserves the address after a non-JSON error", async () => {
+test("inline email validates, and preserves the address after a non-JSON error", async () => {
   fetchMock.mockResolvedValueOnce(new Response("PRIVATE UPSTREAM ERROR", { status: 502 }));
   showLogin();
-  click("Continue with email");
-  click("Back");
-  expect(screen.getByRole("button", { name: "Continue with email" })).toHaveFocus();
-  click("Continue with email");
   expect(screen.getByRole("radio", { name: "Verification code" })).toBeChecked();
   text("Email address", "invalid");
   click("Send verification code");
@@ -176,7 +172,6 @@ test("OTP refuses malformed input, preserves the step after a wrong code, resend
   json({ challenge_id: challenge2, expires_at: activeUntil() }, 202);
   json({ url: appUrl });
   showLogin();
-  click("Continue with email");
   text("Email address", "owl@example.test");
   vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
   click("Send verification code");
@@ -234,7 +229,6 @@ test("OTP refuses malformed input, preserves the step after a wrong code, resend
 test("shows magic-link delivery, cooldown, and a usable code recovery explanation without issuing a forbidden method switch", async () => {
   json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
   showLogin();
-  click("Continue with email");
   fireEvent.click(screen.getByRole("radio", { name: "Sign-in link" }));
   text("Email address", "owl@example.test");
   click("Send sign-in link");
@@ -386,12 +380,12 @@ test("proves both mutation slots independently, then confirms proof readiness wi
   json({ intent_id: id, status: "pending", surviving_user_id: null });
   render(<App bootstrap={{ flow: "identity-mutation", data: mutation }} />);
   expect(screen.getByRole("heading", { level: 1, name: "Merge accounts" })).toHaveFocus();
-  const confirm = screen.getByRole("button", { name: "Confirm proof ready" });
+  const confirm = screen.getByRole("button", { name: "Complete verification" });
   for (const [index, slot] of mutation.slots.entries()) {
     expect(confirm).toBeDisabled();
-    const label = slot.purpose === "existing_identity" ? "Existing identity" : "New identity";
+    const label = index === 0 ? "Existing identity" : "Second account";
     const area = within(screen.getByRole("region", { name: label }));
-    expect(area.getByText("Pending")).toBeInTheDocument();
+    expect(area.getByText("pending")).toBeInTheDocument();
     click("Verify by email", area);
     text("Email address", "owl@example.test", area);
     click("Send verification code", area);
@@ -412,7 +406,7 @@ test("proves both mutation slots independently, then confirms proof readiness wi
     });
   }
   expect(confirm).toBeEnabled();
-  click("Confirm proof ready");
+  click("Complete verification");
   expect(await screen.findByRole("heading", { name: "Verification complete" })).toHaveFocus();
   expect(screen.getByText(/Identity ownership hasn’t changed yet/)).toBeInTheDocument();
   await request(4, `${apiRoot}/identity-mutations/${id}/confirm`, { csrf: project.csrf });
@@ -423,7 +417,6 @@ test("switches locale on an OTP step without clearing its code, challenge, or ac
   json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
   json({ code: "unauthorized", message: "private proof information", request_id: "sample" }, 401);
   showLogin();
-  click("Continue with email");
   text("Email address", "owl@example.test");
   click("Send verification code");
   await screen.findByRole("heading", { name: "Enter your verification code" });
@@ -460,7 +453,7 @@ test("a stale identity mutation sends the user to the original sender for a new 
   };
   json({ code: "unauthorized", message: "private diagnostic", request_id: "sample" }, 401);
   render(<App bootstrap={{ flow: "identity-mutation", data: mutation }} />);
-  click("Confirm proof ready");
+  click("Complete verification");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Ask the person who sent the request for a new link",
   );
@@ -468,4 +461,39 @@ test("a stale identity mutation sends the user to the original sender for a new 
   expect(screen.getByRole("alert")).toHaveTextContent("请联系请求发送方获取新链接");
   expect(screen.queryByText(/private diagnostic/u)).not.toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test("renders Google and blocks incompatible login methods during and after an email challenge", async () => {
+  let finish: (response: Response) => void = () => undefined;
+  fetchMock.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  showLogin({
+    providers: [{ key: "work", kind: "oidc", brand: "google", display_name: "Work Google" }],
+  });
+  const google = screen.getByRole("button", { name: "Continue with Work Google" });
+  expect(
+    Array.from(google.querySelectorAll("path[fill]")).map((path) => path.getAttribute("fill")),
+  ).toEqual(["#EA4335", "#4285F4", "#FBBC05", "#34A853"]);
+  text("Email address", "owl@example.test");
+  click("Send verification code");
+  expect(google).toBeDisabled();
+  const reuse = screen.getByRole("button", { name: "Continue with your existing session" });
+  expect(reuse).toBeDisabled();
+  fireEvent.click(google);
+  fireEvent.click(reuse);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  finish(Response.json({ challenge_id: challenge, expires_at: activeUntil() }, { status: 202 }));
+  await screen.findByRole("heading", { name: "Enter your verification code" });
+  click("Use a different email");
+  expect(google).not.toBeInTheDocument();
+  expect(reuse).not.toBeInTheDocument();
+  expect(screen.getByText(/return to the app and start a new sign-in/u)).toBeVisible();
+  const alternative = screen.getByRole("radio", { name: "Sign-in link" });
+  fireEvent.click(alternative);
+  expect(alternative).toBeChecked();
+  expect(screen.getByText(/return to the app and start a new sign-in/u)).toBeVisible();
+  expect(screen.getByRole("button", { name: /Send sign-in link/u })).toBeDisabled();
 });

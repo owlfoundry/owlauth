@@ -1,5 +1,6 @@
 import { useSharedT } from "../i18n";
-import { useId } from "react";
+import { Check, Eye, EyeOff } from "lucide-react";
+import { useId, useState } from "react";
 import type { ComponentPropsWithRef, ReactNode } from "react";
 
 interface FieldControlProps {
@@ -50,7 +51,7 @@ export function Field({ id, label, optional = false, description, error, childre
   );
 }
 
-type NativeControl<Tag extends "input" | "select" | "textarea" | "button"> = Omit<
+type NativeControl<Tag extends "input" | "textarea" | "button"> = Omit<
   ComponentPropsWithRef<Tag>,
   "style" | "dangerouslySetInnerHTML"
 >;
@@ -62,12 +63,35 @@ export function Input({ className, ...props }: NativeControl<"input">) {
   return <input {...props} className={`${controlClass} ${className ?? ""}`} />;
 }
 
-export function PasswordInput(props: Omit<NativeControl<"input">, "type">) {
-  return <Input {...props} type="password" />;
-}
-
-export function Select({ className, ...props }: NativeControl<"select">) {
-  return <select {...props} className={`${controlClass} ${className ?? ""}`} />;
+export function PasswordInput({
+  className,
+  disabled,
+  ...props
+}: Omit<NativeControl<"input">, "type">) {
+  const t = useSharedT();
+  const [visible, setVisible] = useState(false);
+  const Icon = visible ? EyeOff : Eye;
+  return (
+    <div className="relative">
+      <Input
+        {...props}
+        disabled={disabled}
+        type={visible ? "text" : "password"}
+        className={`pr-10 ${className ?? ""}`}
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={t(visible ? "hidePassword" : "showPassword")}
+        className="absolute inset-y-1 right-1 grid w-8 cursor-pointer place-items-center rounded text-owl-muted transition-colors hover:bg-owl-surface-hover hover:text-owl-ink focus-visible:outline-2 focus-visible:outline-owl-accent disabled:opacity-50"
+        onClick={() => {
+          setVisible((current) => !current);
+        }}
+      >
+        <Icon size={17} aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 export function Textarea({ className, ...props }: NativeControl<"textarea">) {
@@ -79,11 +103,17 @@ export function Textarea({ className, ...props }: NativeControl<"textarea">) {
 
 export function Checkbox({ className, ...props }: Omit<NativeControl<"input">, "type">) {
   return (
-    <input
-      {...props}
-      type="checkbox"
-      className={`size-4 shrink-0 rounded-[3px] align-middle accent-owl-accent disabled:cursor-not-allowed ${className ?? ""}`}
-    />
+    <span
+      className={`relative inline-flex size-4 shrink-0 items-center justify-center align-middle ${className ?? ""}`}
+    >
+      <input {...props} type="checkbox" className="peer sr-only" />
+      <span
+        aria-hidden="true"
+        className="grid size-4 place-items-center rounded-sm border border-owl-border-strong bg-owl-surface text-transparent motion-safe:transition-colors peer-checked:border-owl-accent peer-checked:bg-owl-accent peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-owl-accent peer-focus-visible:ring-offset-2 peer-disabled:opacity-50"
+      >
+        <Check size={12} strokeWidth={3} />
+      </span>
+    </span>
   );
 }
 
@@ -102,13 +132,13 @@ export function Switch({ checked, onCheckedChange, children, className, ...props
       onClick={() => {
         onCheckedChange(!checked);
       }}
-      className={`group inline-flex min-h-8 items-center gap-2.5 rounded text-sm font-medium text-owl-ink disabled:cursor-not-allowed disabled:opacity-60 ${className ?? ""}`}
+      className={`group inline-flex min-h-8 cursor-pointer items-center gap-2.5 rounded text-sm transition-colors font-medium text-owl-ink disabled:cursor-not-allowed disabled:opacity-60 ${className ?? ""}`}
     >
       <span
         aria-hidden="true"
-        className="flex h-6 w-11 shrink-0 items-center rounded-full border border-owl-border-strong bg-owl-sidebar p-0.5 group-aria-checked:border-owl-accent group-aria-checked:bg-owl-accent"
+        className="flex h-6 w-11 shrink-0 items-center rounded-full border border-owl-border-strong bg-owl-sidebar p-0.5 motion-safe:transition-colors group-aria-checked:border-owl-accent group-aria-checked:bg-owl-accent"
       >
-        <span className="owl-switch-thumb size-4 rounded-full bg-owl-muted group-aria-checked:translate-x-5 group-aria-checked:bg-white" />
+        <span className="owl-switch-thumb motion-safe:transition-transform size-4 rounded-full bg-owl-muted group-aria-checked:translate-x-5 group-aria-checked:bg-white" />
       </span>
       {children}
     </button>

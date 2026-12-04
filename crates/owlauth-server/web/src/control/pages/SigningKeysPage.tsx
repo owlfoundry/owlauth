@@ -10,12 +10,15 @@ import {
   Input,
   ModalDialog,
   PageHeader,
+  Section,
+  SpecList,
   Timestamp,
 } from "../../shared/ui";
+import { tokenIssuer } from "../api/auth-urls";
 import { IdempotencyAttempt, read, write } from "../api/client";
 import type { Schema } from "../api/client";
 import { projectParams, signingPath } from "../api/paths";
-import { cursorQuery, keys, usePages } from "../api/queries";
+import { cursorQuery, keys, usePages, useProject } from "../api/queries";
 import { useUnlocked } from "../app/ControlSessionProvider";
 import { useRouteId } from "../app/useRouteIds";
 import { CommandError, DecisionDialog, useCommand } from "../components/Command";
@@ -25,7 +28,10 @@ type SigningKey = Schema<"SigningKey">;
 export function SigningKeysPage() {
   const t = useControlT();
   const id = useRouteId("projectId");
-  const { api, queries } = useUnlocked();
+  const { api, queries, system } = useUnlocked();
+  const project = useProject(id);
+  const issuer =
+    project.data === undefined ? null : tokenIssuer(system.auth_url, project.data.public_id);
   const key = keys.resource(id, "signing-keys");
   const data = usePages(key, (client, signal, cursor) =>
     read(
@@ -54,6 +60,28 @@ export function SigningKeysPage() {
           </Button>
         }
       />
+      <Section title={t("verificationEndpoints")} description={t("verificationEndpointsHelp")}>
+        <Resource request={project}>
+          {issuer !== null && (
+            <SpecList
+              rows={[
+                {
+                  id: "jwks",
+                  term: t("jwksUrl"),
+                  value: (
+                    <CopyValue value={`${issuer}/.well-known/jwks.json`} label={t("jwksUrl")} />
+                  ),
+                },
+                {
+                  id: "issuer",
+                  term: t("tokenIssuer"),
+                  value: <CopyValue value={issuer} label={t("tokenIssuer")} />,
+                },
+              ]}
+            />
+          )}
+        </Resource>
+      </Section>
       <Resource request={data}>
         {data.items.length === 0 ? (
           <NoRows label={t("signingKeyRows")} />
@@ -74,7 +102,19 @@ export function SigningKeysPage() {
                   />
                 ),
               },
-              { id: "provider", header: t("provider"), cell: (entry) => entry.provider_id },
+              {
+                id: "provider",
+                header: t("keyCustody"),
+                cell: (entry) =>
+                  entry.provider_id === "software" ? (
+                    <div>
+                      {t("softwareCustody")}{" "}
+                      <code className="block text-xs text-owl-muted">{entry.provider_id}</code>
+                    </div>
+                  ) : (
+                    <code>{entry.provider_id}</code>
+                  ),
+              },
               {
                 id: "status",
                 header: t("status"),

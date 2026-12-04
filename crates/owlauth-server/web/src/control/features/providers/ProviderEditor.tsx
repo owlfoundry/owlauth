@@ -1,7 +1,7 @@
 import { useControlT } from "../../i18n";
 import { formText } from "../../components/formText";
 import { useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 
 import {
   Button,
@@ -10,26 +10,32 @@ import {
   Input,
   ModalDialog,
   PasswordInput,
-  Select,
+  CopyValue,
   SideSheet,
   Textarea,
 } from "../../../shared/ui";
 import { IdempotencyAttempt, read, write } from "../../api/client";
 import type { Schema } from "../../api/client";
 import { projectParams, providerPath, providersPath } from "../../api/paths";
-import { keys } from "../../api/queries";
+import { keys, useProject } from "../../api/queries";
 import { useUnlocked } from "../../app/ControlSessionProvider";
 import { CommandError, useCommand } from "../../components/Command";
+
+import { providerCallback } from "../../api/auth-urls";
+import { DocsLink } from "../../components/DocsLink";
+
+export type Preset = "google" | "github" | "oidc";
 
 export type Provider = Schema<"Provider">;
 interface Props {
   readonly projectId: string;
   readonly onClose: () => void;
   readonly provider?: Provider;
+  readonly preset?: Preset;
+  readonly onCreated?: (provider: Provider) => void;
 }
 interface Values {
   readonly displayName: string;
-  readonly kind: Schema<"ProviderKind">;
   readonly issuer: string;
   readonly key: string;
   readonly clientId: string;
@@ -37,14 +43,31 @@ interface Values {
 }
 
 const providerDefaults = {
-  oidc: { issuer: "", scopes: "openid\nprofile\nemail" },
-  // This is form data sent to Control, not a browser request target.
-  github: { issuer: new URL("https:github.com").origin, scopes: "read:user\nuser:email" },
+  oidc: { name: "", issuer: "", key: "", scopes: "openid\nemail\nprofile" },
+  google: {
+    name: "Google",
+    issuer: new URL("https:accounts.google.com").origin,
+    key: "google",
+    scopes: "openid\nemail\nprofile",
+  },
+  github: {
+    name: "GitHub",
+    issuer: new URL("https:github.com").origin,
+    key: "github",
+    scopes: "read:user\nuser:email",
+  },
 };
 
-export function ProviderEditor({ projectId, provider, onClose }: Props) {
+export function ProviderEditor({
+  projectId,
+  provider,
+  preset = "oidc",
+  onCreated,
+  onClose,
+}: Props) {
   const t = useControlT();
-  const { api, queries } = useUnlocked();
+  const { api, queries, system } = useUnlocked();
+  const project = useProject(projectId);
   const [attempt] = useState(() => new IdempotencyAttempt());
   const [preflightResult, setPreflightResult] = useState<Schema<"ProviderPreflightResult"> | null>(
     null,
@@ -52,22 +75,29 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
   const secret = useRef<HTMLInputElement>(null);
   const command = useCommand();
   const preflight = useCommand();
-  const { register, handleSubmit, getValues, setValue } = useForm<Values>({
+  const defaults = providerDefaults[preset];
+  const kind = provider?.kind ?? (preset === "github" ? "github" : "oidc");
+  const advanced = provider === undefined && preset !== "oidc";
+  const { register, handleSubmit, getValues, control } = useForm<Values>({
     defaultValues: {
-      displayName: provider?.display_name ?? "",
-      kind: provider?.kind ?? "oidc",
-      issuer: provider?.issuer ?? providerDefaults.oidc.issuer,
-      key: provider?.key ?? "",
+      displayName: provider?.display_name ?? defaults.name,
+      issuer: provider?.issuer ?? defaults.issuer,
+      key: provider?.key ?? defaults.key,
       clientId: provider?.client_id ?? "",
-      scopes: provider?.scopes.join("\n") ?? providerDefaults.oidc.scopes,
+      scopes: provider?.scopes.join("\n") ?? defaults.scopes,
     },
   });
-  const kindField = register("kind");
+  const key = useWatch({ control, name: "key" });
   const issuerField = register("issuer", {
     onChange: () => {
       setPreflightResult(null);
     },
   });
+  const preview =
+    project.data === undefined
+      ? null
+      : providerCallback(system.auth_url, project.data.public_id, key);
+  const name = preset === "oidc" ? t("customOidc") : defaults.name;
   const clear = () => {
     if (secret.current !== null) secret.current.value = "";
   };
@@ -84,17 +114,53 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
       const result = await read(
         api.POST(`${providersPath}/preflight`, {
           params: projectParams(projectId),
-          body: { issuer, kind: getValues("kind") },
+          body: { issuer, kind },
         }),
       );
       setPreflightResult(result);
     });
   };
+  const displayName = (
+    <Field label={t("displayName")}>
+      {(field) => <Input {...field} {...register("displayName")} required />}
+    </Field>
+  );
+  const keyField = (
+    <Field label={t("providerKey")} description={t("providerKeyCallbackHelp")}>
+      {(field) => (
+        <Input {...field} {...register("key")} required pattern="[A-Za-z0-9_\-]+" maxLength={64} />
+      )}
+    </Field>
+  );
+  const scopes = (
+    <Field label={t("scopes")} description={t("scopesHelp")}>
+      {(field) => <Textarea {...field} {...register("scopes")} />}
+    </Field>
+  );
+  const checkPanel = (
+    <div className="grid gap-2">
+      <div>
+        <Button variant="secondary" size="sm" busy={preflight.busy} onClick={check}>
+          {t(advanced ? "testProviderEndpoints" : "preflightCheck")}
+        </Button>
+      </div>
+      <p className="text-sm text-owl-muted">{t("preflightHelp")}</p>
+      {preflightResult !== null && (
+        <InlineAlert tone={preflightResult.allowed ? "success" : "warning"}>
+          {t(preflightResult.allowed ? "preflightPassed" : "preflightFailed")}{" "}
+          <code>{preflightResult.issuer}</code>
+        </InlineAlert>
+      )}
+      <CommandError error={preflight.error} />
+    </div>
+  );
   return (
     <SideSheet
       open
       side="right"
-      title={provider === undefined ? t("createProvider") : t("editProvider")}
+      title={
+        provider === undefined ? t("configureProvider", { provider: name }) : t("editProvider")
+      }
       onClose={close}
     >
       <form
@@ -113,93 +179,83 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
                     body: { display_name, scopes, expected_revision: provider.revision },
                   }),
                 );
+                await queries.invalidateQueries({ queryKey: keys.project(projectId) });
+                onClose();
               } else {
-                await write(
+                const created = await read(
                   api.POST(providersPath, {
                     headers: attempt.headers,
                     params: projectParams(projectId),
                     body: {
                       display_name,
                       scopes,
-                      kind: values.kind,
-                      issuer: values.issuer.trim(),
-                      key: values.key.trim(),
+                      kind,
+                      issuer: (advanced ? defaults.issuer : values.issuer).trim(),
+                      key: values.key,
                       client_id: values.clientId.trim(),
                       client_secret: clientSecret,
                     },
                   }),
                 );
+                await queries.invalidateQueries({ queryKey: keys.project(projectId) });
+                onCreated?.(created);
               }
-              await queries.invalidateQueries({ queryKey: keys.project(projectId) });
-              onClose();
             }, "providerSaved");
           })(event);
         }}
       >
-        <Field label={t("displayName")}>
-          {(field) => <Input {...field} {...register("displayName")} required />}
-        </Field>
-        <Field label={t("providerKind")}>
-          {(field) => (
-            <Select
-              {...field}
-              {...kindField}
-              disabled={provider !== undefined || preflight.busy}
-              onChange={(event) => {
-                const kind = event.currentTarget.value === "github" ? "github" : "oidc";
-                const previous = providerDefaults[getValues("kind")];
-                for (const fieldName of ["issuer", "scopes"] as const) {
-                  if (getValues(fieldName) === previous[fieldName]) {
-                    setValue(fieldName, providerDefaults[kind][fieldName]);
-                  }
-                }
-                setPreflightResult(null);
-                void kindField.onChange(event);
-              }}
-            >
-              <option value="oidc">OpenID Connect</option>
-              <option value="github">GitHub</option>
-            </Select>
-          )}
-        </Field>
-        <Field label={t("issuerUrl")}>
-          {(field) => (
-            <Input
-              {...field}
-              {...issuerField}
-              type="url"
-              required
-              readOnly={provider !== undefined || preflight.busy}
-            />
-          )}
-        </Field>
-        <div>
-          <Button variant="secondary" size="sm" busy={preflight.busy} onClick={check}>
-            {t("preflightCheck")}
-          </Button>
-          <p className="mt-1 text-sm text-owl-muted">{t("preflightHelp")}</p>
-        </div>
-        {preflightResult !== null && (
-          <InlineAlert tone={preflightResult.allowed ? "success" : "warning"}>
-            {preflightResult.allowed ? t("preflightPassed") : t("preflightFailed")}{" "}
-            {t("issuerPrefix")}
-            <code>{preflightResult.issuer}</code>
-          </InlineAlert>
-        )}
-        <CommandError error={preflight.error} />
         {provider === undefined && (
+          <div className="grid gap-2 rounded-md border border-owl-border bg-owl-canvas p-3">
+            <p className="font-semibold">{t("callbackUri")}</p>
+            {preview === null ? (
+              <p className="text-sm text-owl-muted">{t("callbackPending")}</p>
+            ) : (
+              <CopyValue value={preview} label={t("copyCallbackUri", { provider: name })} />
+            )}
+            <ol className="list-decimal space-y-1 pl-5 text-sm text-owl-muted">
+              <li>
+                {t(
+                  preset === "google"
+                    ? "googleSetup"
+                    : preset === "github"
+                      ? "githubSetup"
+                      : "oidcSetup",
+                )}
+              </li>
+              <li>
+                {t(
+                  preset === "google"
+                    ? "googleCallback"
+                    : preset === "github"
+                      ? "githubCallback"
+                      : "oidcCallback",
+                )}
+              </li>
+              <li>{t("enterProviderCredentials")}</li>
+            </ol>
+            <DocsLink topic={preset}>{t("providerSetupDocs")}</DocsLink>
+          </div>
+        )}
+        {!advanced && (
           <>
-            <Field label={t("providerKey")} description={t("providerKeyHelp")}>
+            {displayName}
+            <Field label={t("issuerUrl")}>
               {(field) => (
                 <Input
                   {...field}
-                  {...register("key")}
+                  {...issuerField}
+                  type="url"
                   required
-                  pattern="[A-Za-z0-9_\-]+"
-                  maxLength={64}
+                  readOnly={provider !== undefined || preflight.busy}
                 />
               )}
             </Field>
+            {checkPanel}
+            {provider === undefined && keyField}
+          </>
+        )}
+        {provider === undefined && (
+          <>
             <Field label={t("clientId")}>
               {(field) => (
                 <Input {...field} {...register("clientId")} required autoComplete="off" />
@@ -212,15 +268,32 @@ export function ProviderEditor({ projectId, provider, onClose }: Props) {
             </Field>
           </>
         )}
-        <Field label={t("scopes")} description={t("scopesHelp")}>
-          {(field) => <Textarea {...field} {...register("scopes")} />}
-        </Field>
+        {advanced ? (
+          <details className="rounded-md border border-owl-border p-3">
+            <summary className="cursor-pointer text-sm font-medium">
+              {t("advancedSettings")}
+            </summary>
+            <div className="mt-3 grid gap-3">
+              {displayName}
+              {keyField}
+              {scopes}
+              {checkPanel}
+            </div>
+          </details>
+        ) : (
+          scopes
+        )}
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">
           <Button disabled={command.busy} onClick={close}>
             {t("cancel")}
           </Button>
-          <Button variant="primary" type="submit" busy={command.busy}>
+          <Button
+            variant="primary"
+            type="submit"
+            busy={command.busy}
+            disabled={provider === undefined && preview === null}
+          >
             {t("saveProvider")}
           </Button>
         </div>

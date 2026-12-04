@@ -82,18 +82,35 @@ function EgressEditor({
             <Select
               {...field}
               value={mode}
-              onChange={(event) => {
-                setMode(event.target.value === "allowlist" ? "allowlist" : "allow_all");
+              options={[
+                { value: "allow_all", label: t("allowAll") },
+                { value: "allowlist", label: t("allowlist") },
+              ]}
+              onValueChange={(value) => {
+                setMode(value === "allowlist" ? "allowlist" : "allow_all");
               }}
-            >
-              <option value="allow_all">{t("allowAll")}</option>
-              <option value="allowlist">{t("allowlist")}</option>
-            </Select>
+            />
           )}
         </Field>
         {mode === "allowlist" ? (
           <>
             <InlineAlert tone="warning">{t("egressTighteningWarning")}</InlineAlert>
+            <p className="text-sm text-owl-muted">{t("egressProviderOrigins")}</p>
+            <dl className="grid gap-2 text-sm">
+              {[
+                ["Google", "accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com"],
+                ["GitHub", "github.com", "api.github.com"],
+              ].map(([brand, ...origins]) => (
+                <div key={brand}>
+                  <dt className="font-medium">{brand}</dt>
+                  <dd className="flex flex-wrap gap-2">
+                    {origins.map((host) => (
+                      <code key={host}>{new URL(`https:${host}`).origin}</code>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
             <StringListField
               label={t("allowedOrigins")}
               itemLabel={t("origin")}

@@ -1,4 +1,5 @@
 import { useRuntimeT } from "../i18n";
+import { AlertCircle, CheckCircle2, Info } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 
@@ -13,12 +14,27 @@ export function useHeadingFocus(key: string) {
   return heading;
 }
 
+const terminalStyles = {
+  success: {
+    icon: CheckCircle2,
+    accent: "bg-owl-success",
+    badge: "bg-owl-success-soft text-owl-success",
+  },
+  neutral: { icon: Info, accent: "bg-owl-info", badge: "bg-owl-info-soft text-owl-info" },
+  danger: {
+    icon: AlertCircle,
+    accent: "bg-owl-danger",
+    badge: "bg-owl-danger-soft text-owl-danger",
+  },
+} as const;
+export type TerminalTone = keyof typeof terminalStyles;
+
 interface HostedShellProps {
   readonly projectName?: string | undefined;
   readonly title: string;
   readonly subtitle: string;
   readonly wide?: boolean;
-  readonly terminal?: boolean;
+  readonly terminal?: TerminalTone;
   readonly children?: ReactNode;
 }
 
@@ -32,16 +48,28 @@ export function HostedShell({
 }: HostedShellProps) {
   const t = useRuntimeT();
   const heading = useHeadingFocus("hosted-title");
+  const terminalStyle = terminal === undefined ? undefined : terminalStyles[terminal];
+  const Icon = terminalStyle?.icon;
   return (
     <main className="owl-technical-grid grid min-h-dvh place-items-center px-3 py-6 font-sans sm:px-6 sm:py-10">
       <div className={`w-full min-w-0 ${wide ? "max-w-[38rem]" : "max-w-[26.5rem]"}`}>
         <section
           aria-labelledby="hosted-title"
-          className="overflow-hidden rounded-lg border border-owl-border bg-owl-surface shadow-[0_12px_32px_-12px_rgb(19_32_28/0.12),0_1px_3px_rgb(19_32_28/0.05)]"
+          className="overflow-hidden rounded-xl border border-owl-border bg-owl-surface shadow-[0_20px_50px_-20px_rgb(19_32_28/0.23),0_2px_6px_rgb(19_32_28/0.06)]"
         >
-          <div className="h-[3px] bg-owl-accent" aria-hidden="true" />
+          <div
+            className={`h-[3px] ${terminalStyle?.accent ?? "bg-owl-accent"}`}
+            aria-hidden="true"
+          />
           <div className="p-6 sm:p-8">
             <header className="min-w-0 wrap-anywhere" aria-live={terminal ? "polite" : undefined}>
+              {Icon && (
+                <span
+                  className={`mb-3 grid size-10 place-items-center rounded-lg ${terminalStyle.badge}`}
+                >
+                  <Icon size={21} aria-hidden="true" />
+                </span>
+              )}
               {projectName !== undefined && <p className="owl-marker-label mb-3">{projectName}</p>}
               <h1
                 ref={heading}
