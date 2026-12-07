@@ -1,23 +1,38 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
-import { resolveInitialLocale } from "./locale";
+import { applyDocumentLocale } from "./locale";
 import type { Locale } from "./locale";
 
-const LocaleContext = createContext<{
+interface LocaleState {
   readonly locale: Locale;
   readonly setLocale: (locale: Locale) => void;
-}>({
-  locale: "en",
-  setLocale: () => undefined,
-});
+}
+const LocaleContext = createContext<LocaleState>({ locale: "en", setLocale: () => undefined });
 
-export function LocaleProvider({ children }: { readonly children: ReactNode }) {
-  const [locale, setLocale] = useState(resolveInitialLocale);
-  useEffect(() => {
-    document.documentElement.lang = locale;
+export function LocaleProvider({
+  children,
+  initial,
+  onChange,
+}: {
+  readonly children: ReactNode;
+  readonly initial: Locale;
+  readonly onChange: (locale: Locale) => void;
+}) {
+  const [locale, updateLocale] = useState(initial);
+  useLayoutEffect(() => {
+    applyDocumentLocale(locale);
   }, [locale]);
-  const value = useMemo(() => ({ locale, setLocale }), [locale]);
+  const value = useMemo<LocaleState>(
+    () => ({
+      locale,
+      setLocale(next) {
+        onChange(next);
+        updateLocale(next);
+      },
+    }),
+    [locale, onChange],
+  );
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }
 

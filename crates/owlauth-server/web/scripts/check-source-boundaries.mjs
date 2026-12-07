@@ -23,6 +23,35 @@ const remoteUrl = /https?:\/\/|(?:^|[\s(=])\/\/[\w\p{L}.[%-]/iu;
 const docsUrl =
   /^https:\/\/owlauth-docs\.owlfoundry\.org\/(?:zh\/)?guide\/(?:providers#(?:google|github|custom-oidc)|web-surfaces|sdks|building-saas|security)$/u;
 
+function isConsoleLocaleStorage(relative, name) {
+  if (
+    relative !== "control/i18n/storage.ts" ||
+    !ts.isIdentifier(name) ||
+    name.text !== "localStorage"
+  )
+    return false;
+  const access = name.parent;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name !== name ||
+    !ts.isIdentifier(access.expression) ||
+    access.expression.text !== "window"
+  )
+    return false;
+  const method = access.parent;
+  if (!ts.isPropertyAccessExpression(method) || method.expression !== access) return false;
+  const call = method.parent;
+  if (!ts.isCallExpression(call) || call.expression !== method) return false;
+  const [key] = call.arguments;
+  return (
+    key !== undefined &&
+    ts.isStringLiteral(key) &&
+    key.text === "owlauth.console.locale" &&
+    ((method.name.text === "getItem" && call.arguments.length === 1) ||
+      (method.name.text === "setItem" && call.arguments.length === 2))
+  );
+}
+
 function isDocsAnchorUrl(relative, node) {
   if (
     relative !== "control/components/DocsLink.tsx" ||
@@ -204,7 +233,8 @@ export function checkSource(relative, source) {
 
       if (ts.isIdentifier(node)) {
         const forbidden = forbiddenNames.get(node.text);
-        if (forbidden !== undefined) fail(`forbidden ${forbidden} (${node.text})`);
+        if (forbidden !== undefined && !isConsoleLocaleStorage(relative, node))
+          fail(`forbidden ${forbidden} (${node.text})`);
       }
       if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) {
         if (
@@ -230,7 +260,8 @@ export function checkSource(relative, source) {
       ) {
         const property = propertyNode.text;
         const forbidden = forbiddenNames.get(property);
-        if (forbidden !== undefined) fail(`forbidden ${forbidden} (${property})`);
+        if (forbidden !== undefined && !isConsoleLocaleStorage(relative, propertyNode))
+          fail(`forbidden ${forbidden} (${property})`);
         if (property === "style") fail("forbidden inline or DOM style access");
         if (
           property === "cookie" &&

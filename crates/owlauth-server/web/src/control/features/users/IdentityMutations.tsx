@@ -122,7 +122,7 @@ export function IdentityMutations(scope: UserScope) {
                   <Button
                     variant="quiet"
                     size="sm"
-                    className="-ml-2.5"
+                    className="-ms-2.5"
                     onClick={() => {
                       setInspect(intent.id);
                     }}

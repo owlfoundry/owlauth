@@ -13,6 +13,19 @@ use crate::{
     PendingLogin, PublicApplicationConfig, SessionTokens, Transport, ValidatedCallback,
 };
 
+/// Optional Hosted UI preferences for a new login transaction.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StartLoginOptions<'a> {
+    pub ui_locale: Option<&'a str>,
+    pub provider_key: Option<&'a str>,
+}
+
+/// Optional Hosted UI preferences for browser logout.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BrowserLogoutOptions<'a> {
+    pub ui_locale: Option<&'a str>,
+}
+
 /// Options for one Runtime Project and Application.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
@@ -130,22 +143,36 @@ impl Client {
     /// # Errors
     /// Returns an error if the redirect URI is invalid, secure entropy is unavailable, or Runtime fails.
     pub async fn start_login(&self, redirect_uri: &str) -> Result<PendingLogin, OwlAuthError> {
+        self.start_login_with_options(redirect_uri, StartLoginOptions::default())
+            .await
+    }
+
+    /// Start login with optional Hosted UI preferences. Older servers require omitted options.
+    ///
+    /// # Errors
+    /// Returns an error if the redirect URI is invalid, secure entropy is unavailable, or Runtime fails.
+    pub async fn start_login_with_options(
+        &self,
+        redirect_uri: &str,
+        options: StartLoginOptions<'_>,
+    ) -> Result<PendingLogin, OwlAuthError> {
         self.redirect(redirect_uri)?;
         let state = nonce()?;
         let pkce_verifier = nonce()?;
-        let result = self
-            .navigation(
-                "login/start",
-                json!({
-                    "application_id": self.config.application_id,
-                    "publishable_key": self.config.publishable_key,
-                    "redirect_uri": redirect_uri,
-                    "pkce_challenge": pkce_challenge(&pkce_verifier),
-                    "state": state,
-                }),
-                None,
-            )
-            .await?;
+        let mut body = json!({
+            "application_id": self.config.application_id,
+            "publishable_key": self.config.publishable_key,
+            "redirect_uri": redirect_uri,
+            "pkce_challenge": pkce_challenge(&pkce_verifier),
+            "state": state,
+        });
+        if let Some(locale) = options.ui_locale {
+            body["ui_locale"] = json!(locale);
+        }
+        if let Some(provider) = options.provider_key {
+            body["provider_key"] = json!(provider);
+        }
+        let result = self.navigation("login/start", body, None).await?;
         Ok(PendingLogin {
             hosted_url: result.hosted_url,
             expires_at: result.expires_at,
@@ -237,13 +264,31 @@ impl Client {
         access_token: &str,
         redirect_uri: &str,
     ) -> Result<HostedNavigation, OwlAuthError> {
-        self.redirect(redirect_uri)?;
-        self.navigation(
-            "browser-logout/prepare",
-            json!({"redirect_uri": redirect_uri}),
-            Some(access_token),
+        self.prepare_browser_logout_with_options(
+            access_token,
+            redirect_uri,
+            BrowserLogoutOptions::default(),
         )
         .await
+    }
+
+    /// Prepare browser logout with an optional Hosted UI language preference.
+    ///
+    /// # Errors
+    /// Returns redirect URI validation, Runtime, transport, or response validation errors.
+    pub async fn prepare_browser_logout_with_options(
+        &self,
+        access_token: &str,
+        redirect_uri: &str,
+        options: BrowserLogoutOptions<'_>,
+    ) -> Result<HostedNavigation, OwlAuthError> {
+        self.redirect(redirect_uri)?;
+        let mut body = json!({"redirect_uri": redirect_uri});
+        if let Some(locale) = options.ui_locale {
+            body["ui_locale"] = json!(locale);
+        }
+        self.navigation("browser-logout/prepare", body, Some(access_token))
+            .await
     }
 
     fn check_binding(&self, project_id: &str, application_id: &str) -> Result<(), OwlAuthError> {

@@ -1,5 +1,8 @@
 //! Browser and public Project Runtime HTTP contracts.
-use crate::contract::Contract;
+use crate::{
+    contract::Contract,
+    presentation::{HostedLocale, HostedPresentation},
+};
 
 values!(ProviderKind { Oidc, Github });
 values!(EmailProofMode { Otp, MagicLink });
@@ -58,6 +61,8 @@ request!(LoginStartRequest {
     redirect_uri: String,
     pkce_challenge: String,
     state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] ui_locale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] provider_key: Option<String>,
 });
 response!(LoginStartResponse {
     hosted_url: String,
@@ -69,6 +74,9 @@ response!(InteractionBootstrap {
     interaction_id: String, application_id: String, application_name: String,
     status: InteractionStatus, providers: Vec<PublicProvider>, email_proof_modes: Vec<EmailProofMode>,
     session_reuse_available: bool, csrf: String, expires_at: String,
+    presentation: HostedPresentation,
+    #[serde(skip_serializing_if = "Option::is_none")] ui_locale: Option<HostedLocale>,
+    #[serde(skip_serializing_if = "Option::is_none")] selected_provider_key: Option<String>,
 });
 request!(SelectProviderRequest {
     provider_key: String,
@@ -78,7 +86,8 @@ response!(NavigationResponse { url: String });
 request!(EmailChallengeRequest {
     email: String,
     method: EmailProofMode,
-    csrf: String
+    csrf: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] lang: Option<String>,
 });
 response!(EmailChallengeResponse {
     challenge_id: String,
@@ -129,7 +138,8 @@ response!(CurrentUserResponse {
     session_expires_at: String,
 });
 request!(BrowserLogoutPrepareRequest {
-    redirect_uri: String
+    redirect_uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] ui_locale: Option<String>,
 });
 response!(BrowserLogoutPreparation {
     hosted_url: String,
@@ -140,7 +150,9 @@ response!(BrowserLogoutBootstrap {
     project_name: String,
     preparation_id: String,
     csrf: String,
-    expires_at: String
+    expires_at: String,
+    presentation: HostedPresentation,
+    #[serde(skip_serializing_if = "Option::is_none")] ui_locale: Option<HostedLocale>,
 });
 response!(MutationSlot {
     id: String,
@@ -153,6 +165,7 @@ response!(MutationBootstrap {
     intent_id: String, kind: MutationKind, status: MutationStatus,
     slots: Vec<MutationSlot>, providers: Vec<PublicProvider>, email_proof_modes: Vec<EmailProofMode>,
     csrf: String, expires_at: String,
+    presentation: HostedPresentation,
 });
 response!(MutationResult {
     intent_id: String, status: MutationStatus, surviving_user_id: Option<String>,

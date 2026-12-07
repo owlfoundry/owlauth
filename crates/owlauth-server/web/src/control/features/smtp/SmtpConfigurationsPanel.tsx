@@ -81,7 +81,7 @@ export function SmtpConfigurationsPanel({ projectId }: { readonly projectId?: st
                     <Button
                       size="sm"
                       variant="quiet"
-                      className="-ml-2.5"
+                      className="-ms-2.5"
                       aria-expanded={inspect === config.id}
                       onClick={() => {
                         setInspect(config.id);

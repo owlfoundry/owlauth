@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { consumeBootstrap } from "./bootstrap";
+import { consumeBootstrap, defaultPresentation } from "./bootstrap";
 import { safeNavigationUrl } from "./client";
 
 const id = "849a1f6b-77a5-41c3-9ab3-2dd26364f655";
 const token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
 const expiresAt = "2027-01-01T00:00:00Z";
-const identity = { project_public_id: "prj_test", project_name: "Test project", csrf: "csrf" };
+const identity = {
+  project_public_id: "prj_test",
+  project_name: "Test project",
+  csrf: "csrf",
+  presentation: defaultPresentation,
+};
 const provider = { key: "github", display_name: "GitHub", kind: "github", extra: 12 };
 const interaction = {
   ...identity,

@@ -1,4 +1,6 @@
 @import "tailwindcss" source(none);
 @import "../shared/styles/theme.css";
+@import "../shared/styles/hosted-presentation.css";
+@import "../shared/styles/locale-typography.css";
 @source ".";
 @source "../shared";

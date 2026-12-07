@@ -1,4 +1,5 @@
 //! Runtime establishes proof readiness; Control applies the authorized intent.
+use owlauth_types::presentation::HostedLocale;
 use owlauth_types::runtime::{
     EmailChallengeResponse, EmailProofMode, MutationBootstrap, MutationKind, MutationResult,
     MutationSlot, MutationSlotResult, MutationStatus, SlotPurpose,
@@ -79,6 +80,7 @@ impl Runtime {
             email_proof_modes: modes,
             csrf: self.csrf(b"mutation-csrf", context, version, &browser)?,
             expires_at: timestamp(intent.expires_at)?,
+            presentation: db::presentation(&mut tx, intent.project_id).await?,
         };
         tx.commit().await?;
         Ok((result, binding))
@@ -157,6 +159,15 @@ impl Runtime {
             &input.email,
             input.method,
             intent.expires_at,
+            input
+                .lang
+                .as_deref()
+                .and_then(HostedLocale::normalize)
+                .unwrap_or(
+                    db::presentation(&mut tx, intent.project_id)
+                        .await?
+                        .default_locale,
+                ),
         )?;
         let response = EmailChallengeResponse {
             challenge_id: new.id.to_string(),

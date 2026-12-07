@@ -1,3 +1,5 @@
+import { useLocale } from "../../shared/i18n";
+import type { Locale } from "../../shared/i18n/locale";
 import { useRuntimeT } from "../i18n";
 import type { ReactNode } from "react";
 import { ArrowLeft, Mail } from "lucide-react";
@@ -24,7 +26,7 @@ interface EmailProofProps {
   readonly entryBefore?: ReactNode;
   readonly visible?: boolean;
   readonly sharedSubmission?: ReturnType<typeof useSubmission>;
-  readonly createChallenge: (email: string, method: Mode) => Promise<Challenge>;
+  readonly createChallenge: (email: string, method: Mode, lang: Locale) => Promise<Challenge>;
   readonly verifyCode: (challengeId: string, code: string) => Promise<void>;
 }
 
@@ -51,6 +53,7 @@ export function EmailProof({
   verifyCode,
 }: EmailProofProps) {
   const t = useRuntimeT();
+  const { locale } = useLocale();
   const [step, setStep] = useState<EmailStep>({ kind: "email-entry" });
   const [mode, setMode] = useState<Mode>(modes.includes("otp") ? "otp" : "magic_link");
   const [email, setEmail] = useState("");
@@ -91,7 +94,7 @@ export function EmailProof({
     submission.submit(
       label,
       async () => {
-        const challenge = await createChallenge(address, mode);
+        const challenge = await createChallenge(address, mode, locale);
         if (!isUuid(challenge.challenge_id) || !isTimestamp(challenge.expires_at)) {
           throw new Error("Invalid email challenge response");
         }
@@ -139,13 +142,13 @@ export function EmailProof({
         {sentMode === null && entryBefore}
         {onBack !== undefined && (
           <Button
-            className="-ml-2.5 justify-self-start text-owl-muted hover:text-owl-ink"
+            className="-ms-2.5 justify-self-start text-owl-muted hover:text-owl-ink"
             variant="quiet"
             size="sm"
             disabled={busy}
             onClick={onBack}
           >
-            <ArrowLeft size={14} aria-hidden="true" /> {t("back")}
+            <ArrowLeft size={14} aria-hidden="true" className="rtl:-scale-x-100" /> {t("back")}
           </Button>
         )}
         <div>
@@ -171,6 +174,7 @@ export function EmailProof({
               <Input
                 {...props}
                 type="email"
+                dir="ltr"
                 name="email"
                 placeholder="name@example.com"
                 autoComplete="email"
@@ -266,7 +270,9 @@ export function EmailProof({
         </h2>
         <p className="mt-1 text-sm leading-relaxed wrap-anywhere text-owl-muted">
           {emailBefore}
-          <strong className="font-semibold text-owl-ink">{email}</strong>
+          <strong className="font-semibold text-owl-ink">
+            <bdi dir="ltr">{email}</bdi>
+          </strong>
           {emailAfter}
         </p>
         <p className="mt-1 text-xs text-owl-muted">
@@ -290,6 +296,7 @@ export function EmailProof({
                 {...props}
                 type="text"
                 name="code"
+                dir="ltr"
                 placeholder="123456"
                 maxLength={6}
                 inputMode="numeric"
@@ -298,6 +305,18 @@ export function EmailProof({
                 className="min-h-12 text-center font-mono text-lg tracking-[0.3em]"
                 disabled={busy}
                 value={code}
+                onPaste={(event) => {
+                  // Plain Arabic mail isolates the code; remove the pair before maxLength applies.
+                  const isolated = /^\u2066([0-9]{6})\u2069$/u.exec(
+                    event.clipboardData.getData("text/plain").trim(),
+                  );
+                  const digits = isolated?.[1];
+                  if (digits === undefined) return;
+                  event.preventDefault();
+                  setCode(digits);
+                  setFieldError(undefined);
+                  submission.clearError();
+                }}
                 onChange={(event) => {
                   setCode(event.currentTarget.value);
                   setFieldError(undefined);

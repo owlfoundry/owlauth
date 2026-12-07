@@ -136,7 +136,7 @@ function NavItem({
       end={end}
       onClick={onNavigate}
       className={({ isActive }) =>
-        `relative flex min-h-8 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors ${isActive ? "bg-owl-accent-soft font-semibold text-owl-accent before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-owl-accent" : "text-owl-muted hover:bg-owl-surface-hover hover:text-owl-ink"}`
+        `relative flex min-h-8 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors ${isActive ? "bg-owl-accent-soft font-semibold text-owl-accent before:absolute before:inset-y-1.5 before:start-0 before:w-0.5 before:rounded-full before:bg-owl-accent" : "text-owl-muted hover:bg-owl-surface-hover hover:text-owl-ink"}`
       }
     >
       {Icon !== undefined && <Icon size={15} className="shrink-0 opacity-85" />}
@@ -408,11 +408,11 @@ export function WorkspaceShell() {
       >
         {t("skipToContent")}
       </a>
-      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-owl-border bg-owl-sidebar lg:flex">
+      <aside className="sticky top-0 hidden h-dvh flex-col border-e border-owl-border bg-owl-sidebar lg:flex">
         <Navigation projectId={projectId} />
       </aside>
       {drawerAt === key && (
-        <SideSheet open flush title={t("consoleNavigation")} side="left" onClose={close}>
+        <SideSheet open flush title={t("consoleNavigation")} side="start" onClose={close}>
           <Navigation projectId={projectId} compactHeader onNavigate={close} />
         </SideSheet>
       )}

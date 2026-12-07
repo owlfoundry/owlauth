@@ -163,6 +163,36 @@ def test_all_endpoint_requests_and_public_responses():
     assert verified == [case["path"] for case in ENDPOINTS.values()]
 
 
+def test_explicit_hosted_options_on_the_wire():
+    options = CORPUS["hosted_options"]
+    paths = {ENDPOINTS[name]["path"]: name for name in options}
+    seen = []
+
+    def handler(request, url):
+        name = paths[request.path]
+        vector = ENDPOINTS[name]
+        assert request.command == vector["method"]
+        body = json.loads(request.rfile.read(int(request.headers["Content-Length"])))
+        if name == "start_login":
+            body.update(pkce_challenge=PKCE["challenge"], state=CALLBACKS["state"])
+        assert body == {**vector["request"], **options[name]}
+        seen.append(name)
+        response = vector["response"]
+        reply(
+            request,
+            vector["status"],
+            {**response, "hosted_url": url + urlsplit(response["hosted_url"]).path},
+        )
+
+    with serve(handler) as url:
+        client = client_at(url, allow_insecure_http=True)
+        client.start_login(CALLBACKS["redirect_uri"], **options["start_login"])
+        client.prepare_browser_logout(
+            ACCESS, CALLBACKS["redirect_uri"], **options["prepare_browser_logout"]
+        )
+    assert seen == ["start_login", "prepare_browser_logout"]
+
+
 @pytest.mark.parametrize("case", CORPUS["errors"], ids=lambda item: str(item["status"]))
 def test_http_errors(case):
     with serve(lambda req, _: reply(req, case["status"], case["body"])) as url:

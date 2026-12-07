@@ -118,6 +118,18 @@ async fn finish_login(
 }
 ```
 
+## Hosted language and direct provider entry
+
+Pass the optional language hint when starting login or preparing browser logout. To offer a provider button in your own Application, get its key from public Application config and pass it at login start. Continue navigating to OwlAuth’s returned `hosted_url`. An unavailable provider fails the pinned login rather than silently offering another method.
+
+| SDK | Login options | Browser logout option |
+| --- | --- | --- |
+| TypeScript | `startLogin(redirectUri, { ui_locale: "fr", provider_key: "github" })` | `prepareBrowserLogout(token, redirectUri, { ui_locale: "fr" })` |
+| Python | `start_login(redirect_uri, ui_locale="fr", provider_key="github")` | `prepare_browser_logout(token, redirect_uri, ui_locale="fr")` |
+| Rust | `start_login_with_options(redirect_uri, StartLoginOptions { ... })` | `prepare_browser_logout_with_options(token, redirect_uri, BrowserLogoutOptions { ... })` |
+
+Omit options when connecting to a server that does not support them. Unset fields are not sent.
+
 ## Session lifecycle
 
 | Operation | TypeScript | Python and Rust |

@@ -30,7 +30,7 @@ export function Field({ id, label, optional = false, description, error, childre
     <div className="grid min-w-0 gap-1.5">
       <label htmlFor={controlId} className="text-sm font-semibold text-owl-ink">
         {label}
-        {optional && <span className="ml-2 font-normal text-owl-muted">{t("optional")}</span>}
+        {optional && <span className="ms-2 font-normal text-owl-muted">{t("optional")}</span>}
       </label>
       {children({
         id: controlId,
@@ -77,13 +77,13 @@ export function PasswordInput({
         {...props}
         disabled={disabled}
         type={visible ? "text" : "password"}
-        className={`pr-10 ${className ?? ""}`}
+        className={`pe-10 ${className ?? ""}`}
       />
       <button
         type="button"
         disabled={disabled}
         aria-label={t(visible ? "hidePassword" : "showPassword")}
-        className="absolute inset-y-1 right-1 grid w-8 cursor-pointer place-items-center rounded text-owl-muted transition-colors hover:bg-owl-surface-hover hover:text-owl-ink focus-visible:outline-2 focus-visible:outline-owl-accent disabled:opacity-50"
+        className="absolute inset-y-1 end-1 grid w-8 cursor-pointer place-items-center rounded text-owl-muted transition-colors hover:bg-owl-surface-hover hover:text-owl-ink focus-visible:outline-2 focus-visible:outline-owl-accent disabled:opacity-50"
         onClick={() => {
           setVisible((current) => !current);
         }}
@@ -109,7 +109,7 @@ export function Checkbox({ className, ...props }: Omit<NativeControl<"input">, "
       <input {...props} type="checkbox" className="peer sr-only" />
       <span
         aria-hidden="true"
-        className="grid size-4 place-items-center rounded-sm border border-owl-border-strong bg-owl-surface text-transparent motion-safe:transition-colors peer-checked:border-owl-accent peer-checked:bg-owl-accent peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-owl-accent peer-focus-visible:ring-offset-2 peer-disabled:opacity-50"
+        className="grid size-4 place-items-center rounded-sm border border-owl-border-strong bg-owl-surface text-transparent motion-safe:transition-colors peer-checked:border-owl-accent peer-checked:bg-owl-accent peer-checked:text-owl-accent-ink peer-focus-visible:ring-2 peer-focus-visible:ring-owl-accent peer-focus-visible:ring-offset-2 peer-disabled:opacity-50"
       >
         <Check size={12} strokeWidth={3} />
       </span>
@@ -138,7 +138,7 @@ export function Switch({ checked, onCheckedChange, children, className, ...props
         aria-hidden="true"
         className="flex h-6 w-11 shrink-0 items-center rounded-full border border-owl-border-strong bg-owl-sidebar p-0.5 motion-safe:transition-colors group-aria-checked:border-owl-accent group-aria-checked:bg-owl-accent"
       >
-        <span className="owl-switch-thumb motion-safe:transition-transform size-4 rounded-full bg-owl-muted group-aria-checked:translate-x-5 group-aria-checked:bg-white" />
+        <span className="owl-switch-thumb motion-safe:transition-transform size-4 rounded-full bg-owl-muted group-aria-checked:translate-x-5 rtl:group-aria-checked:-translate-x-5 group-aria-checked:bg-owl-accent-ink" />
       </span>
       {children}
     </button>

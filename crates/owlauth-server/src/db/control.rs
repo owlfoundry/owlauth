@@ -41,6 +41,7 @@ macro_rules! resources {
 resources! {
     PROJECT: "projects" => "id, public_id, name, belongs_to, status, security_revision AS revision,
         deletion_requested_at, created_at, updated_at";
+    PRESENTATION: "projects" => "accent_theme, color_scheme, surface_style, show_powered_by, default_locale, presentation_revision";
     POLICY: "projects" => "access_token_ttl_seconds, application_session_ttl_seconds,
         browser_session_ttl_seconds, security_revision AS revision";
     APPLICATION: "applications" => "id, project_id, public_id, name, status, created_at,

@@ -1,9 +1,10 @@
 import { useRuntimeT } from "../i18n";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 
 import { LanguageSwitcher } from "../../shared/ui";
+import { PresentationContext } from "../presentation";
 import { OwlAuthMark } from "../../shared/brand/OwlAuthMark";
 
 export function useHeadingFocus(key: string) {
@@ -47,11 +48,12 @@ export function HostedShell({
   children,
 }: HostedShellProps) {
   const t = useRuntimeT();
+  const presentation = useContext(PresentationContext);
   const heading = useHeadingFocus("hosted-title");
   const terminalStyle = terminal === undefined ? undefined : terminalStyles[terminal];
   const Icon = terminalStyle?.icon;
   return (
-    <main className="owl-technical-grid grid min-h-dvh place-items-center px-3 py-6 font-sans sm:px-6 sm:py-10">
+    <main className="owl-technical-grid owl-hosted-shell grid min-h-dvh place-items-center px-3 py-6 font-sans sm:px-6 sm:py-10">
       <div className={`w-full min-w-0 ${wide ? "max-w-[38rem]" : "max-w-[26.5rem]"}`}>
         <section
           aria-labelledby="hosted-title"
@@ -70,7 +72,11 @@ export function HostedShell({
                   <Icon size={21} aria-hidden="true" />
                 </span>
               )}
-              {projectName !== undefined && <p className="owl-marker-label mb-3">{projectName}</p>}
+              {projectName !== undefined && (
+                <p className="owl-marker-label mb-3">
+                  <bdi>{projectName}</bdi>
+                </p>
+              )}
               <h1
                 ref={heading}
                 id="hosted-title"
@@ -87,10 +93,12 @@ export function HostedShell({
           </div>
         </section>
         <footer className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs font-medium text-owl-muted">
-          <span className="inline-flex items-center gap-2">
-            <OwlAuthMark size={18} />
-            {t("securedBy")}
-          </span>
+          {presentation.show_powered_by && (
+            <span className="inline-flex items-center gap-2">
+              <OwlAuthMark size={18} />
+              {t("securedBy")}
+            </span>
+          )}
           <LanguageSwitcher />
         </footer>
       </div>

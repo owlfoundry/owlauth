@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use lettre::Message;
+use lettre::{Message, message::SinglePart};
 use owlauth_key_provider::{
     ContextVersion, DeploymentId, FieldPurpose, MaterialId, MaterialKind, OpaqueEnvelope,
     OpenSecretRequest, OwnerId, OwnerKind, ProjectId, ProtectionContext, ProtectionContextParts,
@@ -115,20 +115,7 @@ async fn send(
         .map_err(|cause| invalid().with_cause(cause))?;
     let payload: Payload =
         serde_json::from_slice(&plaintext).map_err(|cause| invalid().with_cause(cause))?;
-    let message = Message::builder()
-        .from(
-            data.sender_address
-                .parse()
-                .map_err(|cause| invalid().with_cause(cause))?,
-        )
-        .to(payload
-            .recipient
-            .parse()
-            .map_err(|cause| invalid().with_cause(cause))?)
-        .subject(&payload.subject)
-        .message_id(Some(payload.message_id.clone()))
-        .body(payload.text_body.clone())
-        .map_err(|cause| invalid().with_cause(cause))?;
+    let message = build_message(&data.sender_address, &payload)?;
     let credentials = match (
         &data.username,
         &data.secret_envelope,
@@ -170,6 +157,18 @@ async fn send(
     };
     let policy = current.egress.policy()?;
     transport.send(target, message, &policy).await.map(Some)
+}
+
+fn build_message(sender: &str, payload: &Payload) -> Result<Message, AppError> {
+    let invalid =
+        |cause| AppError::new(ErrorKind::Invalid, "decode stored mail payload").with_cause(cause);
+    Message::builder()
+        .from(sender.parse().map_err(invalid)?)
+        .to(payload.recipient.parse().map_err(invalid)?)
+        .subject(&payload.subject)
+        .message_id(Some(payload.message_id.clone()))
+        .singlepart(SinglePart::plain(payload.text_body.clone()))
+        .map_err(|cause| AppError::new(ErrorKind::Invalid, "build mail message").with_cause(cause))
 }
 
 fn retry(claim: &Claim, expires_at: OffsetDateTime) -> MailFinish {
@@ -269,4 +268,147 @@ pub(super) async fn open_secret(
         };
         AppError::new(kind, "open configuration secret").with_cause(cause)
     })
+}
+
+/// Render copy before sealing the job. SMTP retries transmit the stored UTF-8 message.
+pub(crate) fn proof_copy(
+    locale: owlauth_types::presentation::HostedLocale,
+    mode: owlauth_types::runtime::EmailProofMode,
+    proof: &str,
+) -> (&'static str, String) {
+    use owlauth_types::{presentation::HostedLocale as Lang, runtime::EmailProofMode as Mode};
+    let (subject, otp, link, ignore) = match locale {
+        Lang::En => (
+            "Verify your email",
+            "Your verification code:",
+            "Continue verifying your email:",
+            "If you did not request this message, ignore it.",
+        ),
+        Lang::ZhCn => (
+            "验证你的邮箱",
+            "你的验证码：",
+            "点击链接继续验证邮箱：",
+            "如果不是你发起的请求，请忽略此邮件。",
+        ),
+        Lang::ZhTw => (
+            "驗證你的電子郵件地址",
+            "你的驗證碼：",
+            "點選連結繼續驗證電子郵件地址：",
+            "如果你沒有提出這項要求，請忽略這封郵件。",
+        ),
+        Lang::Ja => (
+            "メールアドレスを確認してください",
+            "確認コード：",
+            "リンクを開いてメールアドレスの確認を続けてください：",
+            "このメールに心当たりがない場合は、無視してください。",
+        ),
+        Lang::Ko => (
+            "이메일 주소를 확인해 주세요",
+            "인증 코드:",
+            "링크를 열어 이메일 주소 인증을 계속하세요:",
+            "요청하신 적이 없다면 이 메일을 무시해 주세요.",
+        ),
+        Lang::Es => (
+            "Verifica tu correo electrónico",
+            "Tu código de verificación:",
+            "Abre el enlace para seguir verificando tu correo:",
+            "Si no has solicitado este mensaje, puedes ignorarlo.",
+        ),
+        Lang::PtBr => (
+            "Confirme seu e-mail",
+            "Seu código de verificação:",
+            "Abra o link para continuar a verificação do seu e-mail:",
+            "Se você não solicitou esta mensagem, ignore-a.",
+        ),
+        Lang::Fr => (
+            "Vérifiez votre adresse e-mail",
+            "Votre code de vérification :",
+            "Ouvrez le lien pour continuer à vérifier votre adresse e-mail :",
+            "Si vous n’avez pas demandé ce message, ignorez-le.",
+        ),
+        Lang::De => (
+            "Bestätigen Sie Ihre E-Mail-Adresse",
+            "Ihr Bestätigungscode:",
+            "Öffnen Sie den Link, um Ihre E-Mail-Adresse zu bestätigen:",
+            "Wenn Sie diese Nachricht nicht angefordert haben, ignorieren Sie sie.",
+        ),
+        Lang::Ar => (
+            "تحقّق من عنوان بريدك الإلكتروني",
+            "رمز التحقّق:",
+            "افتح الرابط لمتابعة التحقّق من عنوان بريدك الإلكتروني:",
+            "إذا لم تطلب هذه الرسالة، فتجاهلها.",
+        ),
+    };
+    let introduction = match mode {
+        Mode::Otp => otp,
+        Mode::MagicLink => link,
+    };
+    let body = if locale == Lang::Ar && mode == Mode::Otp {
+        format!("{introduction}\n\n\u{2066}{proof}\u{2069}\n\n{ignore}")
+    } else {
+        // A standalone URL forms its own LTR paragraph; don't put bidi controls in autolinks.
+        format!("{introduction}\n\n{proof}\n\n{ignore}")
+    };
+    (subject, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owlauth_types::{presentation::HostedLocale as Lang, runtime::EmailProofMode as Mode};
+
+    #[test]
+    fn every_locale_renders_both_proof_modes() {
+        let locales = [
+            Lang::En,
+            Lang::ZhCn,
+            Lang::ZhTw,
+            Lang::Ja,
+            Lang::Ko,
+            Lang::Es,
+            Lang::PtBr,
+            Lang::Fr,
+            Lang::De,
+            Lang::Ar,
+        ];
+        let mut subjects = std::collections::HashSet::new();
+        let link = "https://auth.example/auth/email/confirm/test?lang=ar#test";
+        for locale in locales {
+            let (subject, otp) = proof_copy(locale, Mode::Otp, "123456");
+            let (magic_subject, magic) = proof_copy(locale, Mode::MagicLink, link);
+            assert_eq!(subject, magic_subject);
+            assert!(subjects.insert(subject));
+            assert!(!subject.contains(['\r', '\n']));
+            let code = if locale == Lang::Ar {
+                "\u{2066}123456\u{2069}"
+            } else {
+                "123456"
+            };
+            assert!(otp.lines().any(|line| line == code));
+            assert!(magic.lines().any(|line| line == link));
+        }
+    }
+
+    #[test]
+    fn localized_body_is_utf8_mime() {
+        let (subject, text_body) = proof_copy(Lang::Ja, Mode::Otp, "123456");
+        let message = build_message(
+            "test@example.com",
+            &Payload {
+                message_id: "<test@example.com>".into(),
+                recipient: "recipient@example.com".into(),
+                subject: subject.into(),
+                text_body,
+            },
+        )
+        .unwrap();
+        let formatted = String::from_utf8(message.formatted()).unwrap();
+        assert!(formatted.contains("MIME-Version: 1.0\r\n"));
+        assert!(
+            formatted
+                .to_ascii_lowercase()
+                .contains("content-type: text/plain; charset=utf-8\r\n")
+        );
+        assert!(formatted.contains("Subject: =?utf-8?"));
+    }
 }

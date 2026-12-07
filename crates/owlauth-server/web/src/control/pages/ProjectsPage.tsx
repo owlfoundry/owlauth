@@ -64,14 +64,14 @@ export function ProjectsPage() {
           <Search
             size={15}
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-owl-subtle"
+            className="pointer-events-none absolute top-1/2 start-3 -translate-y-1/2 text-owl-subtle"
           />
           <Input
             type="search"
             aria-label={t("searchProjects")}
             value={search}
             placeholder={t("filterProjects")}
-            className="pl-9"
+            className="ps-9"
             onChange={(event) => {
               setSearch(event.target.value);
             }}

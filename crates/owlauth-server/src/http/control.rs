@@ -1119,6 +1119,35 @@ pub(super) mod tests {
         .await;
         assert_eq!(page["items"][0]["id"], project["id"]);
         let base = format!("/v1/projects/{}", project["id"].as_str().unwrap());
+        let presentation = format!("{base}/presentation");
+        assert_eq!(
+            control(&app, Method::GET, &presentation, Value::Null, 200).await,
+            json!({"accent_theme":"teal","color_scheme":"system","surface_style":"grid","show_powered_by":true,"default_locale":"en","presentation_revision":1})
+        );
+        let settings = json!({"accent_theme":"rose","color_scheme":"dark","surface_style":"plain","show_powered_by":false,"default_locale":"ar","expected_revision":1});
+        let saved = control(&app, Method::PUT, &presentation, settings.clone(), 200).await;
+        assert_eq!(saved["presentation_revision"], 2);
+        assert_eq!(saved["default_locale"], "ar");
+        control(&app, Method::PUT, &presentation, settings.clone(), 409).await;
+        let mut invalid = settings;
+        invalid["accent_theme"] = json!("custom css");
+        invalid["expected_revision"] = json!(2);
+        control(&app, Method::PUT, &presentation, invalid, 400).await;
+        assert_eq!(
+            control(&app, Method::GET, &presentation, Value::Null, 200).await,
+            saved
+        );
+        let project_id = uuid::Uuid::parse_str(project["id"].as_str().unwrap()).unwrap();
+        let security_revision: i64 =
+            sqlx::query_scalar("SELECT security_revision FROM projects WHERE id=$1")
+                .bind(project_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(security_revision, 1);
+        let audit_count: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE project_id=$1 AND action='updateProjectPresentation'")
+            .bind(project_id).fetch_one(&pool).await.unwrap();
+        assert_eq!(audit_count, 1);
         let apps = format!("{base}/applications");
         let created=control(&app,Method::POST,&apps,json!({"name":"Client","allowed_origins":["https://client.example.com"],"redirect_uris":["https://client.example.com/callback"],"projection_fields":["verified_email"]}),201).await;
         assert!(

@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "plane": "control",
-  "entry": "assets/control-CvMzvOFD.js",
+  "entry": "assets/control-DB73GNEF.js",
   "scripts": [
-    "assets/control-CvMzvOFD.js"
+    "assets/control-DB73GNEF.js"
   ],
   "stylesheets": [
-    "assets/control-DjsENrMr.css"
+    "assets/control-DIooV3pk.css"
   ],
-  "assetSetSha256": "6cee491acebabb1eb55597175297bef5760881bb31d6c8f0323f4f77fa85e4b0",
+  "assetSetSha256": "896cc935f58fb951963ef9255056ef548d8ba8f9faecf0a1c7a8006becfe03f5",
   "files": [
     {
       "path": "assets/control-B9CIFXIH.woff2",
@@ -17,16 +17,22 @@
       "sha256": "18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e"
     },
     {
-      "path": "assets/control-CvMzvOFD.js",
-      "mime": "text/javascript; charset=utf-8",
-      "bytes": 575626,
-      "sha256": "51320f8304106a799fc01fcf22f0b6ee8e377eee33086ca98c81e6454483b982"
+      "path": "assets/control-BhzieyvS.woff2",
+      "mime": "font/woff2",
+      "bytes": 165960,
+      "sha256": "ce85091f020920b65762b387b194ef59457ea5b25b760f2dcc35240a94bb8669"
     },
     {
-      "path": "assets/control-DjsENrMr.css",
+      "path": "assets/control-DB73GNEF.js",
+      "mime": "text/javascript; charset=utf-8",
+      "bytes": 866966,
+      "sha256": "6c101d81b60558d8c4fe3eb54893ee8ca213a14f3e3a4611b480dc2c36218b52"
+    },
+    {
+      "path": "assets/control-DIooV3pk.css",
       "mime": "text/css; charset=utf-8",
-      "bytes": 35606,
-      "sha256": "b920ad012457f11e005ddc3f8dc6bfa2e5452997406e201770e69b9dab95b31d"
+      "bytes": 43514,
+      "sha256": "fc7dd608eb9bcaa2ec5ec0f4b89f59b3477d7d68cb799c963241b0551c57a149"
     },
     {
       "path": "assets/control-Dx4kXJAl.woff2",

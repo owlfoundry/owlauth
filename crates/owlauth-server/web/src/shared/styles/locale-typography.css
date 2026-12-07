@@ -1,0 +1,58 @@
+@font-face {
+  font-family: "Owl Arabic";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/noto-sans-arabic/files/noto-sans-arabic-arabic-wght-normal.woff2")
+    format("woff2");
+  unicode-range:
+    U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+200C-200D, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+:is(html, .owl-locale-preview):lang(ar) {
+  --font-sans: "Owl Arabic", "Inter Variable", system-ui, sans-serif;
+  font-family: var(--font-sans);
+  line-height: 1.7;
+}
+:is(html, .owl-locale-preview):lang(ar) .owl-marker-label {
+  font-family: inherit;
+}
+:is(html, .owl-locale-preview):lang(ar) :where(h1, h2, .owl-marker-label) {
+  letter-spacing: normal;
+}
+:is(html, .owl-locale-preview):lang(ar) h1 {
+  line-height: 1.33;
+}
+:is(html, .owl-locale-preview):lang(ar) h2 {
+  line-height: 1.35;
+}
+:is(html, .owl-locale-preview):lang(ar) :where(p, label, button) {
+  line-height: 1.7;
+}
+
+:is(html, .owl-locale-preview):lang(zh-CN) {
+  --font-sans:
+    "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Inter Variable", system-ui, sans-serif;
+  font-family: var(--font-sans);
+}
+:is(html, .owl-locale-preview):lang(zh-TW) {
+  --font-sans:
+    "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Inter Variable", system-ui, sans-serif;
+  font-family: var(--font-sans);
+}
+:is(html, .owl-locale-preview):lang(ja) {
+  --font-sans:
+    "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", "Inter Variable", system-ui, sans-serif;
+  font-family: var(--font-sans);
+}
+:is(html, .owl-locale-preview):lang(ko) {
+  --font-sans:
+    "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Inter Variable", system-ui,
+    sans-serif;
+  font-family: var(--font-sans);
+  word-break: keep-all;
+}
+:is(html, .owl-locale-preview):is(:lang(zh), :lang(ja), :lang(ko)) :where(h1, h2) {
+  letter-spacing: 0;
+  line-height: 1.2;
+}

@@ -26,6 +26,8 @@ sequenceDiagram
 4. Mint a short-lived, one-use handoff bound to the original Project/Application and PKCE S256 challenge. Append `handoff_code` and `state` to the registered Application redirect. An upstream provider `code` is never an Application code.
 5. Verify Project/Application ownership and the PKCE verifier, then consume the handoff and create the Application session in one commit. PostgreSQL stores versioned digests rather than plaintext proof credentials. The Application validates callback URL and state before exchanging.
 
+An Application can supply `provider_key` at login start to bypass the hosted method picker. Runtime resolves the exact key against active providers assigned to that Application and seals the provider ID and security revision. A pinned interaction can select only that provider; email and browser session reuse are unavailable. A stale or unavailable provider requires a new login. Browser selection, upstream callback proof, and the original Application state and PKCE fences remain unchanged.
+
 ## Browser proof lifetime
 
 Login interactions last ten minutes and the issued handoff lasts 90 seconds. Email challenges last five minutes; transfer expiry is capped by the challenge expiry. Browser logout preparation lasts at most 60 seconds and cannot outlive the Application session. These expiry checks run when consuming authority; pruning is not what makes an expired proof invalid.

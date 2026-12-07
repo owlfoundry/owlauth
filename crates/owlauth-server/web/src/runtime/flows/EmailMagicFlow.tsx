@@ -1,5 +1,6 @@
 import { useRuntimeT } from "../i18n";
 import { useState } from "react";
+import { useLocale } from "../../shared/i18n";
 
 import { Button, InlineAlert } from "../../shared/ui";
 import type { MagicBootstrap } from "../bootstrap";
@@ -11,6 +12,7 @@ import { useSubmission } from "../submission";
 
 export function EmailMagicFlow({ data }: { readonly data: MagicBootstrap }) {
   const t = useRuntimeT();
+  const { locale } = useLocale();
   const { mutation, project_name, transferToken } = data;
   const submission = useSubmission();
   const [continuing, setContinuing] = useState(false);
@@ -41,7 +43,7 @@ export function EmailMagicFlow({ data }: { readonly data: MagicBootstrap }) {
             submission.submit(
               "confirm",
               async () => {
-                await confirmEmailMagic(data, transferToken);
+                await confirmEmailMagic(data, transferToken, locale);
                 setContinuing(true);
               },
               (cause) =>

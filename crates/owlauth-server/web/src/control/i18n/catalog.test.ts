@@ -1,15 +1,20 @@
 import { expect, test } from "vitest";
 
-import { en } from "./en";
-import { zhCN } from "./zh-CN";
+import { SUPPORTED_LOCALES } from "../../shared/i18n/locale";
+import { catalogs } from "./index";
+import type { ControlMessageKey } from "./en";
 
-const placeholders = (message: string) => [...new Set(message.match(/\{[A-Za-z][\w]*\}/gu))].sort();
+const placeholders = (message: string) => message.match(/\{[A-Za-z]\w*\}/gu)?.sort() ?? [];
 
-test("control catalogs have the same non-empty messages and placeholder sets", () => {
-  expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort());
-  for (const key of Object.keys(en) as (keyof typeof en)[]) {
-    expect(en[key].trim(), key).not.toBe("");
-    expect(zhCN[key].trim(), key).not.toBe("");
-    expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]));
+test("all Console languages have complete, non-empty copy with matching placeholders", () => {
+  expect(Object.keys(catalogs)).toEqual([...SUPPORTED_LOCALES]);
+  const keys = (Object.keys(catalogs.en) as ControlMessageKey[]).sort();
+  for (const locale of SUPPORTED_LOCALES) {
+    const copy = catalogs[locale];
+    expect(Object.keys(copy).sort(), locale).toEqual(keys);
+    for (const key of keys) {
+      expect(copy[key].trim(), `${locale}/${key}`).not.toBe("");
+      expect(placeholders(copy[key]), `${locale}/${key}`).toEqual(placeholders(catalogs.en[key]));
+    }
   }
 });

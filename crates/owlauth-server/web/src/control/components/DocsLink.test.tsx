@@ -5,7 +5,7 @@ import { DocsLink } from "./DocsLink";
 
 it("selects the reviewed guide and anchor by locale without forwarding a referrer", () => {
   render(
-    <LocaleProvider>
+    <LocaleProvider initial="en" onChange={() => undefined}>
       <LanguageSwitcher />
       <DocsLink topic="google">Google setup</DocsLink>
     </LocaleProvider>,
@@ -17,9 +17,21 @@ it("selects the reviewed guide and anchor by locale without forwarding a referre
   );
   expect(link).toHaveAttribute("target", "_blank");
   expect(link).toHaveAttribute("rel", "noopener noreferrer");
-  fireEvent.click(screen.getByRole("button", { name: "中文" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "zh-CN" },
+  });
   expect(link).toHaveAttribute(
     "href",
     "https://owlauth-docs.owlfoundry.org/zh/guide/providers#google",
+  );
+  fireEvent.change(screen.getByRole("combobox", { name: "语言" }), { target: { value: "zh-TW" } });
+  expect(link).toHaveAttribute(
+    "href",
+    "https://owlauth-docs.owlfoundry.org/zh/guide/providers#google",
+  );
+  fireEvent.change(screen.getByRole("combobox", { name: "語言" }), { target: { value: "ja" } });
+  expect(link).toHaveAttribute(
+    "href",
+    "https://owlauth-docs.owlfoundry.org/guide/providers#google",
   );
 });

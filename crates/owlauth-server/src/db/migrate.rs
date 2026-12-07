@@ -9,7 +9,7 @@ use sqlx::{
 use super::pool::{PoolLimits, connect_direct};
 use crate::error::{AppError, ErrorKind};
 
-static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+pub(super) static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MigrationMode {

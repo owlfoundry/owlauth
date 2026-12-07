@@ -256,7 +256,7 @@ export function EndpointEditor({
   return (
     <SideSheet
       open
-      side="right"
+      side="end"
       title={endpoint === undefined ? t("createWebhookEndpoint") : t("editWebhookEndpoint")}
       onClose={() => {
         if (!command.busy) onClose();

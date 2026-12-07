@@ -494,16 +494,20 @@ use crate::{
     crypto::secret_eq,
     db::{auth as auth_db, sessions::check_digest},
 };
-use owlauth_types::runtime::{BrowserLogoutBootstrap, BrowserLogoutPreparation};
+use owlauth_types::{
+    presentation::HostedLocale,
+    runtime::{BrowserLogoutBootstrap, BrowserLogoutPreparation, BrowserLogoutPrepareRequest},
+};
 
 impl Runtime {
     pub(crate) async fn prepare_browser_logout(
         &self,
         project: &str,
         access: &str,
-        redirect: &str,
+        input: &BrowserLogoutPrepareRequest,
         origin: Option<&str>,
     ) -> Result<BrowserLogoutPreparation, AppError> {
+        let redirect = input.redirect_uri.as_str();
         let mut tx = store::read_snapshot(&self.pool).await?;
         let (claims, session) = self.session(&mut tx, project, access).await?;
         let application = auth_db::application(&mut tx, project, &claims.app_id).await?;
@@ -526,7 +530,17 @@ impl Runtime {
             challenge.as_bytes(),
         )?;
         let expires = (self.clock.now() + Duration::seconds(60)).min(session.expires_at);
-        store::prepare_logout(&self.pool, &session, id, redirect, digest, expires).await?;
+        let ui_locale = input.ui_locale.as_deref().and_then(HostedLocale::normalize);
+        store::prepare_logout(
+            &self.pool,
+            &session,
+            id,
+            redirect,
+            digest,
+            expires,
+            ui_locale.map(HostedLocale::as_str),
+        )
+        .await?;
         Ok(BrowserLogoutPreparation {
             hosted_url: self.hosted(&format!("/auth/browser-logout/{id}.{challenge}")),
             expires_at: timestamp(expires)?,
@@ -551,6 +565,7 @@ impl Runtime {
         .await?;
         self.logout_browser_authority(&mut tx, &session, browser)
             .await?;
+        let presentation = auth_db::presentation(&mut tx, prep.project_id).await?;
         tx.commit().await?;
         let context: &[&[u8]] = &[prep.project_id.as_bytes(), id.as_bytes()];
         let (version, browser, binding) = if let Some(prior) = prior
@@ -585,6 +600,8 @@ impl Runtime {
             preparation_id: id.to_string(),
             csrf: self.csrf(b"browser-logout-csrf", context, version, &browser)?,
             expires_at: timestamp(prep.expires_at)?,
+            presentation,
+            ui_locale: prep.ui_locale.as_deref().and_then(HostedLocale::normalize),
         };
         Ok((dto, binding))
     }

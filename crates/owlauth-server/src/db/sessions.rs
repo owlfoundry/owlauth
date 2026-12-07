@@ -522,6 +522,7 @@ pub(crate) struct LogoutPreparation {
     pub expires_at: OffsetDateTime,
     pub challenge_digest: Vec<u8>,
     pub digest_version: i32,
+    pub ui_locale: Option<String>,
 }
 
 pub(crate) async fn logout_preparation(
@@ -529,7 +530,7 @@ pub(crate) async fn logout_preparation(
     id: Uuid,
 ) -> Result<LogoutPreparation, AppError> {
     sqlx::query_as("SELECT p.public_id AS project_public,p.name AS project_name,l.project_id,a.public_id AS application_public,
-        l.application_session_id AS session_id,l.id,l.redirect_uri,l.expires_at,l.challenge_digest,l.digest_version
+        l.application_session_id AS session_id,l.id,l.redirect_uri,l.expires_at,l.challenge_digest,l.digest_version,l.ui_locale
         FROM browser_logout_preparations l JOIN projects p ON p.id=l.project_id
         JOIN application_sessions s ON s.project_id=l.project_id AND s.id=l.application_session_id
         JOIN applications a ON a.project_id=s.project_id AND a.id=s.application_id
@@ -544,6 +545,7 @@ pub(crate) async fn prepare_logout(
     redirect: &str,
     digest: Digest,
     expiry: OffsetDateTime,
+    ui_locale: Option<&str>,
 ) -> Result<(), AppError> {
     let owner = session.owner;
     let mut tx = pool.begin().await?;
@@ -561,9 +563,9 @@ pub(crate) async fn prepare_logout(
     if !live.active(OffsetDateTime::now_utc()) {
         return Err(unauthorized());
     }
-    sqlx::query("INSERT INTO browser_logout_preparations (project_id,id,application_session_id,redirect_uri,challenge_digest,digest_version,expires_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(owner.project_id).bind(id).bind(session.id).bind(redirect)
-        .bind(digest.value.as_slice()).bind(digest.version).bind(expiry).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO browser_logout_preparations (project_id,id,application_session_id,redirect_uri,challenge_digest,digest_version,expires_at,ui_locale)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)").bind(owner.project_id).bind(id).bind(session.id).bind(redirect)
+        .bind(digest.value.as_slice()).bind(digest.version).bind(expiry).bind(ui_locale).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }

@@ -95,7 +95,7 @@ export function ServerKeysPage() {
                   <Button
                     size="sm"
                     variant="quiet"
-                    className="-ml-2.5 font-medium"
+                    className="-ms-2.5 font-medium"
                     onClick={() => {
                       setInspect(key.key_id);
                     }}

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use sqlx::{Acquire, postgres::PgConnectOptions};
+use sqlx::{Acquire, migrate::Migrator, postgres::PgConnectOptions};
 use testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
@@ -8,7 +8,7 @@ use testcontainers::{
 };
 
 use super::{
-    migrate::{MigrationMode, migrate},
+    migrate::{MIGRATOR, MigrationMode, migrate},
     pool::{PoolLimits, connect_pool},
 };
 use crate::error::{AppError, ErrorKind};
@@ -124,7 +124,7 @@ async fn assert_rejects_invalid_history(options: &PgConnectOptions, pool: &sqlx:
             .await
             .is_err()
     );
-    sqlx::query("DELETE FROM _sqlx_migrations WHERE version <> 1")
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=3")
         .execute(pool)
         .await
         .unwrap();
@@ -132,22 +132,20 @@ async fn assert_rejects_invalid_history(options: &PgConnectOptions, pool: &sqlx:
         migrate(options, limits(), MigrationMode::Verify)
             .await
             .is_err(),
-        "missing second migration"
+        "missing presentation migration"
     );
-    // Rebuild the expected history before checking dirty and checksum-only failures.
-    // The second schema migration itself remains installed; only its test history row was removed.
-    let migrations = sqlx::migrate!("./migrations");
-    let second = migrations
+    // Restore the removed history row before checking dirty and checksum-only failures.
+    let added = MIGRATOR
         .iter()
-        .find(|migration| migration.version == 2)
+        .find(|migration| migration.version == 3)
         .unwrap();
     sqlx::query(
         "INSERT INTO _sqlx_migrations (version,description,success,checksum,execution_time)
         VALUES ($1,$2,true,$3,0)",
     )
-    .bind(second.version)
-    .bind(second.description.as_ref())
-    .bind(second.checksum.as_ref())
+    .bind(added.version)
+    .bind(added.description.as_ref())
+    .bind(added.checksum.as_ref())
     .execute(pool)
     .await
     .unwrap();
@@ -190,15 +188,7 @@ async fn upgrades_deployed_v1_provider_options_with_defaults_and_preserves_histo
     let pool = connect_pool(&options, 2, limits(), "oidc-upgrade")
         .await
         .unwrap();
-    let compiled = sqlx::migrate!("./migrations");
-    let baseline = sqlx::migrate::Migrator::with_migrations(
-        compiled
-            .iter()
-            .filter(|migration| migration.version == 1)
-            .cloned()
-            .collect(),
-    );
-    baseline.run(&pool).await.unwrap();
+    migrations_through(1).run(&pool).await.unwrap();
     let project = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO projects (id,public_id,name) VALUES ($1,'prj_upgrade','upgrade')")
         .bind(project)
@@ -267,6 +257,98 @@ async fn upgrades_deployed_v1_provider_options_with_defaults_and_preserves_histo
     .unwrap()
     .rows_affected();
     assert_eq!(n, 1);
+}
+
+fn migrations_through(version: i64) -> Migrator {
+    Migrator::with_migrations(
+        MIGRATOR
+            .iter()
+            .filter(|migration| migration.version <= version)
+            .cloned()
+            .collect(),
+    )
+}
+
+#[tokio::test]
+async fn hosted_presentation_upgrades_an_applied_v1_without_changing_security() {
+    assert_presentation_upgrade(1).await;
+}
+
+#[tokio::test]
+async fn hosted_presentation_preserves_deployed_oidc_options() {
+    assert_presentation_upgrade(2).await;
+}
+
+async fn assert_presentation_upgrade(deployed_version: i64) {
+    let Some((_container, options)) = postgres().await else {
+        return;
+    };
+    let pool = connect_pool(&options, 2, limits(), "presentation-upgrade")
+        .await
+        .unwrap();
+    migrations_through(deployed_version)
+        .run(&pool)
+        .await
+        .unwrap();
+    let project = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO projects(id,public_id,name,security_revision) VALUES($1,'prj_deployed','Deployed',7)")
+        .bind(project).execute(&pool).await.unwrap();
+    if deployed_version == 2 {
+        sqlx::query("INSERT INTO provider_configurations
+            (project_id,id,provider_key,kind,display_name,issuer,client_id,pkce_metadata_policy,token_endpoint_auth_method,security_revision)
+            VALUES ($1,$2,'work','oidc','Work','https://issuer.example','client','operator_verified_s256','client_secret_post',8)")
+            .bind(project).bind(uuid::Uuid::new_v4()).execute(&pool).await.unwrap();
+    }
+    assert!(
+        migrate(&options, limits(), MigrationMode::Verify)
+            .await
+            .is_err()
+    );
+    migrate(&options, limits(), MigrationMode::Auto)
+        .await
+        .unwrap();
+    migrate(&options, limits(), MigrationMode::Verify)
+        .await
+        .unwrap();
+    let existing: (String, String, String, bool, String, i64, i64) = sqlx::query_as(
+        "SELECT accent_theme,color_scheme,surface_style,show_powered_by,default_locale,presentation_revision,security_revision
+         FROM projects WHERE public_id='prj_deployed'",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        existing,
+        (
+            "teal".into(),
+            "system".into(),
+            "grid".into(),
+            true,
+            "en".into(),
+            1,
+            7
+        )
+    );
+    if deployed_version == 2 {
+        let provider: (String, String, i64) = sqlx::query_as(
+            "SELECT pkce_metadata_policy,token_endpoint_auth_method,security_revision FROM provider_configurations WHERE project_id=$1",
+        ).bind(project).fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            provider,
+            (
+                "operator_verified_s256".into(),
+                "client_secret_post".into(),
+                8
+            )
+        );
+    }
+    assert!(
+        sqlx::query(
+            "UPDATE projects SET default_locale='unsupported' WHERE public_id='prj_deployed'"
+        )
+        .execute(&pool)
+        .await
+        .unwrap_err()
+        .as_database_error()
+        .is_some_and(|error| error.code().as_deref() == Some("23514"))
+    );
 }
 
 #[tokio::test]

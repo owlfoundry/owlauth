@@ -1,4 +1,7 @@
+import { hostedLoginCopy } from "../../shared/i18n/hosted-login-copy";
+
 export const en = {
+  ...hostedLoginCopy.en,
   logoutContinuing: "Signing out…",
   logoutContinuingHelp: "You’ll return to the app shortly.",
   secondExistingAccount: "Second account",
@@ -24,7 +27,6 @@ export const en = {
   verifyCodeError: "We couldn’t verify the code. Try again.",
   resendWait: " in {seconds}s",
   back: "Back",
-  continueEmail: "Continue with email",
   verifyEmail: "Verify by email",
   enterEmailForCode: "Enter your email address to receive a one-time verification code.",
   enterEmailForLink: "Enter your email address and we’ll send you a link to continue.",
@@ -50,7 +52,6 @@ export const en = {
     "This request uses an email link. Return to the app and start a new sign-in to choose a code.",
   switchToCodeMutation:
     "This request uses an email link. Ask the person who sent this request for a new verification request to choose a code.",
-  securedBy: "Secured by OwlAuth",
   logoutExpiredTitle: "This sign-out request is no longer valid",
   logoutExpiredHelp: "Return to the app and start a new sign-out request.",
   logoutCancelled: "Sign-out cancelled",
@@ -103,7 +104,6 @@ export const en = {
   noSignInMethods: "No sign-in methods available",
   noSignInMethodsHelp: "Return to the app or ask the project operator for help signing in.",
   quickContinue: "Already signed in",
-  signInTo: "Sign in to {application}",
   chooseSignIn: "Choose how you’d like to continue.",
   signInProviderError:
     "We couldn’t open this sign-in provider. Try again or choose another method.",
@@ -117,4 +117,8 @@ export const en = {
   requestNotFound: "This request is no longer available. Return to the app to start again.",
   requestConflict: "This request has changed. Return to the app to start again.",
   requestUnavailable: "The service is temporarily unavailable. Try again in a moment.",
+  providerContinuing: "Continuing to {provider}…",
+  providerUnavailable: "This sign-in method is no longer available.",
+  providerRestart: "Go back to the application and start sign-in again.",
+  providerContinuationFailed: "We couldn’t continue to {provider}.",
 } as const;

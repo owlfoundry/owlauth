@@ -1,5 +1,9 @@
 //! Project-scoped Runtime authority reads.
-use sqlx::{Postgres, Transaction};
+use owlauth_types::{
+    control::{PkceMetadataPolicy, TokenEndpointAuthMethod},
+    presentation::{HostedLocale, HostedPresentation},
+};
+use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorKind};
@@ -15,7 +19,21 @@ pub(crate) async fn project_id(
         .ok_or_else(|| AppError::new(ErrorKind::NotFound, "runtime project not found"))
 }
 
-use owlauth_types::control::{PkceMetadataPolicy, TokenEndpointAuthMethod};
+pub(crate) async fn presentation(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+) -> Result<HostedPresentation, AppError> {
+    sqlx::query_scalar::<_, Json<HostedPresentation>>(
+        "SELECT to_jsonb(p) FROM (SELECT accent_theme,color_scheme,surface_style,show_powered_by,default_locale
+         FROM projects WHERE id=$1) p",
+    )
+    .bind(project)
+    .fetch_one(&mut **tx)
+    .await
+    .map(|Json(settings)| settings)
+    .map_err(Into::into)
+}
+
 use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 
@@ -500,6 +518,7 @@ pub(crate) struct NewEmail {
     pub target: Target,
     pub id: Uuid,
     pub method: &'static str,
+    pub lang: HostedLocale,
     pub envelope: Vec<u8>,
     pub proof: Digest,
     pub expires: OffsetDateTime,
@@ -535,9 +554,9 @@ pub(crate) async fn insert_email(
     sqlx::query("UPDATE email_challenges SET consumed_at=now() WHERE project_id=$1 AND (interaction_id=$2 OR mutation_slot_id=$3) AND consumed_at IS NULL")
         .bind(project).bind(login).bind(slot).execute(&mut **tx).await?;
     sqlx::query("INSERT INTO email_challenges (project_id,id,interaction_id,mutation_slot_id,method,address_envelope,
-        smtp_configuration_id,smtp_security_revision,proof_digest,digest_version,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
+        smtp_configuration_id,smtp_security_revision,proof_digest,digest_version,expires_at,lang) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
         .bind(project).bind(new.id).bind(login).bind(slot).bind(new.method).bind(new.envelope).bind(smtp.id).bind(smtp.security_revision)
-        .bind(new.proof.value.as_slice()).bind(new.proof.version).bind(new.expires).execute(&mut **tx).await?;
+        .bind(new.proof.value.as_slice()).bind(new.proof.version).bind(new.expires).bind(new.lang.as_str()).execute(&mut **tx).await?;
     sqlx::query("INSERT INTO mail_jobs (project_id,id,challenge_id,smtp_configuration_id,smtp_security_revision,payload_envelope,expires_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(project).bind(new.job_id).bind(new.id).bind(smtp.id).bind(smtp.security_revision)
         .bind(new.message).bind(new.expires).execute(&mut **tx).await?;
