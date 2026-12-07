@@ -1,6 +1,6 @@
 # Configure an identity provider
 
-In **Control Console → Project → Identity Providers**, choose Google, GitHub, or Custom OIDC. Choose the provider key and copy the displayed **Callback URI** before creating the upstream client. Register it exactly as shown: it is on your OwlAuth Auth origin, not your Control origin or your application's redirect URI. Changing the provider key before you save changes this URI.
+In **Control Console → Project → Identity Providers**, choose Google, GitHub, Feishu / Lark, or Custom OIDC. Choose the provider key and copy the displayed **Callback URI** before creating the upstream client. Register it exactly as shown: it is on your OwlAuth Auth origin, not your Control origin or your application's redirect URI. Changing the provider key before you save changes this URI.
 
 ## Google {#google}
 
@@ -13,6 +13,15 @@ In **Control Console → Project → Identity Providers**, choose Google, GitHub
 1. In [GitHub Developer settings → OAuth Apps](https://github.com/settings/developers), register a new **OAuth App**, not a GitHub App. Provide the app name and a homepage URL for your application.
 2. Set **Authorization callback URL** to the Callback URI from OwlAuth. A GitHub OAuth App supports one callback URL; use separate OAuth Apps for deployments that require different callbacks.
 3. Generate a client secret, copy the **Client ID** and **Client Secret** into OwlAuth, and save. The preset defaults to `read:user` and `user:email`.
+
+## Feishu / Lark {#feishu-lark}
+
+1. In **Providers**, select **Feishu / Lark** and choose the platform that hosts your app: **Feishu** (`open.feishu.cn`) or **Lark** (`open.larksuite.com`). Create or select an app in the [Feishu Open Platform](https://open.feishu.cn/app) or [Lark Developer Console](https://open.larksuite.com/app).
+2. Copy the displayed callback URI and add it exactly as shown under **Security Settings → Redirect URLs**. From **Credentials & Basic Info**, copy the **App ID** and **App Secret** into OwlAuth. Leave **Scopes** blank for basic sign-in; only add scopes already granted to the upstream app.
+3. To restrict sign-in to a single company, enter its tenant key under **Advanced settings**. If configured, login requires the exact key in the upstream user information. If left blank, eligible users from any tenant authorized by the upstream app can sign in.
+4. Publish or enable the app in Feishu or Lark and confirm that it is available to the intended users. In OwlAuth, save the provider, connect it to your applications, and try a real sign-in. The outbound test checks the endpoint policy, not the app credentials or registration.
+
+OwlAuth uses each app's `open_id` for identity. It does not treat Feishu or Lark email addresses as verified. Upgrade the Control CLI before creating this provider so it can read the Project's provider list. Upgrade existing Runtime SDKs before assigning this provider: SDK versions that predate this feature reject the new `feishu` kind in the application's provider list. When upgrading the Rust SDK, add `ProviderKind::Feishu` to exhaustive matches on `ProviderKind`.
 
 ## Custom OIDC {#custom-oidc}
 
@@ -37,6 +46,8 @@ If the Project uses an outbound origin allowlist, add every origin required by e
 | --- | --- |
 | Google | `https://accounts.google.com`, `https://oauth2.googleapis.com`, `https://www.googleapis.com`, `https://openidconnect.googleapis.com` (UserInfo) |
 | GitHub | `https://github.com`, `https://api.github.com` |
+| Feishu | `https://accounts.feishu.cn`, `https://open.feishu.cn` |
+| Lark | `https://accounts.larksuite.com`, `https://open.larksuite.com` |
 | Custom OIDC | The issuer and the discovered authorization, token, JWKS, and optional UserInfo origins |
 
 For internal providers, add the private endpoint CIDRs and set `OWLAUTH_EGRESS_CA_FILE` to the PEM CA bundle if needed. The browser must also trust the provider’s HTTPS certificate.

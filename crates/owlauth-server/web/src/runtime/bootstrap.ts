@@ -70,7 +70,7 @@ function isProvider(value: unknown): value is Schemas["PublicProvider"] {
     isRecord(value) &&
     isBoundedText(value["key"], 128) &&
     isBoundedText(value["display_name"]) &&
-    oneOf(value["kind"], "github", "oidc") &&
+    oneOf(value["kind"], "github", "oidc", "feishu") &&
     (value["brand"] === undefined || value["brand"] === null || isBoundedText(value["brand"], 128))
   );
 }

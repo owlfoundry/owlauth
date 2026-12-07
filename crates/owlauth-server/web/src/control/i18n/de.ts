@@ -60,6 +60,24 @@ export const copy = {
   configureProvider: "1. {provider} einrichten",
   chooseProvider: "Anmeldeanbieter hinzufügen",
   customOidc: "Eigener OIDC-Anbieter",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "Benutzer können sich mit einem Feishu- oder Lark-Konto anmelden.",
+  feishuRegion: "Plattform",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "Erstellen Sie eine App in der Feishu Open Platform oder in der Lark Developer Console und stellen Sie sicher, dass sie den vorgesehenen Benutzern zur Verfügung steht.",
+  feishuCallback:
+    "Fügen Sie diese URI unverändert unter Security Settings → Redirect URLs (Sicherheitseinstellungen → Weiterleitungs-URLs) hinzu.",
+  enterFeishuCredentials:
+    "Kopieren Sie App ID und App Secret aus Credentials & Basic Info (Anmeldedaten und Basisinformationen) und speichern Sie anschließend.",
+  feishuAppId: "App-ID",
+  feishuAppSecret: "App-Geheimnis",
+  feishuScopesHelp:
+    "Lassen Sie das Feld für die einfache Anmeldung leer. Geben Sie nur Berechtigungen an, die der externen App bereits erteilt wurden (eine pro Zeile oder durch Leerzeichen getrennt).",
+  expectedTenantKey: "Schlüssel des zugelassenen Mandanten",
+  expectedTenantKeyHelp:
+    "Optional. Nur Benutzer dieses Mandanten dürfen sich anmelden. Bleibt das Feld leer, sind alle von der externen App autorisierten Mandanten zugelassen.",
+  feishuAnyTenant: "Alle autorisierten Mandanten",
   googleCatalog: "Benutzer können sich mit einem Google-Konto anmelden.",
   githubCatalog: "Benutzer können sich mit einem GitHub-Konto anmelden.",
   oidcCatalog: "Verbinden Sie einen vorhandenen OpenID-Connect-Dienst.",
@@ -527,7 +545,8 @@ export const copy = {
   filterProjects: "Projekte filtern …",
   showInactive: "Inaktive anzeigen",
   projectCreated: "Projekt erstellt",
-  providersHelp: "Authentifizierungsanbieter für OpenID Connect und GitHub verwalten.",
+  providersHelp:
+    "Verwalten Sie die Anbieter, die Ihre Anwendungen für die Anmeldung nutzen können.",
   createProviderAction: "Anbieter erstellen",
   configuredProviders: "Konfigurierte Anbieter",
   callbackUri: "Callback-URI",

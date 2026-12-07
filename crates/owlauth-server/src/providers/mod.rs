@@ -1,4 +1,5 @@
 pub(crate) mod egress;
+pub(crate) mod feishu;
 pub(crate) mod github;
 pub(crate) mod oidc;
 pub(crate) mod smtp;
@@ -88,6 +89,7 @@ pub(crate) struct UpstreamProof {
     pub issuer: Url,
     pub client_id: String,
     pub client_secret: Zeroizing<String>,
+    pub expected_tenant_key: Option<String>,
     pub callback_uri: Url,
     pub required_scopes: Vec<String>,
     pub code: Zeroizing<String>,

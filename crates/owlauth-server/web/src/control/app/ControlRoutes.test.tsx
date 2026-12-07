@@ -287,6 +287,151 @@ it.each([true, false])(
   },
 );
 
+it("creates a Lark app with the regional origin, callback and optional tenant lock", async () => {
+  const issuer = "https://open.larksuite.com";
+  const callback = `${system.auth_url}/projects/${project.public_id}/auth/callback/lark`;
+  const clipboard = vi.fn(() => Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: clipboard },
+  });
+  const provider = {
+    id: "lark-id",
+    key: "lark",
+    kind: "feishu",
+    brand: "lark",
+    display_name: "Lark",
+    issuer,
+    client_id: "lark-app",
+    scopes: [],
+    status: "active",
+    revision: 1,
+    callback_uri: callback,
+    expected_tenant_key: "our-tenant",
+  } satisfies Schema<"Provider">;
+  mount("/projects/p1/authentication/providers", async (request, url) => {
+    if (url.pathname === `${apiProject}/providers/preflight`) {
+      expect(await request.json()).toEqual({
+        issuer,
+        kind: "feishu",
+        expected_tenant_key: "our-tenant",
+      });
+      return Response.json({ issuer, allowed: true });
+    }
+    if (url.pathname === `${apiProject}/providers`) {
+      if (request.method === "POST") {
+        expect(await request.json()).toEqual({
+          issuer,
+          kind: "feishu",
+          key: "lark",
+          display_name: "Lark",
+          scopes: [],
+          client_id: "lark-app",
+          client_secret: "fixture-secret",
+          expected_tenant_key: "our-tenant",
+        });
+        return Response.json(provider, { status: 201 });
+      }
+      return Response.json({ items: [] });
+    }
+    if (
+      url.pathname === `${apiProject}/applications` ||
+      url.pathname === `${apiProject}/providers/lark-id/applications`
+    )
+      return Response.json({ items: [] });
+    return undefined;
+  });
+  await submitKey();
+  fireEvent.click(await screen.findByRole("button", { name: "Feishu / Lark" }));
+  const dialog = within(screen.getByRole("dialog", { name: "1. Set up Feishu / Lark" }));
+  const platform = dialog.getByRole("combobox", { name: "Platform" });
+  fireEvent.keyDown(platform, { key: "ArrowDown" });
+  fireEvent.keyDown(platform, { key: "End" });
+  fireEvent.keyDown(platform, { key: "Enter" });
+  expect(await dialog.findByText(callback)).toBeVisible();
+  expect(dialog.getByText("Add this URI under Security Settings → Redirect URLs.")).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "Copy Feishu / Lark callback URI" }));
+  expect(await dialog.findByText("Copied to clipboard.")).toBeInTheDocument();
+  expect(clipboard).toHaveBeenCalledWith(callback);
+  expect(dialog.getByRole("link", { name: "Read the setup guide" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/#feishu-lark$/u),
+  );
+  fireEvent.change(dialog.getByLabelText("App ID"), { target: { value: "lark-app" } });
+  fireEvent.change(dialog.getByLabelText("App Secret"), { target: { value: "fixture-secret" } });
+  fireEvent.click(dialog.getByText("Advanced settings"));
+  const scopes = dialog.getByRole("textbox", { name: "Scopes" });
+  expect(scopes).toHaveValue("");
+  expect(scopes).toHaveAccessibleDescription(
+    "Leave blank for basic sign-in. Only add scopes already granted to the upstream app (one per line or space-separated).",
+  );
+  fireEvent.change(dialog.getByLabelText("Expected tenant key"), {
+    target: { value: "our-tenant" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Test endpoints and outbound access" }));
+  await waitFor(() => {
+    expect(
+      dialog.getByRole("button", { name: "Test endpoints and outbound access" }),
+    ).not.toBeDisabled();
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Save provider" }));
+  expect(await screen.findByRole("dialog", { name: "Provider saved" })).toBeInTheDocument();
+});
+
+it.each([
+  { platform: "Feishu", domain: "open.feishu.cn", tenant: "our-tenant" },
+  { platform: "Lark", domain: "open.larksuite.com", tenant: null },
+])(
+  "shows $platform tenant isolation and keeps its platform read-only in Edit",
+  async ({ platform, domain, tenant }) => {
+    const provider = {
+      id: "suite-id",
+      key: platform.toLowerCase(),
+      kind: "feishu",
+      brand: platform.toLowerCase(),
+      display_name: `${platform} login`,
+      issuer: `https://${domain}`,
+      client_id: "suite-app",
+      scopes: [],
+      status: "active",
+      revision: 1,
+      callback_uri: `${system.auth_url}/projects/${project.public_id}/auth/callback/${platform.toLowerCase()}`,
+      expected_tenant_key: tenant,
+    } satisfies Schema<"Provider">;
+    mount("/projects/p1/authentication/providers", async (request, url) => {
+      switch (url.pathname) {
+        case `${apiProject}/providers`:
+          return Response.json({ items: [provider] });
+        case `${apiProject}/providers/suite-id`:
+          return Response.json(provider);
+        case `${apiProject}/applications`:
+        case `${apiProject}/providers/suite-id/applications`:
+          return Response.json({ items: [] });
+        case `${apiProject}/providers/preflight`:
+          expect(await request.json()).toEqual({
+            kind: "feishu",
+            issuer: provider.issuer,
+            ...(tenant === null ? {} : { expected_tenant_key: tenant }),
+          });
+          return Response.json({ issuer: provider.issuer, allowed: true });
+      }
+      return undefined;
+    });
+    await submitKey();
+    fireEvent.click(await screen.findByText(provider.display_name));
+    expect(await screen.findByText("Expected tenant key")).toBeVisible();
+    expect(screen.getByText(tenant ?? "Any authorized tenant")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Edit or test endpoints" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit provider" }));
+    const region = dialog.getByRole("textbox", { name: "Platform" });
+    expect(region).toHaveValue(`${platform} (${domain})`);
+    expect(region).toHaveAttribute("readonly");
+    expect(dialog.queryByLabelText("Issuer URL")).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Test discovery and outbound access" }));
+    expect(await dialog.findByText("Preflight checks passed.")).toBeVisible();
+  },
+);
+
 it("reads actual provider and email assignments, then writes and refetches each change", async () => {
   const app = {
     id: "a1",

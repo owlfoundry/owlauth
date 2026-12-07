@@ -274,7 +274,16 @@ fn request_arguments(schema: &Value, api: &Value, argv: &mut Vec<String>, comman
     let Some(body) = fixture.as_object_mut() else {
         return fixture;
     };
+    if matches!(command, "provider create" | "provider preflight") {
+        body.insert("kind".into(), json!("feishu"));
+    }
     for (name, value) in body {
+        if command == "provider update" && name == "expected_tenant_key" {
+            // An explicit empty CLI value clears the field, unlike an omitted flag.
+            flag(argv, name, "");
+            *value = Value::Null;
+            continue;
+        }
         if matches!(name.as_str(), "client_secret" | "password")
             || (name == "expected_revision"
                 && command.starts_with("smtp ")

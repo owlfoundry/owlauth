@@ -105,6 +105,18 @@
             "key": "corp",
             "display_name": "Company OIDC",
             "kind": "oidc"
+          },
+          {
+            "key": "feishu",
+            "display_name": "Feishu",
+            "kind": "feishu",
+            "brand": "feishu"
+          },
+          {
+            "key": "lark",
+            "display_name": "Lark",
+            "kind": "feishu",
+            "brand": "lark"
           }
         ],
         "email_proof_modes": [

@@ -1,6 +1,6 @@
 # 配置身份提供商
 
-在 **控制台 → 项目 → 身份提供商** 中选择 Google、GitHub 或自定义 OIDC。先确定提供商标识，再复制页面上的**回调 URI**，然后创建上游客户端。请原样登记。这个地址属于 OwlAuth 的 Auth 服务，不是 Control 服务地址，也不是业务应用的重定向 URI。保存前修改提供商标识会改变回调 URI。
+在 **控制台 → 项目 → 身份提供商** 中选择 Google、GitHub、飞书 / Lark 或自定义 OIDC。先确定提供商标识，再复制页面上的**回调 URI**，然后创建上游客户端。请原样登记。这个地址属于 OwlAuth 的 Auth 服务，不是 Control 服务地址，也不是业务应用的重定向 URI。保存前修改提供商标识会改变回调 URI。
 
 ## Google {#google}
 
@@ -13,6 +13,15 @@
 1. 在 [GitHub Developer settings → OAuth Apps](https://github.com/settings/developers) 中注册 **OAuth App**，不要创建 GitHub App。填写业务应用的名称和主页地址。
 2. 将 OwlAuth 回调 URI 填入 **Authorization callback URL**。每个 GitHub OAuth App 只支持一个回调地址。不同部署需要不同地址时，请分别创建 OAuth App。
 3. 生成客户端密钥，将 **Client ID** 和 **Client Secret** 填入 OwlAuth 并保存。GitHub 默认请求 `read:user` 和 `user:email`。
+
+## 飞书 / Lark {#feishu-lark}
+
+1. 在**身份提供商**中选择**飞书 / Lark**，然后选择应用所在平台：**飞书**（`open.feishu.cn`）或 **Lark**（`open.larksuite.com`）。在[飞书开放平台](https://open.feishu.cn/app)或 [Lark 开发者后台](https://open.larksuite.com/app)创建或选择应用。
+2. 复制页面显示的回调 URI，在**安全设置 → 重定向 URL** 中原样添加。从**凭证与基础信息**复制 **App ID** 和 **App Secret**，填入 OwlAuth。基础登录无需填写**权限范围**；如需填写，只添加上游应用已开通的权限。
+3. 若只允许一家公司登录，在**高级设置**中填写其租户标识。登录时，上游用户信息必须返回完全一致的租户标识。留空时，允许上游应用已授权的任意租户中的用户登录。
+4. 在飞书或 Lark 后台发布或启用应用，并确认应用对目标用户可用。在 OwlAuth 中保存并关联应用，再实际登录一次。出站测试检查端点是否符合出站策略，并不验证应用凭据或回调登记。
+
+OwlAuth 使用应用内的 `open_id` 识别用户，不将飞书或 Lark 的邮箱地址视为已验证邮箱。创建此提供商前，请升级 Control CLI，以便读取项目的提供商列表。在关联此提供商前，请升级 Runtime SDK：此功能发布前的 SDK 会拒绝应用提供商列表中的 `feishu` 类型。升级 Rust SDK 时，请在对 `ProviderKind` 的穷尽匹配中添加 `ProviderKind::Feishu`。
 
 ## 自定义 OIDC {#custom-oidc}
 
@@ -37,6 +46,8 @@ OwlAuth 使用签发方和主体标识上游账号，不以邮箱识别账号。
 | --- | --- |
 | Google | `https://accounts.google.com`、`https://oauth2.googleapis.com`、`https://www.googleapis.com`、`https://openidconnect.googleapis.com`（UserInfo） |
 | GitHub | `https://github.com`、`https://api.github.com` |
+| 飞书 | `https://accounts.feishu.cn`、`https://open.feishu.cn` |
+| Lark | `https://accounts.larksuite.com`、`https://open.larksuite.com` |
 | 自定义 OIDC | 签发方，以及发现文档中授权、令牌、JWKS 和可选 UserInfo 端点的来源 |
 
 连接内部提供商时，请添加对应的私网 CIDR；如使用内部 CA，请通过 `OWLAUTH_EGRESS_CA_FILE` 指定 PEM CA 证书包。浏览器也须信任提供商的 HTTPS 证书。

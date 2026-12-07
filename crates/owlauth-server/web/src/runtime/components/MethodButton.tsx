@@ -2,6 +2,7 @@ import { ChevronRight, LoaderCircle } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 
 import { ProviderIcon } from "../../shared/brand/ProviderIcon";
+import type { ProviderIconProps } from "../../shared/brand/ProviderIcon";
 
 export function MethodButton({
   provider,
@@ -11,7 +12,7 @@ export function MethodButton({
   onClick,
   ref,
 }: {
-  readonly provider: "google" | "github" | "oidc" | "email";
+  readonly provider: ProviderIconProps["provider"];
   readonly children: ReactNode;
   readonly busy?: boolean;
   readonly disabled?: boolean;

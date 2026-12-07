@@ -118,6 +118,7 @@ pub(crate) struct Provider {
     #[sqlx(flatten)]
     pub method: Method,
     pub client_id: String,
+    pub expected_tenant_key: Option<String>,
     pub scopes: Vec<String>,
     pkce_metadata_policy: String,
     token_endpoint_auth_method: String,

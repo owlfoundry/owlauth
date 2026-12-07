@@ -513,6 +513,20 @@ test("renders Google and blocks incompatible login methods during and after an e
   expect(screen.getByRole("button", { name: /Send sign-in link/u })).toBeDisabled();
 });
 
+test("shows and starts the Lark branded provider", async () => {
+  json({ url: "https://accounts.larksuite.com/open-apis/authen/v1/authorize" });
+  showLogin({ providers: [{ key: "lark", kind: "feishu", brand: "lark", display_name: "Lark" }] });
+  const lark = screen.getByRole("button", { name: "Continue with Lark" });
+  expect(lark.querySelector("svg[aria-hidden=true] path[fill='#3370FF']")).toBeInTheDocument();
+  fireEvent.click(lark);
+  await waitFor(() => {
+    expect(replace).toHaveBeenCalledExactlyOnceWith(
+      new URL("https://accounts.larksuite.com/open-apis/authen/v1/authorize"),
+    );
+  });
+  await request(0, `${interactionRoot}/provider`, { csrf: project.csrf, provider_key: "lark" });
+});
+
 test("the selected Provider continues once under StrictMode and never shows alternate methods", async () => {
   json({ url: "https://provider.example/authorize" });
   render(

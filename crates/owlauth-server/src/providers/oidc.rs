@@ -10,7 +10,7 @@ use owlauth_types::control::{
     ProviderPreflightReason as Reason, ProviderPreflightResult, ProviderPreflightStage as Stage,
     TokenEndpointAuthMethod,
 };
-use reqwest::{Method, RequestBuilder, header};
+use reqwest::{Method, RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use subtle::ConstantTimeEq;
@@ -22,7 +22,7 @@ use super::{
     Clock, OidcOptions, UpstreamAuthRequest, UpstreamIdentity, UpstreamProof,
     UpstreamProviderClient,
     egress::{EgressGuard, EgressPolicy},
-    github,
+    feishu, github,
 };
 use crate::{
     error::{AppError, ErrorKind},
@@ -309,6 +309,7 @@ impl UpstreamRouter {
         let provider = match kind {
             ProviderKind::Oidc => "oidc",
             ProviderKind::Github => "github",
+            ProviderKind::Feishu => "feishu",
         };
         let outcome = match result.as_ref().err().map(AppError::kind) {
             None => "success",
@@ -619,13 +620,28 @@ fn schedule_refresh(cache: &mut IssuerCache) -> bool {
     true
 }
 
-fn valid_bearer(token: &str, token_type: Option<&str>) -> bool {
+pub(super) fn valid_bearer(token: &str, token_type: Option<&str>) -> bool {
     !token.is_empty()
         && token.len() <= 8192
         && token_type.is_some_and(|value| value.eq_ignore_ascii_case("bearer"))
         && token
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-._~+/=".contains(&byte))
+}
+
+fn apply_fixed_preflight(
+    result: &mut ProviderPreflightResult,
+    check: Result<(), AppError>,
+) -> Result<(), AppError> {
+    match check {
+        Ok(()) => result.allowed = true,
+        Err(error) => result.diagnostics.push(diagnostic(
+            Stage::Configuration,
+            Reason::InvalidConfiguration,
+            error,
+        )?),
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -644,15 +660,13 @@ impl UpstreamProviderClient for UpstreamRouter {
                 oidc: None,
                 diagnostics: Vec::new(),
             };
-            if kind == ProviderKind::Github {
-                match github::preflight(&self.guard, issuer, policy).await {
-                    Ok(()) => result.allowed = true,
-                    Err(error) => result.diagnostics.push(diagnostic(
-                        Stage::Configuration,
-                        Reason::InvalidConfiguration,
-                        error,
-                    )?),
-                }
+            let fixed = match kind {
+                ProviderKind::Github => Some(github::preflight(&self.guard, issuer, policy).await),
+                ProviderKind::Feishu => Some(feishu::preflight(&self.guard, issuer, policy).await),
+                ProviderKind::Oidc => None,
+            };
+            if let Some(check) = fixed {
+                apply_fixed_preflight(&mut result, check)?;
                 return Ok(result);
             }
             let entry = self.entry(issuer, policy).await?;
@@ -745,8 +759,14 @@ impl UpstreamProviderClient for UpstreamRouter {
         policy: &EgressPolicy,
     ) -> Result<Url, AppError> {
         self.observe(request.kind, "authorize", async {
-            if request.kind == ProviderKind::Github {
-                return github::authorization_url(&self.guard, request, policy).await;
+            match request.kind {
+                ProviderKind::Github => {
+                    return github::authorization_url(&self.guard, request, policy).await;
+                }
+                ProviderKind::Feishu => {
+                    return feishu::authorization_url(&self.guard, request, policy).await;
+                }
+                ProviderKind::Oidc => (),
             }
             let nonce = request
                 .nonce
@@ -780,6 +800,7 @@ impl UpstreamProviderClient for UpstreamRouter {
             match request.kind {
                 ProviderKind::Oidc => self.verify_oidc(request, policy).await,
                 ProviderKind::Github => github::verify(&self.guard, request, policy).await,
+                ProviderKind::Feishu => feishu::verify(&self.guard, request, policy).await,
             }
         })
         .await
@@ -1073,6 +1094,13 @@ pub(super) const fn proof_error(label: &'static str) -> AppError {
 }
 
 pub(super) async fn read_json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, AppError> {
+    read_json_status(request, |status| status.is_success()).await
+}
+
+pub(super) async fn read_json_status<T: DeserializeOwned>(
+    request: RequestBuilder,
+    accepted: impl FnOnce(StatusCode) -> bool,
+) -> Result<T, AppError> {
     let unavailable = || AppError::new(ErrorKind::Unavailable, "upstream HTTP request failed");
     let mut response = request
         .header(header::ACCEPT_ENCODING, "identity")
@@ -1082,7 +1110,7 @@ pub(super) async fn read_json<T: DeserializeOwned>(request: RequestBuilder) -> R
     if response.status().is_client_error() {
         return Err(proof_error("upstream rejected request"));
     }
-    if !response.status().is_success()
+    if !accepted(response.status())
         || response
             .content_length()
             .is_some_and(|size| size > BODY_LIMIT as u64)
@@ -1408,6 +1436,7 @@ mod tests {
             options: OidcOptions::default(),
             issuer: issuer.clone(),
             client_id: "client".into(),
+            expected_tenant_key: None,
             client_secret: Zeroizing::new("upstream-secret".into()),
             callback_uri: Url::parse("https://runtime.example/callback").unwrap(),
             required_scopes: vec!["openid".into(), "profile".into(), "email".into()],
@@ -1629,6 +1658,7 @@ mod tests {
             options,
             issuer: issuer.clone(),
             client_id: SPECIAL_ID.into(),
+            expected_tenant_key: None,
             client_secret: Zeroizing::new(SPECIAL_SECRET.into()),
             callback_uri: Url::parse("https://runtime.example/callback").unwrap(),
             required_scopes: vec!["openid".into(), "profile".into(), "email".into()],

@@ -53,6 +53,24 @@ export const copy = {
   configureProvider: "1. Configure {provider}",
   chooseProvider: "Adicionar um provedor de login",
   customOidc: "OIDC personalizado",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "Permita que os usuários entrem com uma conta do Feishu ou do Lark.",
+  feishuRegion: "Plataforma",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "Crie um aplicativo na Feishu Open Platform ou no Lark Developer Console e confira se ele está disponível para seus usuários.",
+  feishuCallback:
+    "Adicione esta URI exatamente como aparece em Security Settings → Redirect URLs (Configurações de segurança → URLs de redirecionamento).",
+  enterFeishuCredentials:
+    "Copie o App ID e o App Secret de Credentials & Basic Info (Credenciais e informações básicas) e salve.",
+  feishuAppId: "ID do aplicativo",
+  feishuAppSecret: "Segredo do aplicativo",
+  feishuScopesHelp:
+    "Deixe em branco para o acesso básico. Adicione apenas escopos já concedidos ao aplicativo externo (um por linha ou separados por espaços).",
+  expectedTenantKey: "Chave do locatário permitido",
+  expectedTenantKeyHelp:
+    "Opcional. Aceite apenas usuários deste locatário. Deixe em branco para aceitar qualquer locatário autorizado pelo aplicativo externo.",
+  feishuAnyTenant: "Qualquer locatário autorizado",
   googleCatalog: "Permita que os usuários entrem com uma conta do Google.",
   githubCatalog: "Permita que os usuários entrem com uma conta do GitHub.",
   oidcCatalog: "Conecte um serviço OpenID Connect existente.",
@@ -507,7 +525,7 @@ export const copy = {
   filterProjects: "Filtrar projetos...",
   showInactive: "Mostrar inativos",
   projectCreated: "Projeto criado",
-  providersHelp: "Gerencie provedores de autenticação OpenID Connect e GitHub.",
+  providersHelp: "Gerencie os provedores que seus aplicativos podem usar para o login.",
   createProviderAction: "Criar provedor",
   configuredProviders: "Provedores configurados",
   callbackUri: "URI de retorno",

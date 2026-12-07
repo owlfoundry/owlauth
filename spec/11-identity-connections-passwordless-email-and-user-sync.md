@@ -2,7 +2,7 @@
 
 ## Provider and email proof
 
-Provider registrations belong to a Project and may be assigned to individual Applications. The supported kinds are OIDC and GitHub. Register the Control-returned callback URI upstream. GitHub uses the provider account identifier. A provider login resolves identity by Project plus upstream issuer and subject; a matching email never links accounts. Fresh proof can update profile data. OwlAuth does not persist upstream access or refresh tokens.
+Provider registrations belong to a Project and may be assigned to individual Applications. The supported kinds are OIDC, GitHub, and Feishu (including Lark). Register the Control-returned callback URI upstream. GitHub uses the provider account identifier. A provider login resolves identity by Project plus upstream issuer and subject; a matching email never links accounts. Fresh proof can update profile data. OwlAuth does not persist upstream access or refresh tokens.
 
 ### Upstream OIDC
 
@@ -17,6 +17,12 @@ Passwordless email requires an enabled Project policy with OTP and/or magic link
 An email challenge binds the target interaction or mutation slot, method, expiry, and delivery configuration. Record a protected mail job with the challenge in the same transaction. The worker checks the live Project, SMTP ownership and configuration revision before sending. Mail retries are limited to five attempts and bounded by the challenge lifetime. OTP verification consumes a valid current challenge under attempt and expiry limits. Opening a magic link presents an explicit confirmation; a GET alone does not prove identity. Login can transfer to another browser: confirmation requires the challenge-specific transfer cookie, CSRF value, and the proof from the link fragment. Identity mutation confirmation stays bound to the original intent browser cookie and CSRF value. A login transfer cookie does not authorize an identity mutation. Recheck ownership and policy when saving proof; never place raw codes or links in logs.
 
 Mail copy resolves the first supported locale from the challenge `lang`, login interaction `ui_locale` if present, Project default, then `en`. Store the resolved locale and encrypted UTF-8 subject and body when creating the challenge. A magic link carries `?lang` before its secret fragment; bootstrap also uses the stored locale when an email gateway removes the query. The fragment is consumed only by explicit browser confirmation.
+
+### Feishu and Lark
+
+- The `feishu` provider kind accepts `https://open.feishu.cn` or `https://open.larksuite.com`. The issuer selects the region, fixed endpoints, and public brand (`feishu` or `lark`). Preflight checks outbound policy for those endpoints; it does not exchange credentials.
+- Send S256 and state. Exchange the code once as a confidential client using the original redirect and PKCE verifier: Feishu uses `accounts.feishu.cn/oauth/v3/token`; Lark uses `open.larksuite.com/open-apis/authen/v2/oauth/token`. A successful exchange yields a Bearer token for the region's `/open-apis/authen/v1/user_info`. That response must succeed and supply a non-empty `open_id`.
+- Identity issuer `urn:owlauth:feishu:<region>:<percent-encoded-app-id>` scopes the subject `open_id` to the upstream app. Email fields and `union_id` do not establish verified email or link accounts. If the operator sets `expected_tenant_key`, UserInfo must supply the exact key before the proof is accepted. Omit the field in a Control update to preserve it; send `null` to clear it. Basic sign-in requires no requested scopes. When scopes are configured, the token response must confirm that it granted them all.
 
 ## Explicit identity mutation
 

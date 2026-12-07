@@ -113,7 +113,7 @@ const shape = <T>(fields: { [K in keyof T]-?: Guard<T[K]> }): Guard<T> =>
 const configShape = shape<PublicApplicationConfig>({
   project_id: string, application_id: string, application_name: string,
   providers: list(shape<PublicProvider>({
-    key: string, display_name: string, kind: literal("github", "oidc"), brand: optionalNullableString,
+    key: string, display_name: string, kind: literal("github", "oidc", "feishu"), brand: optionalNullableString,
   })),
   email_proof_modes: list(literal("otp", "magic_link")),
 });

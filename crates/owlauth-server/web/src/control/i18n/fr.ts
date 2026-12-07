@@ -62,6 +62,24 @@ export const copy = {
   configureProvider: "1. Configurer {provider}",
   chooseProvider: "Ajouter un fournisseur d’authentification",
   customOidc: "OIDC personnalisé",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "Permettez aux utilisateurs de se connecter avec un compte Feishu ou Lark.",
+  feishuRegion: "Plateforme",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "Créez une application dans Feishu Open Platform ou Lark Developer Console et vérifiez que vos utilisateurs y ont accès.",
+  feishuCallback:
+    "Ajoutez cette URI telle quelle dans Security Settings → Redirect URLs (Paramètres de sécurité → URL de redirection).",
+  enterFeishuCredentials:
+    "Copiez l’App ID et l’App Secret depuis Credentials & Basic Info (Identifiants et informations de base), puis enregistrez.",
+  feishuAppId: "ID de l’application",
+  feishuAppSecret: "Secret de l’application",
+  feishuScopesHelp:
+    "Laissez ce champ vide pour la connexion de base. Ajoutez uniquement les autorisations déjà accordées à l’application externe (une par ligne ou séparées par des espaces).",
+  expectedTenantKey: "Clé du locataire autorisé",
+  expectedTenantKeyHelp:
+    "Facultatif. Seuls les utilisateurs de ce locataire sont acceptés. Laissez vide pour accepter tout locataire autorisé par l’application externe.",
+  feishuAnyTenant: "Tout locataire autorisé",
   googleCatalog: "Permettez aux utilisateurs de se connecter avec un compte Google.",
   githubCatalog: "Permettez aux utilisateurs de se connecter avec un compte GitHub.",
   oidcCatalog: "Connectez un service OpenID Connect existant.",
@@ -526,7 +544,7 @@ export const copy = {
   filterProjects: "Filtrer les projets…",
   showInactive: "Afficher les projets inactifs",
   projectCreated: "Projet créé",
-  providersHelp: "Gérez les fournisseurs d’authentification OpenID Connect et GitHub.",
+  providersHelp: "Gérez les fournisseurs que vos applications peuvent utiliser pour la connexion.",
   createProviderAction: "Créer un fournisseur",
   configuredProviders: "Fournisseurs configurés",
   callbackUri: "URI de rappel",

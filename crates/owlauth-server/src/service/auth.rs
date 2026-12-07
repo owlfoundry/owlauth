@@ -623,6 +623,7 @@ impl Runtime {
                     issuer: Url::parse(&provider.method.issuer).map_err(internal)?,
                     client_id: provider.client_id.clone(),
                     client_secret: self.provider_secret(project, provider).await?,
+                    expected_tenant_key: provider.expected_tenant_key.clone(),
                     callback_uri: self.callback_uri(public, &provider.method.provider_key)?,
                     required_scopes: provider.scopes.clone(),
                     code: Zeroizing::new(code.to_owned()),
@@ -1359,6 +1360,7 @@ pub(crate) fn provider_kind(value: &str) -> Result<control::ProviderKind, AppErr
     match value {
         "oidc" => Ok(control::ProviderKind::Oidc),
         "github" => Ok(control::ProviderKind::Github),
+        "feishu" => Ok(control::ProviderKind::Feishu),
         _ => Err(AppError::new(
             ErrorKind::Internal,
             "invalid stored provider kind",
@@ -1367,12 +1369,19 @@ pub(crate) fn provider_kind(value: &str) -> Result<control::ProviderKind, AppErr
 }
 
 pub(crate) fn provider_brand(kind: control::ProviderKind, issuer: &str) -> Option<String> {
-    (kind == control::ProviderKind::Oidc
-        && matches!(
-            issuer,
-            "https://accounts.google.com" | "https://accounts.google.com/"
-        ))
-    .then(|| "google".into())
+    match kind {
+        control::ProviderKind::Oidc
+            if matches!(
+                issuer,
+                "https://accounts.google.com" | "https://accounts.google.com/"
+            ) =>
+        {
+            Some("google".into())
+        }
+        control::ProviderKind::Feishu => crate::providers::feishu::Region::from_issuer(issuer)
+            .map(|region| region.brand().into()),
+        _ => None,
+    }
 }
 
 pub(crate) fn public_methods(methods: &[Method]) -> Result<Vec<PublicProvider>, AppError> {
@@ -1387,6 +1396,7 @@ pub(crate) fn public_methods(methods: &[Method]) -> Result<Vec<PublicProvider>, 
                 kind: match kind {
                     control::ProviderKind::Oidc => runtime::ProviderKind::Oidc,
                     control::ProviderKind::Github => runtime::ProviderKind::Github,
+                    control::ProviderKind::Feishu => runtime::ProviderKind::Feishu,
                 },
             })
         })

@@ -7,7 +7,11 @@ values!(ProjectStatus {
     Deleting
 });
 values!(ResourceStatus { Active, Disabled });
-values!(ProviderKind { Oidc, Github });
+values!(ProviderKind {
+    Oidc,
+    Github,
+    Feishu
+});
 values!(PkceMetadataPolicy {
     RequireS256Metadata,
     OperatorVerifiedS256
@@ -79,6 +83,7 @@ values!(UserStatus {
 values!(IdentityKind {
     Oidc,
     Github,
+    Feishu,
     Email
 });
 values!(SessionKind {
@@ -216,14 +221,30 @@ page!(SigningKeys, SigningKey);
 request!(RotateSigningKey { activation_delay_seconds: Option<u32> });
 response!(SigningKeyRotation { key: Option<SigningKey>, operation_id: Option<String> });
 
+#[expect(
+    clippy::option_option,
+    reason = "PATCH distinguishes omission from explicit null"
+)]
+fn present_tenant_key<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    <Option<String> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
 request!(CreateProvider {
     key: String, kind: ProviderKind, display_name: String, issuer: String,
     client_id: String, scopes: Vec<String>, #[schema(write_only)] client_secret: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_tenant_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
 });
 request!(UpdateProvider {
     display_name: String, scopes: Vec<String>, expected_revision: i64,
+    /// Omit to retain the configured tenant or send null to allow any tenant.
+    #[serde(default, deserialize_with = "present_tenant_key", skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    expected_tenant_key: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
 });
@@ -236,6 +257,8 @@ request!(ReplaceProviderSecret {
 request!(ProviderPreflight {
     kind: ProviderKind,
     issuer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_tenant_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
 });
@@ -266,6 +289,8 @@ response!(Provider {
     id: String, key: String, kind: ProviderKind, display_name: String, issuer: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] brand: Option<String>,
     client_id: String, scopes: Vec<String>, status: ResourceStatus, revision: i64, callback_uri: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_tenant_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
 });

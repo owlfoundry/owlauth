@@ -125,6 +125,7 @@ test("allows only reviewed DocsLink destinations in localized anchor hrefs", () 
   const zh = "https://owlauth-docs.owlfoundry.org/zh/guide/providers#google";
   const anchor = `<DocsAnchor href={chinese ? "${zh}" : "${en}"}>Docs</DocsAnchor>`;
   assert.deepEqual(checkSource(file, anchor), []);
+  assert.deepEqual(checkSource(file, anchor.replaceAll("#google", "#feishu-lark")), []);
   for (const source of [
     anchor.replace(zh, "https://other.example/guide/providers#google"),
     anchor.replace(zh, `${zh}?user=public`),

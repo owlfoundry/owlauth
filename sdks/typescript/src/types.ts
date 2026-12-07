@@ -11,7 +11,7 @@ export interface ClientConfig {
 export interface PublicProvider {
   key: string;
   display_name: string;
-  kind: "oidc" | "github";
+  kind: "oidc" | "github" | "feishu";
   brand?: string | null;
 }
 
