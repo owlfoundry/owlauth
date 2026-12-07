@@ -740,11 +740,17 @@ pub(super) mod tests {
             &self,
             kind: ProviderKind,
             issuer: &Url,
+            _: crate::providers::OidcOptions,
             _policy: &EgressPolicy,
-        ) -> Result<(), AppError> {
+        ) -> Result<owlauth_types::control::ProviderPreflightResult, AppError> {
             assert_eq!(kind, ProviderKind::Oidc);
             assert_eq!(issuer.as_str(), "https://issuer.example.com/");
-            Ok(())
+            Ok(owlauth_types::control::ProviderPreflightResult {
+                issuer: String::new(),
+                allowed: true,
+                oidc: None,
+                diagnostics: Vec::new(),
+            })
         }
         async fn authorization_url(
             &self,
@@ -1010,6 +1016,52 @@ pub(super) mod tests {
                 401
             );
         }
+    }
+
+    #[tokio::test]
+    async fn provider_oidc_options_are_project_scoped_revision_checked_and_optional_on_update() {
+        let Some(conf) = config(concat!(
+            "http::control::tests",
+            "::provider_oidc_options_are_project_scoped_revision_checked_and_optional_on_update"
+        )) else {
+            return;
+        };
+        let Some((_db, pool)) = postgres().await else {
+            return;
+        };
+        let (service, key, _) = service(conf, pool);
+        let app = router(service, key, false);
+        let project = control(
+            &app,
+            Method::POST,
+            "/v1/projects",
+            json!({"name":"Enterprise SSO"}),
+            201,
+        )
+        .await;
+        let root = format!("/v1/projects/{}/providers", project["id"].as_str().unwrap());
+        let body = json!({"key":"office","kind":"oidc","display_name":"Work","issuer":"https://issuer.example.com",
+            "client_id":"client","client_secret":"fixture-secret","scopes":["openid"],
+            "pkce_metadata_policy":"operator_verified_s256","token_endpoint_auth_method":"client_secret_basic"});
+        let created = control(&app, Method::POST, &root, body.clone(), 201).await;
+        assert_eq!(created["pkce_metadata_policy"], "operator_verified_s256");
+        assert_eq!(created["token_endpoint_auth_method"], "client_secret_basic");
+        let path = format!("{root}/{}", created["id"].as_str().unwrap());
+        let revised = control(&app, Method::PATCH, &path, json!({"display_name":"Renamed","scopes":["openid"],
+            "expected_revision":created["revision"],"token_endpoint_auth_method":"client_secret_post"}), 200).await;
+        assert_eq!(revised["pkce_metadata_policy"], "operator_verified_s256");
+        assert_eq!(revised["token_endpoint_auth_method"], "client_secret_post");
+        control(&app, Method::PATCH, &path, json!({"display_name":"Stale","scopes":["openid"],
+            "expected_revision":created["revision"],"pkce_metadata_policy":"require_s256_metadata"}), 409).await;
+        assert_eq!(
+            control(&app, Method::GET, &path, Value::Null, 200).await,
+            revised
+        );
+        let mut github = body;
+        github["key"] = json!("github");
+        github["kind"] = json!("github");
+        github["issuer"] = json!("https://github.com");
+        control(&app, Method::POST, &root, github, 400).await;
     }
 
     #[tokio::test]

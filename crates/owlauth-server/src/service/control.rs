@@ -12,11 +12,12 @@ use owlauth_key_provider::{
 use owlauth_types::control::{
     ApplicationConfigurationUpdate, CreateApplication, CreateIdentityMutationIntent, CreateProject,
     CreateProvider, CreateServerKey, CreateWebhookEndpoint, DrainMaintenance, EgressMode,
-    EmailAssignmentUpdate, EmailPolicyUpdate, LookupUserByEmail, MutationKind, ProjectPolicyUpdate,
-    ProviderEgressPolicy, ProviderEgressPolicyUpdate, ProviderKind, ProviderPreflight,
-    PruneMaintenance, ReplaceProviderSecret, RevisionRequest, RotateSigningKey,
+    EmailAssignmentUpdate, EmailPolicyUpdate, LookupUserByEmail, MutationKind, PkceMetadataPolicy,
+    ProjectPolicyUpdate, ProviderEgressPolicy, ProviderEgressPolicyUpdate, ProviderKind,
+    ProviderPreflight, PruneMaintenance, ReplaceProviderSecret, RevisionRequest, RotateSigningKey,
     RotateWebhookSecret, SmtpConfigUpdate, SmtpConfiguration, SmtpStatus, SmtpTlsMode,
-    TestSmtpConfiguration, UpdateApplication, UpdateProject, UpdateProvider, UpdateWebhookEndpoint,
+    TestSmtpConfiguration, TokenEndpointAuthMethod, UpdateApplication, UpdateProject,
+    UpdateProvider, UpdateWebhookEndpoint,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -36,7 +37,8 @@ use crate::{
     },
     error::{AppError, ErrorKind},
     providers::{
-        MailOutcome, MailTransport, SmtpTarget, UpstreamProviderClient, egress::EgressPolicy,
+        MailOutcome, MailTransport, OidcOptions, SmtpTarget, UpstreamProviderClient,
+        egress::EgressPolicy,
     },
 };
 
@@ -140,17 +142,17 @@ impl ControlService {
             let input: ProviderPreflight = call.input()?;
             let url = https_url(&input.issuer)?;
             let policy = egress(&mut *self.pool.acquire().await?, Some(project)).await?;
-            let allowed = match self.upstream.preflight(input.kind, &url, &policy).await {
-                Ok(()) => true,
-                Err(error) if matches!(error.kind(), ErrorKind::Invalid | ErrorKind::Forbidden) => {
-                    false
-                }
-                Err(error) => return Err(error),
-            };
-            return Ok((
-                call.status,
-                json!({"issuer": input.issuer, "allowed": allowed}),
-            ));
+            let options = oidc_options(
+                input.kind,
+                input.pkce_metadata_policy,
+                input.token_endpoint_auth_method,
+            )?;
+            let mut result = self
+                .upstream
+                .preflight(input.kind, &url, options, &policy)
+                .await?;
+            result.issuer = input.issuer;
+            return Ok((call.status, json!(result)));
         }
         if matches!(
             call.operation.as_str(),
@@ -556,6 +558,24 @@ fn param<'a>(call: &'a Call, name: &str) -> Result<&'a str, AppError> {
         .ok_or_else(|| invalid("Control identifier"))?;
     text(value, 128)?;
     Ok(value)
+}
+
+fn oidc_options(
+    kind: ProviderKind,
+    pkce: Option<PkceMetadataPolicy>,
+    token_auth: Option<TokenEndpointAuthMethod>,
+) -> Result<OidcOptions, AppError> {
+    let defaults = OidcOptions::default();
+    let options = OidcOptions {
+        pkce: pkce.unwrap_or(defaults.pkce),
+        token_auth: token_auth.unwrap_or(defaults.token_auth),
+    };
+    if kind != ProviderKind::Oidc && options != defaults {
+        return Err(invalid(
+            "OIDC options are unavailable for this provider kind",
+        ));
+    }
+    Ok(options)
 }
 
 fn https_url(input: &str) -> Result<Url, AppError> {
@@ -991,7 +1011,15 @@ impl ControlService {
                 {
                     return Err(invalid("provider key"));
                 }
-                https_url(&input.issuer)?;
+                let issuer = https_url(&input.issuer)?;
+                if input.kind == ProviderKind::Oidc && issuer.query().is_some() {
+                    return Err(invalid("invalid OIDC issuer"));
+                }
+                oidc_options(
+                    input.kind,
+                    input.pkce_metadata_policy,
+                    input.token_endpoint_auth_method,
+                )?;
                 text(&input.client_id, 512)?;
                 strings(&input.scopes, 32, 128)?;
                 input.display_name = label(&input.display_name)?;
@@ -1144,8 +1172,13 @@ impl ControlService {
                 } else {
                     "github"
                 };
-                let mut value = db::change(conn, db::PROVIDER, "INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id,scopes,secret_envelope,secret_provider_id,secret_format_version)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *", args![p,id,input.key,kind,input.display_name,input.issuer,input.client_id,input.scopes,secret.bytes,secret.provider.as_str(),i32::from(secret.format.get())]).await?;
+                let options = oidc_options(
+                    input.kind,
+                    input.pkce_metadata_policy,
+                    input.token_endpoint_auth_method,
+                )?;
+                let mut value = db::change(conn, db::PROVIDER, "INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id,scopes,secret_envelope,secret_provider_id,secret_format_version,pkce_metadata_policy,token_endpoint_auth_method)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *", args![p,id,input.key,kind,input.display_name,input.issuer,input.client_id,input.scopes,secret.bytes,secret.provider.as_str(),i32::from(secret.format.get()),OidcOptions::pkce_name(options.pkce),OidcOptions::auth_name(options.token_auth)]).await?;
                 self.provider_uri(&mut value, &project_public_id(conn, p).await?)?;
                 Ok(value)
             }
@@ -1343,8 +1376,16 @@ impl ControlService {
             "updateProvider" => {
                 let i: UpdateProvider = call.input()?;
                 strings(&i.scopes, 32, 128)?;
-                db::change(c, db::PROVIDER, "UPDATE provider_configurations SET display_name=$4,scopes=$5,security_revision=security_revision+1,updated_at=now()
-                    WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,d,revision(i.expected_revision)?,label(&i.display_name)?,i.scopes]).await?
+                let expected = revision(i.expected_revision)?;
+                if i.pkce_metadata_policy.is_some() || i.token_endpoint_auth_method.is_some() {
+                    let provider = get_project_resource(c, p, d, db::PROVIDER).await?;
+                    let kind = provider["kind"].as_str().ok_or_else(|| internal("provider kind"))?;
+                    oidc_options(super::auth::provider_kind(kind)?, i.pkce_metadata_policy, i.token_endpoint_auth_method)?;
+                }
+                db::change(c, db::PROVIDER, "UPDATE provider_configurations SET display_name=$4,scopes=$5,
+                    pkce_metadata_policy=COALESCE($6,pkce_metadata_policy),token_endpoint_auth_method=COALESCE($7,token_endpoint_auth_method),
+                    security_revision=security_revision+1,updated_at=now()
+                    WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,d,expected,label(&i.display_name)?,i.scopes,i.pkce_metadata_policy.map(OidcOptions::pkce_name),i.token_endpoint_auth_method.map(OidcOptions::auth_name)]).await?
             }
             "deleteProvider" => return required_change(db::execute(c,"DELETE FROM provider_configurations WHERE project_id=$1 AND id=$2 AND security_revision=$3",args![p,d,call.revision()?]).await?),
             "assignProvider" | "unassignProvider" => {

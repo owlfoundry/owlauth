@@ -108,49 +108,165 @@ async fn clean_migration_has_strict_history_and_indexed_foreign_keys() {
     );
     println!("PostgreSQL 17 verified {foreign_keys} foreign keys and {triggers} business triggers");
 
+    assert_rejects_invalid_history(&options, &pool).await;
+}
+
+async fn assert_rejects_invalid_history(options: &PgConnectOptions, pool: &sqlx::PgPool) {
     // Strict Verify rejects unknown, dirty, missing and checksum-mismatched histories.
-    sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (20260806000000, 'v0', true, '\\x00', 0)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (20260806000000, 'v0', true, '\\x00', 0)").execute(pool).await.unwrap();
     assert!(
-        migrate(&options, limits(), MigrationMode::Verify)
+        migrate(options, limits(), MigrationMode::Verify)
             .await
             .is_err()
     );
     assert!(
-        migrate(&options, limits(), MigrationMode::Auto)
+        migrate(options, limits(), MigrationMode::Auto)
             .await
             .is_err()
     );
     sqlx::query("DELETE FROM _sqlx_migrations WHERE version <> 1")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE _sqlx_migrations SET success = false")
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
     assert!(
-        migrate(&options, limits(), MigrationMode::Verify)
+        migrate(options, limits(), MigrationMode::Verify)
+            .await
+            .is_err(),
+        "missing second migration"
+    );
+    // Rebuild the expected history before checking dirty and checksum-only failures.
+    // The second schema migration itself remains installed; only its test history row was removed.
+    let migrations = sqlx::migrate!("./migrations");
+    let second = migrations
+        .iter()
+        .find(|migration| migration.version == 2)
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version,description,success,checksum,execution_time)
+        VALUES ($1,$2,true,$3,0)",
+    )
+    .bind(second.version)
+    .bind(second.description.as_ref())
+    .bind(second.checksum.as_ref())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE _sqlx_migrations SET success=false WHERE version=1")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        migrate(options, limits(), MigrationMode::Verify)
             .await
             .is_err()
     );
-    sqlx::query("UPDATE _sqlx_migrations SET success = true, checksum = '\\x00'")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE _sqlx_migrations SET success=true, checksum=decode('00','hex') WHERE version=1",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     assert!(
-        migrate(&options, limits(), MigrationMode::Verify)
+        migrate(options, limits(), MigrationMode::Verify)
             .await
             .is_err()
     );
     sqlx::query("DELETE FROM _sqlx_migrations")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        migrate(options, limits(), MigrationMode::Verify)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn upgrades_deployed_v1_provider_options_with_defaults_and_preserves_history() {
+    let Some((_container, options)) = postgres().await else {
+        return;
+    };
+    let pool = connect_pool(&options, 2, limits(), "oidc-upgrade")
+        .await
+        .unwrap();
+    let compiled = sqlx::migrate!("./migrations");
+    let baseline = sqlx::migrate::Migrator::with_migrations(
+        compiled
+            .iter()
+            .filter(|migration| migration.version == 1)
+            .cloned()
+            .collect(),
+    );
+    baseline.run(&pool).await.unwrap();
+    let project = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO projects (id,public_id,name) VALUES ($1,'prj_upgrade','upgrade')")
+        .bind(project)
         .execute(&pool)
         .await
         .unwrap();
+    for (kind, issuer) in [
+        ("oidc", "https://issuer.example"),
+        ("github", "https://github.com"),
+    ] {
+        sqlx::query(
+            "INSERT INTO provider_configurations
+            (project_id,id,provider_key,kind,display_name,issuer,client_id,security_revision)
+            VALUES ($1,$2,$3,$3,$3,$4,'client',8)",
+        )
+        .bind(project)
+        .bind(uuid::Uuid::new_v4())
+        .bind(kind)
+        .bind(issuer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
     assert!(
         migrate(&options, limits(), MigrationMode::Verify)
             .await
             .is_err()
     );
+    migrate(&options, limits(), MigrationMode::Auto)
+        .await
+        .unwrap();
+    migrate(&options, limits(), MigrationMode::Verify)
+        .await
+        .unwrap();
+    let rows: Vec<(String, String, String, i64)> = sqlx::query_as("SELECT kind,pkce_metadata_policy,
+        token_endpoint_auth_method,security_revision FROM provider_configurations WHERE project_id=$1 ORDER BY kind")
+        .bind(project).fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        rows,
+        ["github", "oidc"].map(|kind| (
+            kind.to_owned(),
+            "require_s256_metadata".to_owned(),
+            "auto".to_owned(),
+            8
+        ))
+    );
+    let github = sqlx::query(
+        "UPDATE provider_configurations SET token_endpoint_auth_method='client_secret_basic'
+        WHERE project_id=$1 AND kind='github'",
+    )
+    .bind(project)
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        github.as_database_error().unwrap().constraint(),
+        Some("provider_configurations_oidc_options_check")
+    );
+    let n = sqlx::query(
+        "UPDATE provider_configurations SET token_endpoint_auth_method='client_secret_post',
+        pkce_metadata_policy='operator_verified_s256' WHERE project_id=$1 AND kind='oidc'",
+    )
+    .bind(project)
+    .execute(&pool)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(n, 1);
 }
 
 #[tokio::test]

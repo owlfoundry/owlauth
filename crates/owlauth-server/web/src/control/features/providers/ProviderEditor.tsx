@@ -1,16 +1,16 @@
 import { useControlT } from "../../i18n";
 import { formText } from "../../components/formText";
 import { useRef, useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 
 import {
   Button,
   Field,
-  InlineAlert,
   Input,
   ModalDialog,
   PasswordInput,
   CopyValue,
+  Select,
   SideSheet,
   Textarea,
 } from "../../../shared/ui";
@@ -23,6 +23,7 @@ import { CommandError, useCommand } from "../../components/Command";
 
 import { providerCallback } from "../../api/auth-urls";
 import { DocsLink } from "../../components/DocsLink";
+import { ProviderDiagnostics } from "./ProviderDiagnostics";
 
 export type Preset = "google" | "github" | "oidc";
 
@@ -40,6 +41,16 @@ interface Values {
   readonly key: string;
   readonly clientId: string;
   readonly scopes: string;
+  readonly pkceMetadataPolicy: Schema<"PkceMetadataPolicy">;
+  readonly tokenEndpointAuthMethod: Schema<"TokenEndpointAuthMethod">;
+}
+
+function oidcOptions(kind: Provider["kind"], values: Values) {
+  if (kind !== "oidc") return {};
+  return {
+    pkce_metadata_policy: values.pkceMetadataPolicy,
+    token_endpoint_auth_method: values.tokenEndpointAuthMethod,
+  };
 }
 
 const providerDefaults = {
@@ -85,6 +96,8 @@ export function ProviderEditor({
       key: provider?.key ?? defaults.key,
       clientId: provider?.client_id ?? "",
       scopes: provider?.scopes.join("\n") ?? defaults.scopes,
+      pkceMetadataPolicy: provider?.pkce_metadata_policy ?? "require_s256_metadata",
+      tokenEndpointAuthMethod: provider?.token_endpoint_auth_method ?? "auto",
     },
   });
   const key = useWatch({ control, name: "key" });
@@ -108,13 +121,14 @@ export function ProviderEditor({
     }
   };
   const check = () => {
-    const issuer = getValues("issuer").trim();
+    const values = getValues();
+    const issuer = values.issuer.trim();
     setPreflightResult(null);
     void preflight.run(async () => {
       const result = await read(
         api.POST(`${providersPath}/preflight`, {
           params: projectParams(projectId),
-          body: { issuer, kind },
+          body: { issuer, kind, ...oidcOptions(kind, values) },
         }),
       );
       setPreflightResult(result);
@@ -145,14 +159,60 @@ export function ProviderEditor({
         </Button>
       </div>
       <p className="text-sm text-owl-muted">{t("preflightHelp")}</p>
-      {preflightResult !== null && (
-        <InlineAlert tone={preflightResult.allowed ? "success" : "warning"}>
-          {t(preflightResult.allowed ? "preflightPassed" : "preflightFailed")}{" "}
-          <code>{preflightResult.issuer}</code>
-        </InlineAlert>
-      )}
+      {preflightResult !== null && <ProviderDiagnostics result={preflightResult} />}
       <CommandError error={preflight.error} />
     </div>
+  );
+  const oidcFields = kind === "oidc" && (
+    <>
+      <Field label={t("oidcPkcePolicy")} description={t("oidcPkceHelp")}>
+        {(props) => (
+          <Controller
+            name="pkceMetadataPolicy"
+            control={control}
+            render={({ field }) => (
+              <Select
+                {...props}
+                value={field.value}
+                disabled={preflight.busy}
+                options={[
+                  { value: "require_s256_metadata", label: t("oidcRequireS256") },
+                  { value: "operator_verified_s256", label: t("oidcOperatorVerifiedS256") },
+                ]}
+                onValueChange={(value) => {
+                  field.onChange(value);
+                  setPreflightResult(null);
+                }}
+              />
+            )}
+          />
+        )}
+      </Field>
+      <Field label={t("oidcTokenAuth")} description={t("oidcTokenAuthHelp")}>
+        {(props) => (
+          <Controller
+            name="tokenEndpointAuthMethod"
+            control={control}
+            render={({ field }) => (
+              <Select
+                {...props}
+                value={field.value}
+                disabled={preflight.busy}
+                options={[
+                  { value: "auto", label: t("oidcTokenAuthAuto") },
+                  { value: "client_secret_basic", label: "client_secret_basic" },
+                  { value: "client_secret_post", label: "client_secret_post" },
+                ]}
+                onValueChange={(value) => {
+                  field.onChange(value);
+                  setPreflightResult(null);
+                }}
+              />
+            )}
+          />
+        )}
+      </Field>
+    </>
   );
   return (
     <SideSheet
@@ -176,7 +236,12 @@ export function ProviderEditor({
                 await write(
                   api.PATCH(providerPath, {
                     params: { path: { project_id: projectId, provider_id: provider.id } },
-                    body: { display_name, scopes, expected_revision: provider.revision },
+                    body: {
+                      display_name,
+                      scopes,
+                      expected_revision: provider.revision,
+                      ...oidcOptions(kind, values),
+                    },
                   }),
                 );
                 await queries.invalidateQueries({ queryKey: keys.project(projectId) });
@@ -194,6 +259,7 @@ export function ProviderEditor({
                       key: values.key,
                       client_id: values.clientId.trim(),
                       client_secret: clientSecret,
+                      ...oidcOptions(kind, values),
                     },
                   }),
                 );
@@ -277,11 +343,22 @@ export function ProviderEditor({
               {displayName}
               {keyField}
               {scopes}
+              {oidcFields}
               {checkPanel}
             </div>
           </details>
         ) : (
-          scopes
+          <>
+            {scopes}
+            {kind === "oidc" && (
+              <details className="rounded-md border border-owl-border p-3">
+                <summary className="cursor-pointer text-sm font-medium">
+                  {t("advancedSettings")}
+                </summary>
+                <div className="mt-3 grid gap-3">{oidcFields}</div>
+              </details>
+            )}
+          </>
         )}
         <CommandError error={command.error} />
         <div className="flex justify-end gap-2">

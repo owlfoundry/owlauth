@@ -145,6 +145,7 @@ pub(super) async fn verify(
         avatar_url: avatar(user.avatar_url),
         locale: None,
         verified_email,
+        preserve_missing_profile: false,
     })
 }
 

@@ -238,8 +238,12 @@ fn sample(schema: &Value, api: &Value) -> Value {
     if let Some(first) = schema["enum"].get(0) {
         return first.clone();
     }
-    if let Some(first) = schema["oneOf"].get(0) {
-        return sample(first, api);
+    // Nullable references use `oneOf` with `null` first in the Control contract.
+    if let Some(branch) = schema["oneOf"]
+        .as_array()
+        .and_then(|choices| choices.iter().find(|choice| choice["type"] != "null"))
+    {
+        return sample(branch, api);
     }
     let kind = schema["type"].as_str().or_else(|| {
         schema["type"]

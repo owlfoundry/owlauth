@@ -16,9 +16,12 @@ In **Control Console → Project → Identity Providers**, choose Google, GitHub
 
 ## Custom OIDC {#custom-oidc}
 
-1. Register a confidential Web client at your OpenID Connect provider for authorization code flow with PKCE (`S256`). The provider must support RS256 ID tokens and either `client_secret_post` or `client_secret_basic` for token exchange.
-2. Add the exact Callback URI to the client's registered redirect URIs. In OwlAuth, provide the discovery issuer (not the authorization endpoint), client ID, client secret, and scopes. Include `openid`; add `email` and `profile` if needed and supported.
-3. Use **Test discovery and outbound access** to check metadata and network policy before saving. This test does not verify credentials, the registered callback, or sign-in.
+1. Register a confidential web client for the authorization-code flow with `S256` PKCE. OwlAuth supports `RS256/384/512`, `PS256/384/512`, `ES256/384`, and `EdDSA` (Ed25519) ID tokens. Register the callback URI exactly as shown.
+2. Enter the issuer URL from discovery, the client ID, the client secret, and the scopes. Include `openid` and add `profile` or `email` as needed. For Microsoft Entra ID, use the concrete tenant-ID v2 issuer, not `common` or `organizations`.
+3. Under **Advanced settings**, select the client authentication method registered upstream if it requires one explicitly. **Automatic** prefers `client_secret_post` if advertised and uses `client_secret_basic` if it is the only supported method or the provider omits the list.
+4. Run **Test discovery and outbound access**. Review the discovered endpoints, signing algorithms, and policy messages. This check does not test credentials, the registered callback, or whether the provider enforces PKCE. If the provider omits PKCE metadata, confirm that a fresh authorization code fails to exchange with a missing or wrong verifier before enabling **Allow omitted metadata; I verified S256**. A provider that advertises methods without `S256` remains incompatible.
+
+For missing profile attributes, OwlAuth can use a provider's JSON UserInfo endpoint when the corresponding scopes are requested and the token exchange yields a Bearer access token. JWT UserInfo is unsupported. The ID token remains the identity proof; an unavailable UserInfo endpoint does not prevent login.
 
 ## Connect to an application
 
@@ -32,8 +35,10 @@ If the Project uses an outbound origin allowlist, add every origin required by e
 
 | Provider | Required HTTPS origins |
 | --- | --- |
-| Google | `https://accounts.google.com`, `https://oauth2.googleapis.com`, `https://www.googleapis.com` |
+| Google | `https://accounts.google.com`, `https://oauth2.googleapis.com`, `https://www.googleapis.com`, `https://openidconnect.googleapis.com` (UserInfo) |
 | GitHub | `https://github.com`, `https://api.github.com` |
-| Custom OIDC | The issuer and the discovered authorization, token, and JWKS origins |
+| Custom OIDC | The issuer and the discovered authorization, token, JWKS, and optional UserInfo origins |
+
+For internal providers, add the private endpoint CIDRs and set `OWLAUTH_EGRESS_CA_FILE` to the PEM CA bundle if needed. The browser must also trust the provider’s HTTPS certificate.
 
 See [Hosted Auth UI and Control Console](web-surfaces.md) and [Runtime SDKs](sdks.md).

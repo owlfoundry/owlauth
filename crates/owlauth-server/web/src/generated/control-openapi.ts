@@ -1124,7 +1124,9 @@ export interface components {
             issuer: string;
             key: string;
             kind: components["schemas"]["ProviderKind"];
+            pkce_metadata_policy?: null | components["schemas"]["PkceMetadataPolicy"];
             scopes: string[];
+            token_endpoint_auth_method?: null | components["schemas"]["TokenEndpointAuthMethod"];
         };
         CreateServerKey: {
             name: string;
@@ -1231,6 +1233,16 @@ export interface components {
         MutationKind: "link" | "unlink" | "merge";
         /** @enum {string} */
         MutationStatus: "pending" | "confirmed" | "cancelled";
+        OidcPreflightMetadata: {
+            endpoints: components["schemas"]["ProviderEndpoint"][];
+            has_userinfo: boolean;
+            issuer: string;
+            pkce_metadata: components["schemas"]["ProviderPkceMetadata"];
+            signing_algorithms: string[];
+            token_auth_methods: components["schemas"]["TokenEndpointAuthMethod"][];
+        };
+        /** @enum {string} */
+        PkceMetadataPolicy: "require_s256_metadata" | "operator_verified_s256";
         ProblemDetails: {
             code: string;
             detail: string;
@@ -1299,10 +1311,12 @@ export interface components {
             issuer: string;
             key: string;
             kind: components["schemas"]["ProviderKind"];
+            pkce_metadata_policy?: null | components["schemas"]["PkceMetadataPolicy"];
             /** Format: int64 */
             revision: number;
             scopes: string[];
             status: components["schemas"]["ResourceStatus"];
+            token_endpoint_auth_method?: null | components["schemas"]["TokenEndpointAuthMethod"];
         };
         ProviderApplicationAssignments: {
             items: components["schemas"]["ProviderAssignment"][];
@@ -1329,16 +1343,37 @@ export interface components {
             expected_revision: number;
             mode: components["schemas"]["EgressMode"];
         };
+        ProviderEndpoint: {
+            kind: components["schemas"]["ProviderEndpointKind"];
+            origin: string;
+            url: string;
+        };
+        /** @enum {string} */
+        ProviderEndpointKind: "authorization" | "token" | "jwks" | "userinfo";
         /** @enum {string} */
         ProviderKind: "oidc" | "github";
+        /** @enum {string} */
+        ProviderPkceMetadata: "s256" | "omitted" | "unsupported";
         ProviderPreflight: {
             issuer: string;
             kind: components["schemas"]["ProviderKind"];
+            pkce_metadata_policy?: null | components["schemas"]["PkceMetadataPolicy"];
+            token_endpoint_auth_method?: null | components["schemas"]["TokenEndpointAuthMethod"];
         };
+        ProviderPreflightDiagnostic: {
+            reason: components["schemas"]["ProviderPreflightReason"];
+            stage: components["schemas"]["ProviderPreflightStage"];
+        };
+        /** @enum {string} */
+        ProviderPreflightReason: "invalid_configuration" | "blocked_egress" | "upstream_unavailable" | "invalid_discovery" | "issuer_mismatch" | "authorization_code_unsupported" | "no_supported_signing_algorithm" | "pkce_metadata_omitted" | "pkce_s256_unsupported" | "token_auth_method_unsupported" | "invalid_signing_keys" | "no_supported_signing_key";
         ProviderPreflightResult: {
             allowed: boolean;
+            diagnostics?: components["schemas"]["ProviderPreflightDiagnostic"][];
             issuer: string;
+            oidc?: null | components["schemas"]["OidcPreflightMetadata"];
         };
+        /** @enum {string} */
+        ProviderPreflightStage: "discovery" | "authorization" | "token" | "jwks" | "userinfo" | "configuration";
         Providers: {
             items: components["schemas"]["Provider"][];
             next_cursor?: string | null;
@@ -1461,6 +1496,8 @@ export interface components {
         };
         /** @enum {string} */
         TestStatus: "succeeded" | "failed";
+        /** @enum {string} */
+        TokenEndpointAuthMethod: "auto" | "client_secret_basic" | "client_secret_post";
         UpdateApplication: {
             /** Format: int64 */
             expected_revision: number;
@@ -1476,7 +1513,9 @@ export interface components {
             display_name: string;
             /** Format: int64 */
             expected_revision: number;
+            pkce_metadata_policy?: null | components["schemas"]["PkceMetadataPolicy"];
             scopes: string[];
+            token_endpoint_auth_method?: null | components["schemas"]["TokenEndpointAuthMethod"];
         };
         UpdateWebhookEndpoint: {
             event_types: string[];

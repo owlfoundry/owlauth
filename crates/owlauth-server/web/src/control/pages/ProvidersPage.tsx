@@ -194,6 +194,27 @@ function ProviderRow({
                       value: <CopyValue value={data.client_id} />,
                     },
                     { id: "scopes", term: t("scopes"), value: data.scopes.join(", ") || "—" },
+                    ...(data.kind === "oidc" &&
+                    data.pkce_metadata_policy === "operator_verified_s256"
+                      ? [
+                          {
+                            id: "pkce-policy",
+                            term: t("oidcPkcePolicy"),
+                            value: t("oidcOperatorVerifiedS256"),
+                          },
+                        ]
+                      : []),
+                    ...(data.kind === "oidc" &&
+                    data.token_endpoint_auth_method &&
+                    data.token_endpoint_auth_method !== "auto"
+                      ? [
+                          {
+                            id: "token-auth",
+                            term: t("oidcTokenAuth"),
+                            value: data.token_endpoint_auth_method,
+                          },
+                        ]
+                      : []),
                   ]}
                 />
                 <p className="text-sm text-owl-muted">{t("callbackHelp")}</p>

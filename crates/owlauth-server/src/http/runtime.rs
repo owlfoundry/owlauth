@@ -1256,10 +1256,16 @@ mod tests {
         async fn preflight(
             &self,
             _: ProviderKind,
-            _: &Url,
+            _issuer: &Url,
+            _: crate::providers::OidcOptions,
             _: &EgressPolicy,
-        ) -> Result<(), AppError> {
-            Ok(())
+        ) -> Result<owlauth_types::control::ProviderPreflightResult, AppError> {
+            Ok(owlauth_types::control::ProviderPreflightResult {
+                issuer: String::new(),
+                allowed: true,
+                oidc: None,
+                diagnostics: Vec::new(),
+            })
         }
         async fn authorization_url(
             &self,
@@ -1284,6 +1290,7 @@ mod tests {
                 avatar_url: None,
                 locale: None,
                 verified_email: None,
+                preserve_missing_profile: false,
             })
         }
     }
