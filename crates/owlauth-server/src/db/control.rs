@@ -51,7 +51,7 @@ resources! {
     APPLICATION_CONFIG: "applications" => "allowed_origins, redirect_uris, projection_fields, security_revision AS revision";
     SIGNING: "project_signing_keys" => "id, key_id, provider_id, status, created_at, activates_at, verify_until";
     PROVIDER: "provider_configurations" => "id, provider_key AS key, kind, display_name, issuer,
-        client_id, scopes, status, security_revision AS revision";
+        client_id, scopes, status, security_revision AS revision, pkce_metadata_policy, token_endpoint_auth_method";
     EGRESS: "projects" => "provider_egress_mode AS mode, provider_egress_allowed_origins AS allowed_origins,
         ARRAY(SELECT c::text FROM unnest(provider_egress_allowlist) c) AS allowed_cidrs, security_revision AS revision";
     SERVER_KEY: "project_server_keys" => "id, key_id, display_prefix, name, created_at, revoked_at, last_used_at";

@@ -16,6 +16,7 @@ pub(crate) struct IdentityProof {
     pub subject: String,
     pub kind: String,
     pub provider: Option<Uuid>,
+    /// An omitted field is unobserved; an explicit null clears it on profile refresh.
     pub profile: Value,
     pub email: Option<String>,
     pub aliases: Vec<Digest>,
@@ -197,11 +198,17 @@ async fn refresh_identity(
     } else {
         None
     };
-    if proof.profile == profile && new_email.is_none() {
+    let mut updated_profile = profile.clone();
+    if let (Some(current), Some(observed)) =
+        (updated_profile.as_object_mut(), proof.profile.as_object())
+    {
+        current.extend(observed.clone());
+    }
+    if updated_profile == profile && new_email.is_none() {
         return Ok(false);
     }
     sqlx::query("UPDATE user_identities SET profile=$3,verified_email_envelope=COALESCE($4,verified_email_envelope) WHERE project_id=$1 AND id=$2")
-        .bind(project).bind(id).bind(&proof.profile).bind(new_email).execute(&mut *conn).await?;
+        .bind(project).bind(id).bind(updated_profile).bind(new_email).execute(&mut *conn).await?;
     Ok(primary)
 }
 
@@ -480,6 +487,70 @@ mod tests {
             email: Some(email.into()),
             aliases,
         }
+    }
+
+    #[tokio::test]
+    async fn unobserved_oidc_profile_attributes_do_not_churn_projection_or_webhook() {
+        use crate::db::projections::{self, Sync};
+        use serde_json::json;
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, application) = app(&pool).await;
+        sqlx::query("UPDATE applications SET projection_fields=ARRAY['display_name','picture_url','locale','verified_email']
+            WHERE project_id=$1 AND id=$2").bind(project).bind(application).execute(&pool).await.unwrap();
+        let keys =
+            VersionedKeyRing::parse("runtime", &format!("1:{}", URL_SAFE_NO_PAD.encode([1; 32])))
+                .unwrap();
+        let mut proof = IdentityProof {
+            issuer: "https://issuer.example".into(),
+            subject: "opaque".into(),
+            kind: "oidc".into(),
+            provider: None,
+            profile: json!({"display_name":"User","picture_url":"https://img.example/user","locale":"fr"}),
+            email: Some("user@example.test".into()),
+            aliases: vec![],
+        };
+        let mut tx = pool.begin().await.unwrap();
+        let user = resolve(&mut tx, &keys, project, &proof).await.unwrap();
+        projections::sync_binding(
+            &mut tx,
+            &keys,
+            project,
+            application,
+            user.user_id,
+            Sync::AllowCreate,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let state = || {
+            sqlx::query_as::<_, (Value, i64, i64, i64)>("SELECT i.profile, u.user_revision,
+            b.projection_revision,(SELECT count(*) FROM webhook_events e WHERE e.project_id=i.project_id)
+            FROM user_identities i JOIN project_users u ON (i.project_id, i.user_id)=(u.project_id,u.id)
+            JOIN application_user_bindings b ON (u.project_id,u.id)=(b.project_id,b.user_id)
+            WHERE i.project_id=$1 AND i.id=$2").bind(project).bind(user.identity).fetch_one(&pool)
+        };
+        let before = state().await.unwrap();
+        proof.profile = json!({"display_name":"User"});
+        proof.email = None;
+        let mut tx = pool.begin().await.unwrap();
+        resolve(&mut tx, &keys, project, &proof).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(state().await.unwrap(), before);
+        proof.profile = json!({"display_name":"New name"});
+        let mut tx = pool.begin().await.unwrap();
+        resolve(&mut tx, &keys, project, &proof).await.unwrap();
+        tx.commit().await.unwrap();
+        let (updated, user_revision, projection_revision, events) = state().await.unwrap();
+        assert_eq!(
+            updated,
+            json!({"display_name":"New name","picture_url":"https://img.example/user","locale":"fr"})
+        );
+        assert_eq!(
+            (user_revision, projection_revision, events),
+            (before.1 + 1, before.2 + 1, before.3 + 1)
+        );
     }
 
     #[tokio::test]

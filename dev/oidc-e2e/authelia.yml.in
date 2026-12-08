@@ -1,0 +1,55 @@
+server:
+  address: 'tcp://0.0.0.0:8443/'
+  tls:
+    key: /fixture/leaf.key
+    certificate: /fixture/leaf.crt
+access_control:
+  default_policy: one_factor
+authentication_backend:
+  file:
+    path: /fixture/users.yml
+identity_validation:
+  reset_password:
+    jwt_secret: 'owlauth-local-fixture-password-reset-secret'
+session:
+  secret: 'owlauth-local-fixture-session-secret'
+  cookies:
+    - domain: 'authelia.oidc.test'
+      authelia_url: 'https://authelia.oidc.test:8443'
+storage:
+  encryption_key: 'owlauth-local-fixture-database-encryption-secret'
+  local:
+    path: /tmp/fixture.sqlite3
+notifier:
+  filesystem:
+    filename: /tmp/fixture-notifications.txt
+identity_providers:
+  oidc:
+    hmac_secret: 'owlauth-local-fixture-oidc-hmac-secret'
+    enforce_pkce: always
+    jwks:
+      - key_id: authelia-rs256
+        algorithm: RS256
+        use: sig
+        key: |
+@RSA_JWK@
+      - key_id: authelia-es256
+        algorithm: ES256
+        use: sig
+        key: |
+@EC_JWK@
+    clients:
+      - client_id: owlauth-fixture
+        client_name: OwlAuth fixture
+        client_secret: '$argon2id$v=19$m=65536,t=3,p=4$YCUXlYOYA9Wfl+FgoFFncA$9fqftjjBj/Jl82epV5ocrq/rk/5AzNGu80tlpZQeY84'
+        public: false
+        authorization_policy: one_factor
+        consent_mode: implicit
+        pkce_challenge_method: S256
+        id_token_signed_response_key_id: authelia-es256
+        userinfo_signed_response_alg: none
+        token_endpoint_auth_method: client_secret_post
+        scopes: [openid, profile, email]
+        grant_types: [authorization_code]
+        response_types: [code]
+        redirect_uris: ['@CALLBACK@', 'http://localhost:8080/fixture-probe']

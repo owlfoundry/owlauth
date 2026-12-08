@@ -1,0 +1,5 @@
+users:
+  fixture:
+    displayname: Authelia Fixture
+    email: authelia-user@example.test
+    password: '$argon2id$v=19$m=65536,t=3,p=4$OTBMzIWSUAzjrhCUOF6qeQ$7RYgVtkmy9taeyozKPr8QqYiAWA40zX1W+Ahr8Ksy5s'

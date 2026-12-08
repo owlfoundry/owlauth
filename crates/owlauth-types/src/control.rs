@@ -8,6 +8,48 @@ values!(ProjectStatus {
 });
 values!(ResourceStatus { Active, Disabled });
 values!(ProviderKind { Oidc, Github });
+values!(PkceMetadataPolicy {
+    RequireS256Metadata,
+    OperatorVerifiedS256
+});
+values!(TokenEndpointAuthMethod {
+    Auto,
+    ClientSecretBasic,
+    ClientSecretPost
+});
+values!(ProviderPkceMetadata {
+    S256,
+    Omitted,
+    Unsupported
+});
+values!(ProviderEndpointKind {
+    Authorization,
+    Token,
+    Jwks,
+    Userinfo
+});
+values!(ProviderPreflightStage {
+    Discovery,
+    Authorization,
+    Token,
+    Jwks,
+    Userinfo,
+    Configuration
+});
+values!(ProviderPreflightReason {
+    InvalidConfiguration,
+    BlockedEgress,
+    UpstreamUnavailable,
+    InvalidDiscovery,
+    IssuerMismatch,
+    AuthorizationCodeUnsupported,
+    NoSupportedSigningAlgorithm,
+    PkceMetadataOmitted,
+    PkceS256Unsupported,
+    TokenAuthMethodUnsupported,
+    InvalidSigningKeys,
+    NoSupportedSigningKey
+});
 values!(EgressMode {
     AllowAll,
     Allowlist
@@ -158,8 +200,14 @@ response!(SigningKeyRotation { key: Option<SigningKey>, operation_id: Option<Str
 request!(CreateProvider {
     key: String, kind: ProviderKind, display_name: String, issuer: String,
     client_id: String, scopes: Vec<String>, #[schema(write_only)] client_secret: String,
+    #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
 });
-request!(UpdateProvider { display_name: String, scopes: Vec<String>, expected_revision: i64 });
+request!(UpdateProvider {
+    display_name: String, scopes: Vec<String>, expected_revision: i64,
+    #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
+});
 request!(ReplaceProviderSecret {
     client_id: String,
     #[schema(write_only)]
@@ -168,16 +216,39 @@ request!(ReplaceProviderSecret {
 });
 request!(ProviderPreflight {
     kind: ProviderKind,
-    issuer: String
+    issuer: String,
+    #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
+});
+response!(ProviderEndpoint {
+    kind: ProviderEndpointKind,
+    url: String,
+    origin: String,
+});
+response!(OidcPreflightMetadata {
+    issuer: String,
+    endpoints: Vec<ProviderEndpoint>,
+    signing_algorithms: Vec<String>,
+    token_auth_methods: Vec<TokenEndpointAuthMethod>,
+    pkce_metadata: ProviderPkceMetadata,
+    has_userinfo: bool,
+});
+response!(ProviderPreflightDiagnostic {
+    stage: ProviderPreflightStage,
+    reason: ProviderPreflightReason,
 });
 response!(ProviderPreflightResult {
     issuer: String,
-    allowed: bool
+    allowed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")] oidc: Option<OidcPreflightMetadata>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] diagnostics: Vec<ProviderPreflightDiagnostic>,
 });
 response!(Provider {
     id: String, key: String, kind: ProviderKind, display_name: String, issuer: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] brand: Option<String>,
     client_id: String, scopes: Vec<String>, status: ResourceStatus, revision: i64, callback_uri: String,
+    #[serde(skip_serializing_if = "Option::is_none")] pkce_metadata_policy: Option<PkceMetadataPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")] token_endpoint_auth_method: Option<TokenEndpointAuthMethod>,
 });
 page!(Providers, Provider);
 request!(ProviderEgressPolicyUpdate { mode: EgressMode, allowed_origins: Vec<String>, allowed_cidrs: Vec<String>, expected_revision: i64 });

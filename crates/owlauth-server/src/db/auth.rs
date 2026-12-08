@@ -15,12 +15,13 @@ pub(crate) async fn project_id(
         .ok_or_else(|| AppError::new(ErrorKind::NotFound, "runtime project not found"))
 }
 
+use owlauth_types::control::{PkceMetadataPolicy, TokenEndpointAuthMethod};
 use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 
 use crate::{
     db::sessions::{Digest, lock_project, unauthorized},
-    providers::egress::EgressPolicy,
+    providers::{OidcOptions, egress::EgressPolicy},
 };
 
 #[derive(FromRow)]
@@ -100,6 +101,8 @@ pub(crate) struct Provider {
     pub method: Method,
     pub client_id: String,
     pub scopes: Vec<String>,
+    pkce_metadata_policy: String,
+    token_endpoint_auth_method: String,
     pub secret_envelope: Vec<u8>,
     pub secret_provider_id: String,
     pub secret_format_version: i32,
@@ -130,6 +133,23 @@ pub(crate) async fn provider(
 }
 
 impl Provider {
+    pub(crate) fn oidc_options(&self) -> Result<OidcOptions, AppError> {
+        let invalid = || AppError::new(ErrorKind::Internal, "invalid stored OIDC provider option");
+        Ok(OidcOptions {
+            pkce: match self.pkce_metadata_policy.as_str() {
+                "require_s256_metadata" => PkceMetadataPolicy::RequireS256Metadata,
+                "operator_verified_s256" => PkceMetadataPolicy::OperatorVerifiedS256,
+                _ => return Err(invalid()),
+            },
+            token_auth: match self.token_endpoint_auth_method.as_str() {
+                "auto" => TokenEndpointAuthMethod::Auto,
+                "client_secret_basic" => TokenEndpointAuthMethod::ClientSecretBasic,
+                "client_secret_post" => TokenEndpointAuthMethod::ClientSecretPost,
+                _ => return Err(invalid()),
+            },
+        })
+    }
+
     pub(crate) async fn lock(
         &self,
         tx: &mut Transaction<'_, Postgres>,

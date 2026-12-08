@@ -240,6 +240,50 @@ it("previews the Google callback before saving and connects the new provider to 
   });
 });
 
+it.each([true, false])(
+  "shows only non-default OIDC policy overrides (configured: %s)",
+  async (overridden) => {
+    const provider = {
+      id: "enterprise-id",
+      key: "enterprise",
+      kind: "oidc",
+      display_name: "Enterprise login",
+      issuer: "https://issuer.example/tenant",
+      client_id: "test-client",
+      scopes: ["openid"],
+      status: "active",
+      revision: 1,
+      callback_uri: `${system.auth_url}/projects/${project.public_id}/auth/callback/enterprise`,
+      pkce_metadata_policy: overridden ? "operator_verified_s256" : "require_s256_metadata",
+      token_endpoint_auth_method: overridden ? "client_secret_basic" : "auto",
+    } satisfies Schema<"Provider">;
+    mount("/projects/p1/authentication/providers", (_request, url) => {
+      switch (url.pathname) {
+        case `${apiProject}/providers`:
+          return Response.json({ items: [provider] });
+        case `${apiProject}/providers/enterprise-id`:
+          return Response.json(provider);
+        case `${apiProject}/applications`:
+        case `${apiProject}/providers/enterprise-id/applications`:
+          return Response.json({ items: [] });
+      }
+      return undefined;
+    });
+    await submitKey();
+    fireEvent.click(await screen.findByText("Enterprise login"));
+    expect(await screen.findByText(provider.callback_uri)).toBeVisible();
+    if (overridden) {
+      expect(screen.getByText("PKCE (S256)")).toBeVisible();
+      expect(screen.getByText("Allow omitted metadata; I verified S256")).toBeVisible();
+      expect(screen.getByText("Token endpoint client authentication")).toBeVisible();
+      expect(screen.getByText("client_secret_basic")).toBeVisible();
+    } else {
+      expect(screen.queryByText("PKCE (S256)")).not.toBeInTheDocument();
+      expect(screen.queryByText("Token endpoint client authentication")).not.toBeInTheDocument();
+    }
+  },
+);
+
 it("reads actual provider and email assignments, then writes and refetches each change", async () => {
   const app = {
     id: "a1",

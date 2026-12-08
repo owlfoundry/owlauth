@@ -1,0 +1,109 @@
+name: owlauth-oidc-e2e
+
+services:
+  dns:
+    image: coredns/coredns:1.12.4@sha256:986f04c2e15e147d00bdd51e8c51bcef3644b13ff806be7d2ff1b261d6dfbae1
+    command: ["-conf", "/fixture/Corefile"]
+    volumes:
+      - ${FIXTURE:?}/Corefile:/fixture/Corefile:ro
+      - ${FIXTURE:?}/oidc.test.zone:/fixture/oidc.test.zone:ro
+    networks:
+      fixture:
+        ipv4_address: ${PREFIX:?}.2
+
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: owlauth
+      POSTGRES_USER: owlauth
+      POSTGRES_PASSWORD: owlauth_fixture_database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U owlauth -d owlauth"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    networks:
+      fixture:
+        ipv4_address: ${PREFIX:?}.3
+
+  owlauth:
+    image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+    entrypoint: ["/fixture-bin/owlauth-server"]
+    init: true
+    environment:
+      OWLAUTH_MODE: all
+      OWLAUTH_DEPLOYMENT_ID: oidc-local-fixture
+      OWLAUTH_AUTH_LISTEN: 0.0.0.0:8080
+      OWLAUTH_CONTROL_LISTEN: 0.0.0.0:8081
+      OWLAUTH_AUTH_URL: http://localhost:8080
+      OWLAUTH_CONTROL_URL: http://localhost:8081
+      OWLAUTH_DATABASE_URL: postgresql://owlauth:owlauth_fixture_database@${PREFIX:?}.3:5432/owlauth
+      OWLAUTH_MIGRATION_MODE: auto
+      OWLAUTH_RUNTIME_ROOT_KEYS: "1:AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+      OWLAUTH_CUSTODY_ROOT_KEYS: "1:Hh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"
+      OWLAUTH_SERVER_KEY_DIGEST_KEYS: "1:WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo"
+      OWLAUTH_CONTROL_API_KEY: owl_ctrl_v1_CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk
+      OWLAUTH_EGRESS_CA_FILE: /fixture/ca.crt
+    depends_on:
+      dns:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ${OWLAUTH_BINARY:?}:/fixture-bin/owlauth-server:ro
+      - ${FIXTURE:?}/resolv.conf:/etc/resolv.conf:ro
+      - ${FIXTURE:?}/ca.crt:/fixture/ca.crt:ro
+    ports:
+      - "127.0.0.1::8080"
+      - "127.0.0.1::8081"
+    networks: [fixture]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HOSTNAME: https://keycloak.oidc.test:8443
+      KC_HTTPS_CERTIFICATE_FILE: /fixture/leaf.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /fixture/leaf.key
+    volumes:
+      - ${FIXTURE:?}/leaf.crt:/fixture/leaf.crt:ro
+      - ${FIXTURE:?}/leaf.key:/fixture/leaf.key:ro
+      - ${FIXTURE:?}/realm.json:/opt/keycloak/data/import/fixture-realm.json:ro
+    ports:
+      - "127.0.0.1::8443"
+    networks:
+      fixture:
+        ipv4_address: ${PREFIX:?}.11
+
+  authelia:
+    image: ghcr.io/authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
+    command: ["authelia", "--config", "/fixture/authelia.yml"]
+    volumes:
+      - ${FIXTURE:?}/authelia.yml:/fixture/authelia.yml:ro
+      - ${FIXTURE:?}/authelia-users.yml:/fixture/users.yml:ro
+      - ${FIXTURE:?}/leaf.crt:/fixture/leaf.crt:ro
+      - ${FIXTURE:?}/leaf.key:/fixture/leaf.key:ro
+    ports:
+      - "127.0.0.1::8443"
+    networks:
+      fixture:
+        ipv4_address: ${PREFIX:?}.12
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.44.0@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86
+    command: ["dex", "serve", "/fixture/dex.yml"]
+    volumes:
+      - ${FIXTURE:?}/dex.yml:/fixture/dex.yml:ro
+      - ${FIXTURE:?}/leaf.crt:/fixture/leaf.crt:ro
+      - ${FIXTURE:?}/leaf.key:/fixture/leaf.key:ro
+    ports:
+      - "127.0.0.1::8443"
+    networks:
+      fixture:
+        ipv4_address: ${PREFIX:?}.13
+
+networks:
+  fixture:
+    ipam:
+      config:
+        - subnet: ${PREFIX:?}.0/24

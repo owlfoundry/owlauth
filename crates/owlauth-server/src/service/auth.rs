@@ -395,6 +395,7 @@ impl Runtime {
             .authorization_url(
                 UpstreamAuthRequest {
                     kind,
+                    options: provider.oidc_options()?,
                     issuer,
                     client_id: provider.client_id.clone(),
                     callback_uri: self
@@ -565,6 +566,7 @@ impl Runtime {
             .verify(
                 UpstreamProof {
                     kind,
+                    options: provider.oidc_options()?,
                     issuer: Url::parse(&provider.method.issuer).map_err(internal)?,
                     client_id: provider.client_id.clone(),
                     client_secret: self.provider_secret(project, provider).await?,
@@ -586,13 +588,21 @@ impl Runtime {
             avatar_url,
             locale,
             verified_email,
+            preserve_missing_profile,
         } = profile;
+        let mut profile = serde_json::json!({"display_name": name, "picture_url": avatar_url.map(|value| value.to_string()), "locale": locale});
+        if preserve_missing_profile {
+            profile
+                .as_object_mut()
+                .expect("profile object")
+                .retain(|_, value| !value.is_null());
+        }
         Ok(IdentityProof {
             issuer,
             subject,
             kind: provider.method.kind.clone(),
             provider: Some(provider.method.id),
-            profile: serde_json::json!({"display_name": name, "picture_url": avatar_url.map(|value| value.to_string()), "locale": locale}),
+            profile,
             email: verified_email
                 .as_deref()
                 .and_then(|value| canonical_email(value).ok()),

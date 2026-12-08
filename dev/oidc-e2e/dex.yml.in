@@ -1,0 +1,21 @@
+issuer: https://dex.oidc.test:8443/dex
+storage:
+  type: memory
+web:
+  https: 0.0.0.0:8443
+  tlsCert: /fixture/leaf.crt
+  tlsKey: /fixture/leaf.key
+oauth2:
+  responseTypes: [code]
+  skipApprovalScreen: true
+staticClients:
+  - id: owlauth-fixture
+    name: OwlAuth fixture
+    secret: owlauth-fixture-client-secret
+    redirectURIs: ['@CALLBACK@', 'http://localhost:8080/fixture-probe']
+enablePasswordDB: true
+staticPasswords:
+  - email: dex-user@example.test
+    hash: '$2b$12$AxEQTWgFALGQFt8QCa9qReFzQi8l/R9Wh/t68t/ppGccbu6Lywp4m'
+    username: Dex Fixture
+    userID: 631ad9c1-035a-466a-afdc-19edc4ed2814

@@ -115,6 +115,12 @@ macro_rules! read_field {
     ($name:ident, Bool, $args:ident) => {
         field::<bool>($args, stringify!($name)).expect("required boolean")
     };
+    ($name:ident, OptionalPkceMetadataPolicy, $args:ident) => {
+        optional_enum::<control::PkceMetadataPolicy>($args, stringify!($name))
+    };
+    ($name:ident, OptionalTokenEndpointAuthMethod, $args:ident) => {
+        optional_enum::<control::TokenEndpointAuthMethod>($args, stringify!($name))
+    };
     ($name:ident, $kind:ident, $args:ident) => {{
         let value = text($args, stringify!($name)).expect("required enum");
         control::$kind::deserialize(
@@ -240,7 +246,8 @@ operations! {
         201 None false: CreateProvider {
             key: Text, kind: ProviderKind, display_name: Text,
             issuer: Text, client_id: Text, scopes: Strings,
-            client_secret: Secret,
+            client_secret: Secret, pkce_metadata_policy: OptionalPkceMetadataPolicy,
+            token_endpoint_auth_method: OptionalTokenEndpointAuthMethod,
         } => Provider;
     "provider delete" DELETE "/v1/projects/{project_id}/providers/{provider_id}"
         204 None false: RevisionRequest { expected_revision: Revision } => ();
@@ -253,11 +260,13 @@ operations! {
     "provider get" GET "/v1/projects/{project_id}/providers/{provider_id}" 200 None false: - => Provider;
     "provider list" GET "/v1/projects/{project_id}/providers" 200 Page false: - => Providers;
     "provider preflight" POST "/v1/projects/{project_id}/providers/preflight"
-        200 None false: ProviderPreflight { kind: ProviderKind, issuer: Text } => ProviderPreflightResult;
+        200 None false: ProviderPreflight { kind: ProviderKind, issuer: Text,
+            pkce_metadata_policy: OptionalPkceMetadataPolicy, token_endpoint_auth_method: OptionalTokenEndpointAuthMethod } => ProviderPreflightResult;
     "provider replace-secret" POST "/v1/projects/{project_id}/providers/{provider_id}/replace-secret"
         200 None false: ReplaceProviderSecret { client_id: Text, client_secret: Secret, expected_revision: Revision } => Provider;
     "provider update" PATCH "/v1/projects/{project_id}/providers/{provider_id}"
-        200 None false: UpdateProvider { display_name: Text, scopes: Strings, expected_revision: Revision } => Provider;
+        200 None false: UpdateProvider { display_name: Text, scopes: Strings, expected_revision: Revision,
+            pkce_metadata_policy: OptionalPkceMetadataPolicy, token_endpoint_auth_method: OptionalTokenEndpointAuthMethod } => Provider;
 
     "server-key create" POST "/v1/projects/{project_id}/server-keys" 201 None false: CreateServerKey { name: Text } => CreatedServerKey;
     "server-key get" GET "/v1/projects/{project_id}/server-keys/{key_id}" 200 None false: - => ServerKey;
@@ -594,6 +603,8 @@ enum Field {
     Port,
     Bool,
     ProviderKind,
+    OptionalPkceMetadataPolicy,
+    OptionalTokenEndpointAuthMethod,
     EgressMode,
     SmtpTlsMode,
     MutationKind,
@@ -644,6 +655,15 @@ fn argument(cmd: Command, name: &'static str, kind: Field) -> Command {
         Field::ProviderKind => arg
             .value_parser(PossibleValuesParser::new(["oidc", "github"]))
             .required(true),
+        Field::OptionalPkceMetadataPolicy => arg.value_parser(PossibleValuesParser::new([
+            "require_s256_metadata",
+            "operator_verified_s256",
+        ])),
+        Field::OptionalTokenEndpointAuthMethod => arg.value_parser(PossibleValuesParser::new([
+            "auto",
+            "client_secret_basic",
+            "client_secret_post",
+        ])),
         Field::EgressMode => arg
             .value_parser(PossibleValuesParser::new(["allow_all", "allowlist"]))
             .required(true),
@@ -656,6 +676,13 @@ fn argument(cmd: Command, name: &'static str, kind: Field) -> Command {
         Field::Secret | Field::OptionalSecret => unreachable!(),
     };
     cmd.arg(arg)
+}
+
+fn optional_enum<T: DeserializeOwned>(args: &ArgMatches, name: &str) -> Option<T> {
+    text(args, name).map(|value| {
+        T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(value))
+            .expect("CLI enum matches shared Control DTO")
+    })
 }
 
 fn text<'a>(args: &'a ArgMatches, name: &str) -> Option<&'a str> {

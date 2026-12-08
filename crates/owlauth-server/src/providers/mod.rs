@@ -5,6 +5,9 @@ pub(crate) mod smtp;
 pub(crate) mod webhook_http;
 
 use async_trait::async_trait;
+use owlauth_types::control::{
+    PkceMetadataPolicy, ProviderKind, ProviderPreflightResult, TokenEndpointAuthMethod,
+};
 use time::OffsetDateTime;
 use url::Url;
 use zeroize::Zeroizing;
@@ -16,10 +19,11 @@ use crate::{error::AppError, providers::egress::EgressPolicy};
 pub(crate) trait UpstreamProviderClient: Send + Sync {
     async fn preflight(
         &self,
-        kind: owlauth_types::control::ProviderKind,
+        kind: ProviderKind,
         issuer: &Url,
+        options: OidcOptions,
         policy: &EgressPolicy,
-    ) -> Result<(), AppError>;
+    ) -> Result<ProviderPreflightResult, AppError>;
 
     async fn authorization_url(
         &self,
@@ -34,8 +38,41 @@ pub(crate) trait UpstreamProviderClient: Send + Sync {
     ) -> Result<UpstreamIdentity, AppError>;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OidcOptions {
+    pub pkce: PkceMetadataPolicy,
+    pub token_auth: TokenEndpointAuthMethod,
+}
+
+impl Default for OidcOptions {
+    fn default() -> Self {
+        Self {
+            pkce: PkceMetadataPolicy::RequireS256Metadata,
+            token_auth: TokenEndpointAuthMethod::Auto,
+        }
+    }
+}
+
+impl OidcOptions {
+    pub(crate) const fn pkce_name(policy: PkceMetadataPolicy) -> &'static str {
+        match policy {
+            PkceMetadataPolicy::RequireS256Metadata => "require_s256_metadata",
+            PkceMetadataPolicy::OperatorVerifiedS256 => "operator_verified_s256",
+        }
+    }
+
+    pub(crate) const fn auth_name(method: TokenEndpointAuthMethod) -> &'static str {
+        match method {
+            TokenEndpointAuthMethod::Auto => "auto",
+            TokenEndpointAuthMethod::ClientSecretBasic => "client_secret_basic",
+            TokenEndpointAuthMethod::ClientSecretPost => "client_secret_post",
+        }
+    }
+}
+
 pub(crate) struct UpstreamAuthRequest {
-    pub kind: owlauth_types::control::ProviderKind,
+    pub kind: ProviderKind,
+    pub options: OidcOptions,
     pub issuer: Url,
     pub client_id: String,
     pub callback_uri: Url,
@@ -46,7 +83,8 @@ pub(crate) struct UpstreamAuthRequest {
 }
 
 pub(crate) struct UpstreamProof {
-    pub kind: owlauth_types::control::ProviderKind,
+    pub kind: ProviderKind,
+    pub options: OidcOptions,
     pub issuer: Url,
     pub client_id: String,
     pub client_secret: Zeroizing<String>,
@@ -64,6 +102,8 @@ pub(crate) struct UpstreamIdentity {
     pub avatar_url: Option<Url>,
     pub locale: Option<String>,
     pub verified_email: Option<String>,
+    /// Optional `UserInfo` leaves unobserved profile fields untouched.
+    pub preserve_missing_profile: bool,
 }
 
 /// Distinguishes pre-DATA failures (safe to retry) from post-DATA ambiguity (relay may have accepted).

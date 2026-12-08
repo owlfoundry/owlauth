@@ -1,0 +1,36 @@
+{
+  "realm": "fixture",
+  "enabled": true,
+  "sslRequired": "all",
+  "clients": [
+    {
+      "clientId": "owlauth-fixture",
+      "name": "OwlAuth fixture",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "owlauth-fixture-client-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["@CALLBACK@", "http://localhost:8080/fixture-probe"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "fixture",
+      "enabled": true,
+      "firstName": "Keycloak",
+      "lastName": "Fixture",
+      "email": "keycloak-user@example.test",
+      "emailVerified": true,
+      "requiredActions": [],
+      "credentials": [
+        {"type": "password", "value": "owlauth-oidc-local,NotForProduction42", "temporary": false}
+      ]
+    }
+  ]
+}
