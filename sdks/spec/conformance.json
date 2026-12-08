@@ -220,6 +220,10 @@
       }
     }
   },
+  "hosted_options": {
+    "start_login": { "ui_locale": "pt-BR", "provider_key": "github" },
+    "prepare_browser_logout": { "ui_locale": "ar" }
+  },
   "errors": [
     {
       "status": 401,

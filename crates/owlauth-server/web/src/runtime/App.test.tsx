@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { MockInstance } from "vitest";
 
 import { App } from "./App";
+import { defaultPresentation } from "./bootstrap";
 import type { InteractionBootstrap, MagicBootstrap, MutationBootstrap } from "./bootstrap";
 import { hostedNavigation } from "./client";
 
@@ -12,7 +13,12 @@ const challenge = "17b2233c-1907-4ed6-95d0-cf710b67ec60";
 const challenge2 = "b69872ba-5691-42c8-8bf0-2ed9069b68b2";
 const secondSlot = "5b3d9e12-294f-4275-a5ff-b0f77e193ebf";
 const token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
-const project = { project_public_id: "prj_test", project_name: "Example Project", csrf: "csrf" };
+const project = {
+  project_public_id: "prj_test",
+  project_name: "Example Project",
+  csrf: "csrf",
+  presentation: defaultPresentation,
+};
 const apiRoot = "/runtime/v1/projects/prj_test/auth";
 const interactionRoot = `${apiRoot}/interactions/${id}`;
 const appUrl = "https://application.test/callback?state=123";
@@ -49,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   document.head.querySelector('meta[name="owlauth-runtime-base"]')?.remove();
   fetchMock.mockReset();
   vi.useRealTimers();
@@ -180,6 +187,7 @@ test("OTP refuses malformed input, preserves the step after a wrong code, resend
     csrf: project.csrf,
     email: "owl@example.test",
     method: "otp",
+    lang: "en",
   });
   expect(screen.getByLabelText("Verification code")).toHaveAttribute(
     "autocomplete",
@@ -213,6 +221,7 @@ test("OTP refuses malformed input, preserves the step after a wrong code, resend
     csrf: project.csrf,
     email: "owl@example.test",
     method: "otp",
+    lang: "en",
   });
   text("Verification code", "654321");
   click("Verify code");
@@ -241,6 +250,7 @@ test("shows magic-link delivery, cooldown, and a usable code recovery explanatio
     csrf: project.csrf,
     email: "owl@example.test",
     method: "magic_link",
+    lang: "en",
   });
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
@@ -295,7 +305,7 @@ test("mutation magic validates the action and returns to the same intent, mounte
   click("Confirm email address");
   await waitFor(() => {
     expect(replace).toHaveBeenCalledExactlyOnceWith(
-      new URL(`/runtime/auth/identity-mutations/${id}`, window.location.origin),
+      new URL(`/runtime/auth/identity-mutations/${id}?lang=en`, window.location.origin),
     );
   });
   await request(0, `${apiRoot}/identity-mutations/${id}/slots/${secondSlot}/email/magic/confirm`, {
@@ -398,6 +408,7 @@ test("proves both mutation slots independently, then confirms proof readiness wi
       csrf: project.csrf,
       email: "owl@example.test",
       method: "otp",
+      lang: "en",
     });
     await request(index * 2 + 1, `${slotRoot}/otp/verify`, {
       csrf: project.csrf,
@@ -424,7 +435,9 @@ test("switches locale on an OTP step without clearing its code, challenge, or ac
   click("Verify code");
   expect(await screen.findByRole("alert")).toHaveTextContent("That code is invalid or expired");
 
-  click("中文");
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "zh-CN" },
+  });
   expect(document.documentElement.lang).toBe("zh-CN");
   expect(document.title).toBe("OwlAuth 托管认证");
   expect(screen.getByLabelText("验证码")).toHaveValue("123456");
@@ -432,7 +445,7 @@ test("switches locale on an OTP step without clearing its code, challenge, or ac
   expect(screen.getByRole("button", { name: /重新发送验证码/u })).toBeDisabled();
   expect(screen.queryByText(/private proof information/u)).not.toBeInTheDocument();
 
-  click("EN");
+  fireEvent.change(screen.getByRole("combobox", { name: "语言" }), { target: { value: "en" } });
   expect(document.documentElement.lang).toBe("en");
   expect(document.title).toBe("OwlAuth Hosted Authentication");
   expect(screen.getByLabelText("Verification code")).toHaveValue("123456");
@@ -457,7 +470,9 @@ test("a stale identity mutation sends the user to the original sender for a new 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Ask the person who sent the request for a new link",
   );
-  click("中文");
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "zh-CN" },
+  });
   expect(screen.getByRole("alert")).toHaveTextContent("请联系请求发送方获取新链接");
   expect(screen.queryByText(/private diagnostic/u)).not.toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -496,4 +511,72 @@ test("renders Google and blocks incompatible login methods during and after an e
   expect(alternative).toBeChecked();
   expect(screen.getByText(/return to the app and start a new sign-in/u)).toBeVisible();
   expect(screen.getByRole("button", { name: /Send sign-in link/u })).toBeDisabled();
+});
+
+test("the selected Provider continues once under StrictMode and never shows alternate methods", async () => {
+  json({ url: "https://provider.example/authorize" });
+  render(
+    <StrictMode>
+      <App
+        bootstrap={{ flow: "interaction", data: interaction({ selected_provider_key: "work" }) }}
+      />
+    </StrictMode>,
+  );
+  expect(screen.getByRole("heading", { name: "Continuing to Work Account…" })).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /GitHub|existing session/iu }),
+  ).not.toBeInTheDocument();
+  await waitFor(() => {
+    expect(replace).toHaveBeenCalledExactlyOnceWith(new URL("https://provider.example/authorize"));
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await request(0, `${interactionRoot}/provider`, { csrf: project.csrf, provider_key: "work" });
+});
+
+test("a stale selected Provider shows recovery without choosing another method", () => {
+  showLogin({ selected_provider_key: "removed" });
+  expect(
+    screen.getByRole("heading", { name: "This sign-in method is no longer available." }),
+  ).toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("button", { name: /GitHub|existing session/iu }),
+  ).not.toBeInTheDocument();
+});
+
+test("uses a verified Arabic hint, sets RTL, localizes submitted email, and keeps the language switch when attribution is hidden", async () => {
+  json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
+  showLogin({ ui_locale: "ar", presentation: { ...defaultPresentation, show_powered_by: false } });
+  expect(document.documentElement).toHaveAttribute("dir", "rtl");
+  expect(document.documentElement).toHaveAttribute("lang", "ar");
+  expect(screen.queryByText(/الحماية بواسطة/u)).not.toBeInTheDocument();
+  expect(within(screen.getByRole("combobox")).getAllByRole("option")).toHaveLength(10);
+  const email = screen.getByRole("textbox", { name: "عنوان البريد الإلكتروني" });
+  expect(email).toHaveAttribute("dir", "ltr");
+  fireEvent.change(email, { target: { value: "user@example.com" } });
+  click("إرسال رمز التحقق");
+  const code = await screen.findByRole("textbox", { name: "رمز التحقق" });
+  await request(0, `${interactionRoot}/email/challenges`, {
+    csrf: project.csrf,
+    method: "otp",
+    email: "user@example.com",
+    lang: "ar",
+  });
+  fireEvent.paste(code, { clipboardData: { getData: () => "\u2066123456\u2069" } });
+  expect(code).toHaveValue("123456");
+});
+
+test("keeps Hosted query parameters and does not touch the Console locale preference", () => {
+  window.history.replaceState({ keep: true }, "", "/auth/?keep=1&lang=ja-JP&keep=2#section");
+  const storage = vi.spyOn(window, "localStorage", "get");
+  showLogin({ ui_locale: "en" });
+  const select = screen.getByRole("combobox", { name: "言語" });
+  expect(select).toHaveValue("ja");
+  expect(window.location.search).toBe("?keep=1&lang=ja-JP&keep=2");
+  fireEvent.change(select, { target: { value: "ar" } });
+  expect(window.location.search).toBe("?keep=1&lang=ar&keep=2");
+  expect(window.location.hash).toBe("#section");
+  expect(window.history.state).toEqual({ keep: true });
+  expect(screen.getByRole("combobox", { name: "اللغة" })).toHaveValue("ar");
+  expect(storage).not.toHaveBeenCalled();
 });

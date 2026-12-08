@@ -10,7 +10,8 @@ export function DocsLink({
   readonly topic: Topic;
   readonly children: ReactNode;
 }) {
-  const chinese = useLocale().locale === "zh-CN";
+  const { locale } = useLocale();
+  const chinese = locale === "zh-CN" || locale === "zh-TW";
   switch (topic) {
     case "web":
       return (

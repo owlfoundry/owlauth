@@ -231,6 +231,11 @@ operations! {
     "project get" GET "/v1/projects/{project_id}" 200 None false: - => Project;
     "project list" GET "/v1/projects" 200 OwnedPage false: - => Projects;
     "project overview" GET "/v1/projects/{project_id}/overview" 200 None false: - => ProjectOverview;
+    "project presentation get" GET "/v1/projects/{project_id}/presentation" 200 None false: - => ProjectPresentation;
+    "project presentation set" PUT "/v1/projects/{project_id}/presentation"
+        200 None false: ProjectPresentationUpdate { accent_theme: AccentTheme, color_scheme: ColorScheme,
+            surface_style: SurfaceStyle, show_powered_by: Bool, default_locale: HostedLocale, expected_revision: Revision
+        } => ProjectPresentation;
     "project policy get" GET "/v1/projects/{project_id}/policy" 200 None false: - => ProjectPolicy;
     "project policy update" PUT "/v1/projects/{project_id}/policy"
         200 None false: ProjectPolicyUpdate {
@@ -606,6 +611,10 @@ enum Field {
     OptionalPkceMetadataPolicy,
     OptionalTokenEndpointAuthMethod,
     EgressMode,
+    AccentTheme,
+    ColorScheme,
+    SurfaceStyle,
+    HostedLocale,
     SmtpTlsMode,
     MutationKind,
     Secret,
@@ -652,6 +661,20 @@ fn argument(cmd: Command, name: &'static str, kind: Field) -> Command {
             .value_parser(value_parser!(u16).range(1..))
             .required(true),
         Field::Bool => arg.value_parser(value_parser!(bool)).required(true),
+        kind @ (Field::AccentTheme
+        | Field::ColorScheme
+        | Field::SurfaceStyle
+        | Field::HostedLocale) => {
+            let labels = match kind {
+                Field::AccentTheme => control::AccentTheme::LABELS,
+                Field::ColorScheme => control::ColorScheme::LABELS,
+                Field::SurfaceStyle => control::SurfaceStyle::LABELS,
+                Field::HostedLocale => control::HostedLocale::LABELS,
+                _ => unreachable!(),
+            };
+            arg.value_parser(PossibleValuesParser::new(labels.iter().copied()))
+                .required(true)
+        }
         Field::ProviderKind => arg
             .value_parser(PossibleValuesParser::new(["oidc", "github"]))
             .required(true),

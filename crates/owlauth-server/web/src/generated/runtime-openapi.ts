@@ -440,6 +440,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        AccentTheme: "teal" | "neutral" | "blue" | "indigo" | "emerald" | "amber" | "rose";
         BrowserAction: {
             csrf: string;
         };
@@ -447,8 +449,10 @@ export interface components {
             csrf: string;
             expires_at: string;
             preparation_id: string;
+            presentation: components["schemas"]["HostedPresentation"];
             project_name: string;
             project_public_id: string;
+            ui_locale?: null | components["schemas"]["HostedLocale"];
         };
         BrowserLogoutPreparation: {
             expires_at: string;
@@ -456,7 +460,10 @@ export interface components {
         };
         BrowserLogoutPrepareRequest: {
             redirect_uri: string;
+            ui_locale?: string | null;
         };
+        /** @enum {string} */
+        ColorScheme: "system" | "light" | "dark";
         CurrentUserResponse: {
             application_id: string;
             authenticated_at: string;
@@ -468,6 +475,7 @@ export interface components {
         EmailChallengeRequest: {
             csrf: string;
             email: string;
+            lang?: string | null;
             method: components["schemas"]["EmailProofMode"];
         };
         EmailChallengeResponse: {
@@ -486,6 +494,15 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "ok" | "unavailable";
+        /** @enum {string} */
+        HostedLocale: "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "pt-BR" | "fr" | "de" | "ar";
+        HostedPresentation: {
+            accent_theme: components["schemas"]["AccentTheme"];
+            color_scheme: components["schemas"]["ColorScheme"];
+            default_locale: components["schemas"]["HostedLocale"];
+            show_powered_by: boolean;
+            surface_style: components["schemas"]["SurfaceStyle"];
+        };
         InteractionBootstrap: {
             application_id: string;
             application_name: string;
@@ -493,11 +510,14 @@ export interface components {
             email_proof_modes: components["schemas"]["EmailProofMode"][];
             expires_at: string;
             interaction_id: string;
+            presentation: components["schemas"]["HostedPresentation"];
             project_name: string;
             project_public_id: string;
             providers: components["schemas"]["PublicProvider"][];
+            selected_provider_key?: string | null;
             session_reuse_available: boolean;
             status: components["schemas"]["InteractionStatus"];
+            ui_locale?: null | components["schemas"]["HostedLocale"];
         };
         /** @enum {string} */
         InteractionStatus: "started" | "verified" | "consumed" | "cancelled";
@@ -507,9 +527,11 @@ export interface components {
         LoginStartRequest: {
             application_id: string;
             pkce_challenge: string;
+            provider_key?: string | null;
             publishable_key: string;
             redirect_uri: string;
             state: string;
+            ui_locale?: string | null;
         };
         LoginStartResponse: {
             expires_at: string;
@@ -526,6 +548,7 @@ export interface components {
             expires_at: string;
             intent_id: string;
             kind: components["schemas"]["MutationKind"];
+            presentation: components["schemas"]["HostedPresentation"];
             project_name: string;
             project_public_id: string;
             providers: components["schemas"]["PublicProvider"][];
@@ -603,6 +626,8 @@ export interface components {
         };
         /** @enum {string} */
         SlotPurpose: "existing_identity" | "new_identity";
+        /** @enum {string} */
+        SurfaceStyle: "grid" | "plain";
         UserProjection: {
             display_name?: string | null;
             locale?: string | null;

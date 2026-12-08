@@ -13,11 +13,12 @@ use owlauth_types::control::{
     ApplicationConfigurationUpdate, CreateApplication, CreateIdentityMutationIntent, CreateProject,
     CreateProvider, CreateServerKey, CreateWebhookEndpoint, DrainMaintenance, EgressMode,
     EmailAssignmentUpdate, EmailPolicyUpdate, LookupUserByEmail, MutationKind, PkceMetadataPolicy,
-    ProjectPolicyUpdate, ProviderEgressPolicy, ProviderEgressPolicyUpdate, ProviderKind,
-    ProviderPreflight, PruneMaintenance, ReplaceProviderSecret, RevisionRequest, RotateSigningKey,
-    RotateWebhookSecret, SmtpConfigUpdate, SmtpConfiguration, SmtpStatus, SmtpTlsMode,
-    TestSmtpConfiguration, TokenEndpointAuthMethod, UpdateApplication, UpdateProject,
-    UpdateProvider, UpdateWebhookEndpoint,
+    ProjectPolicyUpdate, ProjectPresentationUpdate, ProviderEgressPolicy,
+    ProviderEgressPolicyUpdate, ProviderKind, ProviderPreflight, PruneMaintenance,
+    ReplaceProviderSecret, RevisionRequest, RotateSigningKey, RotateWebhookSecret,
+    SmtpConfigUpdate, SmtpConfiguration, SmtpStatus, SmtpTlsMode, TestSmtpConfiguration,
+    TokenEndpointAuthMethod, UpdateApplication, UpdateProject, UpdateProvider,
+    UpdateWebhookEndpoint,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -353,6 +354,7 @@ impl ControlService {
         let p = project.ok_or_else(|| invalid("project"))?;
         match op {
             "getProject" => db::get(conn, db::PROJECT, "id=$1", args![p]).await,
+            "getProjectPresentation" => db::get(conn, db::PRESENTATION, "id=$1", args![p]).await,
             "getProjectPolicy" => db::get(conn, db::POLICY, "id=$1", args![p]).await,
             "getProjectOverview" => db::overview(conn, p).await,
             "listApplications" => list_project(conn, call, p, db::APPLICATION).await,
@@ -460,6 +462,7 @@ impl ControlService {
         let p = project.ok_or_else(|| invalid("project"))?;
         if op.ends_with("Project")
             || op == "updateProjectPolicy"
+            || op == "updateProjectPresentation"
             || op == "updateEmailPolicy"
             || op == "updateProviderEgressPolicy"
         {
@@ -655,6 +658,14 @@ async fn project_mutation(
             }
             db::change(conn, db::PROJECT, "UPDATE projects SET name=$3,belongs_to=$4,security_revision=security_revision+1,updated_at=now()
                 WHERE id=$1 AND security_revision=$2 RETURNING *", args![p,revision(input.expected_revision)?,label(&input.name)?,input.belongs_to]).await
+        }
+        "updateProjectPresentation" => {
+            let input: ProjectPresentationUpdate = call.input()?;
+            db::change(conn, db::PRESENTATION, "UPDATE projects SET accent_theme=$3,color_scheme=$4,surface_style=$5,
+                 show_powered_by=$6,default_locale=$7,presentation_revision=presentation_revision+1,updated_at=now()
+                 WHERE id=$1 AND presentation_revision=$2 RETURNING *",
+                 args![p,revision(input.expected_revision)?,input.accent_theme.as_str(),input.color_scheme.as_str(),
+                     input.surface_style.as_str(),input.show_powered_by,input.default_locale.as_str()]).await
         }
         "updateProjectPolicy" => {
             let input: ProjectPolicyUpdate = call.input()?;

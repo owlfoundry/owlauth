@@ -14,3 +14,14 @@ The deployment-wide operator bearer remains the credential for CLI, API clients,
 Browser session endpoints require the exact Control `Origin`, `Sec-Fetch-Site: same-origin`, and `X-OwlAuth-Console: 1`. Cookie-authenticated `/v1/*` requests require that custom header, exact `Origin` on mutations, and same-origin fetch metadata whenever supplied. Cookies are not accepted by Auth or MCP. Handle one-time secret reveals explicitly and keep their values out of caches, telemetry, and browsing history. Runtime must not import Server API or Control contracts.
 
 Use distinct browser surfaces, maintain same-origin boundaries, and apply product UI requirements in [chapter 12](12-product-ui-and-interaction-design.md).
+
+## Hosted presentation and locale
+
+Project presentation is a typed set of choices: accent (`teal`, `neutral`, `blue`, `indigo`, `emerald`, `amber`, `rose`), color scheme (`system`, `light`, `dark`), surface (`grid`, `plain`), optional OwlAuth attribution, and a default locale. Defaults are teal, system, grid, visible attribution, and English. Changes advance `presentation_revision` independently of `security_revision` and do not invalidate login interactions or browser sessions.
+
+Both browser surfaces support `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de`, and `ar`. Arabic uses RTL.
+
+- **Control Console:** Resolve the first supported locale from `?lang`, the saved preference, browser language preferences, then `en`. A supported URL hint is saved and only `lang` is removed from the URL. Switching language updates the preference and document without adding a query parameter. The dedicated Control locale module can read and write only the non-secret `owlauth.console.locale` key in `localStorage`; no credentials or session state are stored there. Restricted storage does not block language selection.
+- **Hosted Runtime:** Resolve the first supported locale from `?lang`, the bootstrap `ui_locale` hint, browser language preferences, Project default, then `en`. The switcher updates only `lang` without navigation or reintroducing a consumed proof fragment. Runtime never reads or writes browser storage.
+
+Runtime sets the typed theme, color scheme, and surface on the document before styles load. Pages without verified Project context use the safe defaults. Hosted assets, including the Arabic font, are same-origin and require no inline script, inline style allowance, or additional CSP origins.

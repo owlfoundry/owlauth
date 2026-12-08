@@ -1,16 +1,32 @@
 import { LocaleProvider, useDocumentTitle } from "../shared/i18n";
 import { useRuntimeT } from "./i18n";
-import type { RuntimeBootstrap } from "./bootstrap";
+import { defaultPresentation } from "./bootstrap";
+import type { HostedPresentation, RuntimeBootstrap } from "./bootstrap";
+import { resolveHostedLocale, rememberHostedLocale } from "./i18n/locale";
+import { PresentationContext } from "./presentation";
 import { TerminalView } from "./components/TerminalView";
 import { BrowserLogoutFlow } from "./flows/BrowserLogoutFlow";
 import { EmailMagicFlow } from "./flows/EmailMagicFlow";
 import { IdentityMutationFlow } from "./flows/IdentityMutationFlow";
 import { LoginFlow } from "./flows/LoginFlow";
 
+export function bootstrapLocale(bootstrap: RuntimeBootstrap) {
+  const data = "data" in bootstrap ? bootstrap.data : undefined;
+  return resolveHostedLocale(
+    data && "ui_locale" in data ? data.ui_locale : undefined,
+    data?.presentation.default_locale,
+  );
+}
+
 export function App({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
+  const presentation: HostedPresentation =
+    "data" in bootstrap ? bootstrap.data.presentation : defaultPresentation;
+  const initial = bootstrapLocale(bootstrap);
   return (
-    <LocaleProvider>
-      <RuntimeFlow bootstrap={bootstrap} />
+    <LocaleProvider initial={initial} onChange={rememberHostedLocale}>
+      <PresentationContext.Provider value={presentation}>
+        <RuntimeFlow bootstrap={bootstrap} />
+      </PresentationContext.Provider>
     </LocaleProvider>
   );
 }

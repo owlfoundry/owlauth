@@ -1,4 +1,4 @@
-import { useRuntimeT } from "../i18n";
+import { useNameIsolation, useRuntimeT } from "../i18n";
 import { useState } from "react";
 
 import { Button, InlineAlert } from "../../shared/ui";
@@ -12,6 +12,7 @@ import { useSubmission } from "../submission";
 
 export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootstrap }) {
   const t = useRuntimeT();
+  const isolate = useNameIsolation();
   const shared = useSharedT();
   const { csrf, project_name, project_public_id, preparation_id } = data;
   const [state, setState] = useState<"ready" | "expired" | "cancelled" | "continuing">("ready");
@@ -48,7 +49,7 @@ export function BrowserLogoutFlow({ data }: { readonly data: BrowserLogoutBootst
   return (
     <HostedShell
       projectName={project_name}
-      title={t("signOutOf", { project: project_name })}
+      title={t("signOutOf", { project: isolate(project_name) })}
       subtitle={t("logoutDescription")}
     >
       <div className="grid gap-3">

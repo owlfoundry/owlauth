@@ -28,10 +28,15 @@ import either plane.
 | `dist/control/`                    | Tracked prepared Control assets and normalized server manifest      |
 
 Vite is configured to emit no shared cross-plane chunks. The source scanner rejects plane-crossing
-imports, inline style mutations, browser storage APIs, remote URLs, and `@owlauth/client` imports.
-Each Tailwind entry scans only its own plane and `src/shared/`. Prepared manifests separate eager
-scripts and stylesheets from the full asset allowlist, which includes the bundled Latin variable
-fonts (`Inter Variable` and `JetBrains Mono Variable`).
+imports, inline style mutations, unreviewed remote URLs, and `@owlauth/client` imports. The only
+allowed browser storage access is in `control/i18n/storage.ts`, which reads and writes the
+non-secret `owlauth.console.locale` preference. All other `localStorage` access and any use of
+`sessionStorage`, `indexedDB`, `caches`, or `document.cookie` are forbidden. Runtime has no browser
+storage access. Each Tailwind entry scans only its own plane and `src/shared/`. Prepared manifests
+separate eager scripts and stylesheets from the full asset allowlist, which includes the bundled
+Latin variable fonts (`Inter Variable` and `JetBrains Mono Variable`). Runtime also bundles the
+[Noto Sans Arabic variable font](OFL-Noto-Sans-Arabic.txt) and requests it only when the Hosted
+document uses Arabic.
 
 ## Commands
 

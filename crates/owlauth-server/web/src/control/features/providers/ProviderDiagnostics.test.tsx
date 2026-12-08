@@ -4,7 +4,7 @@ import { ProviderDiagnostics } from "./ProviderDiagnostics";
 
 it("shows the actionable failure and the discovered metadata", () => {
   render(
-    <LocaleProvider>
+    <LocaleProvider initial="en" onChange={() => undefined}>
       <ProviderDiagnostics
         result={{
           issuer: "https://issuer.example/tenant",
@@ -39,14 +39,14 @@ it("shows the actionable failure and the discovered metadata", () => {
 
 it("accepts legacy preflight results and keeps successful metadata collapsible", () => {
   const { rerender } = render(
-    <LocaleProvider>
+    <LocaleProvider initial="en" onChange={() => undefined}>
       <ProviderDiagnostics result={{ issuer: "https://issuer.example", allowed: true }} />
     </LocaleProvider>,
   );
   expect(screen.getByText("Preflight checks passed.")).toBeVisible();
   expect(screen.queryByText("Discovered OIDC metadata")).not.toBeInTheDocument();
   rerender(
-    <LocaleProvider>
+    <LocaleProvider initial="en" onChange={() => undefined}>
       <ProviderDiagnostics
         result={{
           issuer: "https://issuer.example",

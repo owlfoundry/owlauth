@@ -3,6 +3,7 @@ import createClient from "openapi-fetch";
 import type { components, paths } from "../generated/runtime-openapi";
 import { assertSameOriginPlaneUrl, readConfiguredBase } from "../shared/configured-base";
 import { isBoundedText, isRecord, isUuid } from "./bootstrap";
+import type { Locale } from "../shared/i18n/locale";
 import type { MagicBootstrap } from "./bootstrap";
 
 import { RuntimeRequestError } from "./errors";
@@ -128,7 +129,11 @@ function magicDestination(data: MagicBootstrap) {
   return { kind: "login", params: { ...params, interaction } } as const;
 }
 
-export async function confirmEmailMagic(data: MagicBootstrap, transferToken: string) {
+export async function confirmEmailMagic(
+  data: MagicBootstrap,
+  transferToken: string,
+  locale: Locale,
+) {
   const destination = magicDestination(data);
   if (destination === null) throw new Error("Invalid email confirmation route");
   const body = { challenge_id: data.challenge_id, csrf: data.csrf, transfer_token: transferToken };
@@ -142,6 +147,7 @@ export async function confirmEmailMagic(data: MagicBootstrap, transferToken: str
     if (!reply.slot.verified || reply.slot.id !== destination.params.slot) {
       throw new Error("Email proof was not confirmed");
     }
+    destination.after.searchParams.set("lang", locale);
     hostedNavigation.replace(destination.after);
   } else {
     const reply = checkedReply(

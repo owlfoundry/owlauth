@@ -251,7 +251,9 @@ class Client:
     def get_jwks(self) -> JwksDocument:
         return self._request(f"{self._project}/.well-known/jwks.json", 200, _jwks)
 
-    def start_login(self, redirect_uri: str) -> PendingLogin:
+    def start_login(
+        self, redirect_uri: str, *, ui_locale: str | None = None, provider_key: str | None = None
+    ) -> PendingLogin:
         self._redirect(redirect_uri)
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         nav = self._request(
@@ -264,6 +266,8 @@ class Client:
                 "redirect_uri": redirect_uri,
                 "pkce_challenge": pkce_challenge(verifier),
                 "state": state,
+                **({"ui_locale": ui_locale} if ui_locale is not None else {}),
+                **({"provider_key": provider_key} if provider_key is not None else {}),
             },
         )
         return PendingLogin(nav.hosted_url, nav.expires_at, redirect_uri, state, verifier)
@@ -303,13 +307,18 @@ class Client:
             self._auth("sessions/logout"), 204, lambda _: None, bearer=access_token
         )
 
-    def prepare_browser_logout(self, access_token: str, redirect_uri: str) -> HostedNavigation:
+    def prepare_browser_logout(
+        self, access_token: str, redirect_uri: str, *, ui_locale: str | None = None
+    ) -> HostedNavigation:
         self._redirect(redirect_uri)
         return self._request(
             self._auth("browser-logout/prepare"),
             201,
             self._navigation,
-            {"redirect_uri": redirect_uri},
+            {
+                "redirect_uri": redirect_uri,
+                **({"ui_locale": ui_locale} if ui_locale is not None else {}),
+            },
             access_token,
         )
 

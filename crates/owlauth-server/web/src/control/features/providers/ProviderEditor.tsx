@@ -217,7 +217,7 @@ export function ProviderEditor({
   return (
     <SideSheet
       open
-      side="right"
+      side="end"
       title={
         provider === undefined ? t("configureProvider", { provider: name }) : t("editProvider")
       }
@@ -278,7 +278,7 @@ export function ProviderEditor({
             ) : (
               <CopyValue value={preview} label={t("copyCallbackUri", { provider: name })} />
             )}
-            <ol className="list-decimal space-y-1 pl-5 text-sm text-owl-muted">
+            <ol className="list-decimal space-y-1 ps-5 text-sm text-owl-muted">
               <li>
                 {t(
                   preset === "google"

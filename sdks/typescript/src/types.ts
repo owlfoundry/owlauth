@@ -72,3 +72,14 @@ export interface CurrentUser {
   authenticated_at: string;
   session_expires_at: string;
 }
+
+export interface StartLoginOptions {
+  /** Hosted UI language preference. Omit for compatibility with older servers. */
+  ui_locale?: string;
+  /** Exact Provider key from the application's public configuration. */
+  provider_key?: string;
+}
+
+export interface BrowserLogoutOptions {
+  ui_locale?: string;
+}

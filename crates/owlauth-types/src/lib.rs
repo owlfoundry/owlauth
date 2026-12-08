@@ -52,5 +52,6 @@ macro_rules! routes {
 pub mod control;
 pub mod export;
 pub mod health;
+pub mod presentation;
 pub mod runtime;
 pub mod server;

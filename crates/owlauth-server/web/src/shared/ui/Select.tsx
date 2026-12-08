@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 interface Choice {
   readonly value: string;
   readonly label: string;
+  readonly lang?: string;
   readonly badge?: string | undefined;
   readonly detail?: string | undefined;
 }
@@ -146,7 +147,7 @@ export function Select({
         aria-controls={listId}
         aria-activedescendant={open && active !== undefined ? optionId(index) : undefined}
         disabled={disabled}
-        className={`flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md border border-owl-border-strong/80 bg-owl-surface px-3 py-2 text-left text-sm text-owl-ink shadow-xs transition-colors hover:border-owl-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-owl-accent disabled:cursor-not-allowed disabled:opacity-60 ${className ?? ""}`}
+        className={`flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md border border-owl-border-strong/80 bg-owl-surface px-3 py-2 text-start text-sm text-owl-ink shadow-xs transition-colors hover:border-owl-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-owl-accent disabled:cursor-not-allowed disabled:opacity-60 ${className ?? ""}`}
         onClick={() => {
           if (open) setOpen(false);
           else show(Math.max(selected, 0));
@@ -189,7 +190,9 @@ export function Select({
       >
         {icon}
         <span className="min-w-0 flex-1">
-          <span className="block truncate">{current?.label ?? placeholder}</span>
+          <span className="block truncate" lang={current?.lang}>
+            {current?.label ?? placeholder}
+          </span>
           {current?.detail && (
             <small className="block truncate text-owl-muted" title={current.detail}>
               {current.detail}
@@ -222,6 +225,7 @@ export function Select({
               id={optionId(position)}
               key={option.value}
               role="option"
+              lang={option.lang}
               tabIndex={-1}
               aria-selected={position === selected}
               aria-label={[option.label, option.detail, option.badge].filter(Boolean).join(" ")}

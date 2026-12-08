@@ -2,23 +2,27 @@ import { expect, test } from "vitest";
 
 import { formatDateTime, formatDuration, interpolate } from "./format";
 import { splitMessage } from "./messages";
-import { normalizeLocale, resolveInitialLocale } from "./locale";
+import { browserLocale, normalizeLocale, queryLocale } from "./locale";
 
-test.each(["zh", "zh-CN", "zh-Hans", "zh-SG", "zh-TW", "ZH-hK"])(
-  "normalizes %s to Simplified Chinese",
-  (locale) => {
-    expect(normalizeLocale(locale)).toBe("zh-CN");
-  },
-);
+test.each([
+  ["zh", "zh-CN"],
+  ["zh-Hans", "zh-CN"],
+  ["zh-TW", "zh-TW"],
+  ["ZH-hK", "zh-TW"],
+  ["pt-PT", "pt-BR"],
+  ["ja-JP", "ja"],
+  ["es-419", "es"],
+  ["english", undefined],
+])("normalizes %s to %s", (input, expected) => {
+  expect(normalizeLocale(input)).toBe(expected);
+});
 
-test("resolves query overrides, then the first supported browser language, then English", () => {
-  const preferences = { languages: ["fr", "en-GB", "zh-HK"], language: "zh-CN" };
-  expect(resolveInitialLocale("?lang=zh-Hans", preferences)).toBe("zh-CN");
-  expect(resolveInitialLocale("?lang=de", preferences)).toBe("en");
-  expect(resolveInitialLocale("", { languages: ["fr", "zh-TW"], language: "en" })).toBe("zh-CN");
-  expect(resolveInitialLocale("", { languages: ["fr"], language: "zh-SG" })).toBe("zh-CN");
-  expect(resolveInitialLocale("", { languages: ["fr"], language: "de" })).toBe("en");
-  expect(normalizeLocale("english")).toBeUndefined();
+test("recognizes the query hint and finds the first supported browser language", () => {
+  expect(queryLocale("?lang=zh-Hant&other=1")).toBe("zh-TW");
+  expect(queryLocale("?lang=it")).toBeUndefined();
+  expect(browserLocale({ languages: ["it", "fr-CA", "ja"], language: "es" })).toBe("fr");
+  expect(browserLocale({ languages: ["it"], language: "ar-EG" })).toBe("ar");
+  expect(browserLocale({ languages: ["it"], language: "hi" })).toBeUndefined();
 });
 
 test("interpolates own parameters as plain text without recursively interpreting values", () => {

@@ -1,7 +1,7 @@
 import { OwlAuthError } from "./errors.js";
 import type {
-  ClientConfig, CurrentUser, HostedNavigation, JwksDocument, PendingLogin,
-  PublicApplicationConfig, PublicProvider, SessionTokens, ValidatedCallback,
+  BrowserLogoutOptions, ClientConfig, CurrentUser, HostedNavigation, JwksDocument, PendingLogin,
+  PublicApplicationConfig, PublicProvider, SessionTokens, StartLoginOptions, ValidatedCallback,
 } from "./types.js";
 
 const MAX_BODY = 1024 * 1024;
@@ -205,13 +205,15 @@ export class Client {
     return this.#request(`${this.#project}/.well-known/jwks.json`, 200, jwksShape);
   }
 
-  async startLogin(redirectUri: string): Promise<PendingLogin> {
+  async startLogin(redirectUri: string, options: StartLoginOptions = {}): Promise<PendingLogin> {
     this.#redirect(redirectUri);
     const state = nonce();
     const pkce_verifier = nonce();
     const result = await this.#request(this.#auth("login/start"), 201, hostedShape, {
       application_id: this.#application, publishable_key: this.#publishableKey,
       redirect_uri: redirectUri, pkce_challenge: await pkceChallenge(pkce_verifier), state,
+      ...(options.ui_locale === undefined ? {} : { ui_locale: options.ui_locale }),
+      ...(options.provider_key === undefined ? {} : { provider_key: options.provider_key }),
     });
     return record({ ...this.#navigation(result), redirect_uri: redirectUri, state, pkce_verifier },
       "hosted_url", "pkce_verifier", "state");
@@ -237,10 +239,10 @@ export class Client {
     return this.#request(this.#auth("sessions/logout"), 204, (v): v is void => v === undefined, undefined, accessToken);
   }
 
-  async prepareBrowserLogout(accessToken: string, redirectUri: string): Promise<HostedNavigation> {
+  async prepareBrowserLogout(accessToken: string, redirectUri: string, options: BrowserLogoutOptions = {}): Promise<HostedNavigation> {
     this.#redirect(redirectUri);
     const result = await this.#request(this.#auth("browser-logout/prepare"), 201, hostedShape,
-      { redirect_uri: redirectUri }, accessToken);
+      { redirect_uri: redirectUri, ...(options.ui_locale === undefined ? {} : { ui_locale: options.ui_locale }) }, accessToken);
     return record(this.#navigation(result), "hosted_url");
   }
 

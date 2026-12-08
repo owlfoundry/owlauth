@@ -16,6 +16,8 @@
 
 Composite foreign keys prevent cross-Project links. Ownership-aware uniqueness and partial indexes cover proof identities, live keys/configuration, event fanout, and eligible worker claims. Checks and SQL constraints enforce local shapes; Rust repositories carry cross-row business transitions. Use project-scoped predicates even where a UUID is globally unique. Keep email alias lookup keyed by the Project and supported key versions; encrypted email data and its lookup digest serve different purposes.
 
+Project presentation uses an independent compare-and-swap revision. Browser logout preparations and email challenges can retain a canonical hosted locale. [Hosted presentation](09-hosted-web-surfaces-and-control-auth.md#hosted-presentation-and-locale) defines the presentation contract.
+
 ## Transaction discipline
 
 - Session issuance uses shared Project and Application locks before mutable user/session state; Project lifecycle transitions use exclusive authority. When required, lock the signing row before the user, then the Application binding, browser session, Application session, and affected refresh generation. Revalidate snapshots by revision; do not issue a token from a stale snapshot.

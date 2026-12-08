@@ -118,6 +118,18 @@ async fn finish_login(
 }
 ```
 
+## 托管语言和指定提供商
+
+发起登录或准备浏览器退出登录时，可传入语言提示。如果要在应用内直接展示提供商按钮，请从公开应用配置获取提供商的键，并在发起登录时传入。浏览器仍需访问 OwlAuth 返回的 `hosted_url`。如果指定的提供商不可用，登录会失败，不会自动切换到其他登录方式。
+
+| SDK | 登录选项 | 浏览器退出登录选项 |
+| --- | --- | --- |
+| TypeScript | `startLogin(redirectUri, { ui_locale: "fr", provider_key: "github" })` | `prepareBrowserLogout(token, redirectUri, { ui_locale: "fr" })` |
+| Python | `start_login(redirect_uri, ui_locale="fr", provider_key="github")` | `prepare_browser_logout(token, redirect_uri, ui_locale="fr")` |
+| Rust | `start_login_with_options(redirect_uri, StartLoginOptions { ... })` | `prepare_browser_logout_with_options(token, redirect_uri, BrowserLogoutOptions { ... })` |
+
+连接不支持这些选项的旧服务端时，请省略选项。SDK 不会发送未设置的字段。
+
 ## 会话生命周期
 
 | 操作 | TypeScript | Python 和 Rust |

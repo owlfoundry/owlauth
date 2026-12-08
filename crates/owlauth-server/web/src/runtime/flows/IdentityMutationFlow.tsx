@@ -1,6 +1,6 @@
 import { useSharedT } from "../../shared/i18n";
 import type { RuntimeMessageKey } from "../i18n";
-import { useRuntimeT } from "../i18n";
+import { useNameIsolation, useRuntimeT } from "../i18n";
 import { useId, useState } from "react";
 
 import type { components } from "../../generated/runtime-openapi";
@@ -35,6 +35,7 @@ function ProofSlot({
   readonly onVerified: (id: string) => void;
 }) {
   const t = useRuntimeT();
+  const isolate = useNameIsolation();
   const shared = useSharedT();
   const { csrf, project_public_id, intent_id, providers, email_proof_modes } = data;
   const [emailSelected, setEmailSelected] = useState(false);
@@ -78,13 +79,13 @@ function ProofSlot({
                 onBack={() => {
                   setEmailSelected(false);
                 }}
-                createChallenge={async (email, method) =>
+                createChallenge={async (email, method, lang) =>
                   checkedReply(
                     await runtimeClient().POST(
                       "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/slots/{slot}/email/challenges",
                       {
                         params,
-                        body: { csrf, email, method },
+                        body: { csrf, email, method, lang },
                       },
                     ),
                   )
@@ -143,7 +144,7 @@ function ProofSlot({
                     );
                   }}
                 >
-                  {t("verifyWithProvider", { provider: provider.display_name })}
+                  {t("verifyWithProvider", { provider: isolate(provider.display_name) })}
                 </MethodButton>
               ))}
               {email_proof_modes.length > 0 && (

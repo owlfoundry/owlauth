@@ -9,14 +9,17 @@ export function interpolate(template: string, params: MessageParams = {}): strin
   );
 }
 
-const dateFormatters = {
-  en: new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }),
-  "zh-CN": new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }),
-} satisfies Record<Locale, Intl.DateTimeFormat>;
+const dateFormatters = new Map<Locale, Intl.DateTimeFormat>();
 
 export function formatDateTime(value: string | Date, locale: Locale): string | undefined {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : dateFormatters[locale].format(date);
+  if (Number.isNaN(date.getTime())) return undefined;
+  let formatter = dateFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+    dateFormatters.set(locale, formatter);
+  }
+  return formatter.format(date);
 }
 
 const units = [

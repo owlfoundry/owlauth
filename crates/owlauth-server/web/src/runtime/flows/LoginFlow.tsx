@@ -1,5 +1,5 @@
-import { useRuntimeT } from "../i18n";
-import { useState } from "react";
+import { useNameIsolation, useRuntimeT } from "../i18n";
+import { useEffect, useRef, useState } from "react";
 
 import { providerBrandIcon } from "../../shared/brand/ProviderIcon";
 import { Button, InlineAlert } from "../../shared/ui";
@@ -13,6 +13,7 @@ import { useSubmission } from "../submission";
 
 export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
   const t = useRuntimeT();
+  const isolate = useNameIsolation();
   const {
     project_name,
     application_name,
@@ -41,6 +42,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
       />
     );
   }
+  if (data.selected_provider_key) return <ProviderContinuation data={data} />;
   if (leaving) {
     return (
       <TerminalView
@@ -119,7 +121,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
             );
           }}
         >
-          {t("continueWithProvider", { provider: provider.display_name })}
+          {t("continueWithProvider", { provider: isolate(provider.display_name) })}
         </MethodButton>
       ))}
       {providers.length > 0 && hasEmail && (
@@ -134,7 +136,7 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
   return (
     <HostedShell
       projectName={project_name}
-      title={t("signInTo", { application: application_name })}
+      title={t("signInTo", { application: isolate(application_name) })}
       subtitle={t("chooseSignIn")}
     >
       {hasEmail ? (
@@ -143,13 +145,13 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
           purpose="login"
           sharedSubmission={submission}
           entryBefore={methods}
-          createChallenge={async (email, method) =>
+          createChallenge={async (email, method, lang) =>
             checkedReply(
               await runtimeClient().POST(
                 "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/challenges",
                 {
                   params,
-                  body: { csrf, email, method },
+                  body: { csrf, email, method, lang },
                 },
               ),
             )
@@ -175,5 +177,60 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
         </div>
       )}
     </HostedShell>
+  );
+}
+
+function ProviderContinuation({ data }: { readonly data: InteractionBootstrap }) {
+  const t = useRuntimeT();
+  const isolate = useNameIsolation();
+  const selected = data.providers.find((provider) => provider.key === data.selected_provider_key);
+  const [failed, setFailed] = useState(false);
+  const attempted = useRef(false);
+  useEffect(() => {
+    if (attempted.current || !selected) return;
+    attempted.current = true;
+    void (async () => {
+      try {
+        const reply = checkedReply(
+          await runtimeClient().POST(
+            "/v1/projects/{project_public_id}/auth/interactions/{interaction}/provider",
+            {
+              params: {
+                path: {
+                  project_public_id: data.project_public_id,
+                  interaction: data.interaction_id,
+                },
+              },
+              body: { csrf: data.csrf, provider_key: selected.key },
+            },
+          ),
+        );
+        navigateToReply(reply);
+      } catch {
+        setFailed(true);
+      }
+    })();
+  }, [data, selected]);
+
+  if (!selected || failed) {
+    return (
+      <TerminalView
+        projectName={data.project_name}
+        tone="danger"
+        title={
+          selected
+            ? t("providerContinuationFailed", { provider: isolate(selected.display_name) })
+            : t("providerUnavailable")
+        }
+        message={t("providerRestart")}
+      />
+    );
+  }
+  return (
+    <TerminalView
+      projectName={data.project_name}
+      title={t("providerContinuing", { provider: isolate(selected.display_name) })}
+      message={t("continuingHelp")}
+    />
   );
 }

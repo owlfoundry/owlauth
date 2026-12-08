@@ -133,7 +133,7 @@ export function ToastViewport({
   return (
     <ol
       aria-label={t("notifications")}
-      className="pointer-events-none fixed inset-x-4 bottom-4 z-50 grid max-h-[calc(100dvh-2rem)] gap-2 overflow-y-auto sm:left-auto sm:w-96"
+      className="pointer-events-none fixed inset-x-4 bottom-4 z-50 grid max-h-[calc(100dvh-2rem)] gap-2 overflow-y-auto sm:start-auto sm:w-96"
     >
       {toasts.slice(0, 4).map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />

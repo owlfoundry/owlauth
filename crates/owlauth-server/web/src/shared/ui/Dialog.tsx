@@ -22,7 +22,7 @@ interface ModalDialogProps extends DialogProps {
 }
 
 interface SideSheetProps extends DialogProps {
-  readonly side: "left" | "right";
+  readonly side: "start" | "end";
   readonly dismissible?: boolean;
   readonly size?: "md" | "lg";
   readonly flush?: boolean;
@@ -39,7 +39,7 @@ function NativeDialog({
   onClose,
   actions,
   children,
-}: ModalDialogProps & { readonly side?: "left" | "right"; readonly flush?: boolean }) {
+}: ModalDialogProps & { readonly side?: "start" | "end"; readonly flush?: boolean }) {
   const t = useSharedT();
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -101,7 +101,7 @@ function NativeDialog({
               </div>
             )}
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+          <div className="ms-auto flex shrink-0 items-center gap-1">
             {dismissible && (
               <Button
                 iconOnly

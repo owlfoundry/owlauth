@@ -1,33 +1,24 @@
 import { useLocale, useSharedT } from "../i18n";
-import { SUPPORTED_LOCALES } from "../i18n/locale";
-
-const labels = { en: "EN", "zh-CN": "中文" } as const;
-const names = { en: "English", "zh-CN": "简体中文" } as const;
+import { localeNames, SUPPORTED_LOCALES } from "../i18n/locale";
 
 export function LanguageSwitcher() {
   const { locale, setLocale } = useLocale();
   const t = useSharedT();
   return (
-    <div
-      role="group"
+    <select
       aria-label={t("language")}
-      className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-owl-border bg-owl-sidebar p-0.5"
+      className="min-h-8 min-w-0 max-w-full rounded-md border border-owl-border bg-owl-surface px-2.5 py-0.5 text-xs font-medium text-owl-muted transition-colors hover:border-owl-border-strong hover:text-owl-ink"
+      value={locale}
+      onChange={(event) => {
+        const next = SUPPORTED_LOCALES.find((value) => value === event.currentTarget.value);
+        if (next !== undefined) setLocale(next);
+      }}
     >
-      {SUPPORTED_LOCALES.map((option) => (
-        <button
-          key={option}
-          type="button"
-          lang={option}
-          title={names[option]}
-          aria-pressed={locale === option}
-          className="min-h-7 cursor-pointer rounded-sm px-2 text-xs font-semibold whitespace-nowrap text-owl-muted transition-colors hover:text-owl-ink aria-pressed:bg-owl-surface aria-pressed:text-owl-accent aria-pressed:shadow-sm"
-          onClick={() => {
-            setLocale(option);
-          }}
-        >
-          {labels[option]}
-        </button>
+      {SUPPORTED_LOCALES.map((value) => (
+        <option key={value} value={value} lang={value} dir={value === "ar" ? "rtl" : "ltr"}>
+          {localeNames[value]}
+        </option>
       ))}
-    </div>
+    </select>
   );
 }

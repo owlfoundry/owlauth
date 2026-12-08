@@ -90,6 +90,7 @@ use owlauth_key_provider::{
     OwnerId, OwnerKind, ProjectId, ProtectionContext, ProtectionContextParts,
     ProviderFormatVersion, ProviderId, Scope,
 };
+use owlauth_types::presentation::{HostedLocale, HostedPresentation};
 use owlauth_types::{
     control,
     runtime::{
@@ -116,6 +117,10 @@ use crate::{
 
 const LOGIN_TTL: Duration = Duration::minutes(10);
 const EMAIL_TTL: Duration = Duration::minutes(5);
+// A legacy reader cannot decode the tagged form as base64 or open it in the legacy domain.
+const PINNED_MEMO_PREFIX: &str = "pinned.";
+const PINNED_MEMO_PURPOSE: &[u8] = b"login-memo-pinned";
+const LEGACY_MEMO_PURPOSE: &[u8] = b"login-memo";
 
 #[derive(Serialize, Deserialize)]
 struct Memo {
@@ -123,6 +128,17 @@ struct Memo {
     methods: Vec<(String, i64)>,
     otp: bool,
     magic: bool,
+    #[serde(default)]
+    ui_locale: Option<HostedLocale>,
+    #[serde(default)]
+    selected: Option<SelectedProvider>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SelectedProvider {
+    key: String,
+    id: String,
+    revision: i64,
 }
 
 pub(crate) enum BrowserCookie {
@@ -218,6 +234,21 @@ impl Runtime {
         }
         self.redirect(&request.redirect_uri)?;
         let methods = db::methods(&mut tx, app.project, Some(app.application)).await?;
+        let selected = request
+            .provider_key
+            .as_deref()
+            .map(|key| {
+                let method = methods
+                    .iter()
+                    .find(|method| method.provider_key == key)
+                    .ok_or_else(|| invalid("unavailable login provider"))?;
+                Ok::<_, AppError>(SelectedProvider {
+                    key: method.provider_key.clone(),
+                    id: method.id.to_string(),
+                    revision: method.security_revision,
+                })
+            })
+            .transpose()?;
         let id = Uuid::new_v4();
         let proof = secret()?;
         let context: &[&[u8]] = &[app.project.as_bytes(), id.as_bytes()];
@@ -229,16 +260,26 @@ impl Runtime {
                 .collect(),
             otp: app.otp,
             magic: app.magic,
+            ui_locale: request
+                .ui_locale
+                .as_deref()
+                .and_then(HostedLocale::normalize),
+            selected,
         };
-        let state = URL_SAFE_NO_PAD.encode(
-            self.keys
-                .seal(
-                    b"login-memo",
-                    context,
-                    &serde_json::to_vec(&memo).map_err(internal)?,
-                )
-                .map_err(internal)?,
-        );
+        let (prefix, purpose) = if memo.selected.is_some() {
+            (PINNED_MEMO_PREFIX, PINNED_MEMO_PURPOSE)
+        } else {
+            ("", LEGACY_MEMO_PURPOSE)
+        };
+        let sealed = self
+            .keys
+            .seal(
+                purpose,
+                context,
+                &serde_json::to_vec(&memo).map_err(internal)?,
+            )
+            .map_err(internal)?;
+        let state = format!("{prefix}{}", URL_SAFE_NO_PAD.encode(sealed));
         let expires = self.clock.now() + LOGIN_TTL;
         let bootstrap = self.digest(b"interaction-bootstrap", context, proof.as_bytes())?;
         db::start(
@@ -302,7 +343,8 @@ impl Runtime {
             memo.methods
                 .contains(&(method.id.to_string(), method.security_revision))
         });
-        let reused = self.browser(&mut tx, app.project, browser).await?.is_some();
+        let reused =
+            memo.selected.is_none() && self.browser(&mut tx, app.project, browser).await?.is_some();
         let dto = InteractionBootstrap {
             project_public_id: app.project_public,
             project_name: app.project_name,
@@ -311,8 +353,15 @@ impl Runtime {
             application_name: app.name,
             status: InteractionStatus::Started,
             providers: public_methods(&methods)?,
-            email_proof_modes: modes(app.otp && memo.otp, app.magic && memo.magic),
+            email_proof_modes: if memo.selected.is_some() {
+                Vec::new()
+            } else {
+                modes(app.otp && memo.otp, app.magic && memo.magic)
+            },
             session_reuse_available: reused,
+            presentation: db::presentation(&mut tx, app.project).await?,
+            ui_locale: memo.ui_locale,
+            selected_provider_key: memo.selected.map(|selected| selected.key),
             csrf,
             expires_at: timestamp(interaction.expires_at)?,
         };
@@ -337,7 +386,11 @@ impl Runtime {
         if !memo.methods.contains(&(
             provider.method.id.to_string(),
             provider.method.security_revision,
-        )) {
+        )) || memo.selected.is_some_and(|selected| {
+            selected.key != provider_key
+                || selected.id != provider.method.id.to_string()
+                || selected.revision != provider.method.security_revision
+        }) {
             return Err(unauthorized());
         }
         let policy = db::egress_policy(&mut tx, app.project).await?;
@@ -664,8 +717,7 @@ impl Runtime {
         project: &str,
         id: Uuid,
         browser: BrowserProof<'_>,
-        email: &str,
-        mode: EmailProofMode,
+        input: &runtime::EmailChallengeRequest,
     ) -> Result<EmailChallengeResponse, AppError> {
         let mut tx = self.pool.begin().await?;
         let app = self.interaction_project(&mut tx, project, id).await?;
@@ -674,15 +726,23 @@ impl Runtime {
         let interaction = db::interaction(&mut tx, &app, id, true).await?;
         self.login_proof(&app, &interaction, browser)?;
         let memo = self.memo(app.project, &interaction)?;
-        if !modes(app.otp && memo.otp, app.magic && memo.magic).contains(&mode) {
+        if memo.selected.is_some()
+            || !modes(app.otp && memo.otp, app.magic && memo.magic).contains(&input.method)
+        {
             return Err(unauthorized());
         }
         let new = self.email_job(
             app.project,
             Target::Login(id),
-            email,
-            mode,
+            &input.email,
+            input.method,
             interaction.expires_at,
+            input
+                .lang
+                .as_deref()
+                .and_then(HostedLocale::normalize)
+                .or(memo.ui_locale)
+                .unwrap_or(db::presentation(&mut tx, app.project).await?.default_locale),
         )?;
         let response = EmailChallengeResponse {
             challenge_id: new.id.to_string(),
@@ -701,6 +761,7 @@ impl Runtime {
         email: &str,
         mode: EmailProofMode,
         deadline: OffsetDateTime,
+        lang: HostedLocale,
     ) -> Result<db::NewEmail, AppError> {
         let recipient = canonical_email(email)?;
         let id = Uuid::new_v4();
@@ -710,13 +771,10 @@ impl Runtime {
             .keys
             .seal(b"challenge-email", context, recipient.as_bytes())
             .map_err(internal)?;
-        let (value, text_body, label) = match mode {
+        let (value, displayed_proof, label) = match mode {
             EmailProofMode::Otp => {
                 let code = generate_otp()?;
-                let text = format!(
-                    "Your verification code is {code}. If you did not request this message, ignore it."
-                );
-                (code, text, "otp")
+                (code.clone(), code, "otp")
             }
             EmailProofMode::MagicLink => {
                 let token = secret()?;
@@ -725,18 +783,16 @@ impl Runtime {
                 } else {
                     "/auth/identity-mutations/email/confirm"
                 };
-                let url = self.hosted(&format!("{prefix}/{id}#{token}"));
-                let text = format!(
-                    "Continue verifying your email: {url}\nIf you did not request this message, ignore it."
-                );
-                (token, text, "magic_link")
+                let url = self.hosted(&format!("{prefix}/{id}?lang={}#{token}", lang.as_str()));
+                (token, url, "magic_link")
             }
         };
+        let (subject, text_body) = super::mail::proof_copy(lang, mode, &displayed_proof);
         let proof = self.digest(b"email-proof", context, value.as_bytes())?;
         let json = Zeroizing::new(
             serde_json::to_vec(
                 &serde_json::json!({"message_id": format!("<{job_id}@owlauth.invalid>"),
-            "recipient": recipient, "subject": "Verify your email", "text_body": text_body}),
+            "recipient": recipient, "subject": subject, "text_body": text_body}),
             )
             .map_err(internal)?,
         );
@@ -752,6 +808,7 @@ impl Runtime {
             target,
             id,
             method: label,
+            lang,
             envelope,
             proof,
             expires: deadline.min(self.clock.now() + EMAIL_TTL),
@@ -1033,6 +1090,9 @@ impl Runtime {
         .await?;
         let interaction = db::interaction(&mut tx, &app, id, true).await?;
         self.login_proof(&app, &interaction, proof)?;
+        if self.memo(app.project, &interaction)?.selected.is_some() {
+            return Err(unauthorized());
+        }
         let target = Target::Login(id);
         if db::method_selected(&mut tx, app.project, target, true).await?
             || db::method_selected(&mut tx, app.project, target, false).await?
@@ -1209,13 +1269,18 @@ impl Runtime {
     }
 
     fn memo(&self, project: Uuid, interaction: &Interaction) -> Result<Memo, AppError> {
-        let bytes = URL_SAFE_NO_PAD
-            .decode(&interaction.client_state)
-            .map_err(internal)?;
+        let (encoded, purpose) = interaction
+            .client_state
+            .strip_prefix(PINNED_MEMO_PREFIX)
+            .map_or(
+                (interaction.client_state.as_str(), LEGACY_MEMO_PURPOSE),
+                |encoded| (encoded, PINNED_MEMO_PURPOSE),
+            );
+        let bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(internal)?;
         let data = self
             .keys
             .open(
-                b"login-memo",
+                purpose,
                 &[project.as_bytes(), interaction.id.as_bytes()],
                 &bytes,
             )
@@ -1419,6 +1484,19 @@ pub(crate) struct MagicPage {
     pub csrf: String,
     pub challenge_id: String,
     pub after: Option<String>,
+    pub presentation: HostedPresentation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_locale: Option<HostedLocale>,
+}
+
+#[derive(sqlx::FromRow)]
+struct MagicContext {
+    project_id: Uuid,
+    project: String,
+    project_name: String,
+    interaction_id: Option<Uuid>,
+    mutation_slot_id: Option<Uuid>,
+    lang: Option<String>,
 }
 
 impl Runtime {
@@ -1430,11 +1508,20 @@ impl Runtime {
         transfer: Option<&str>,
     ) -> Result<(MagicPage, Option<String>), AppError> {
         let mut tx = self.pool.begin().await?;
-        let (project_id, project, project_name, interaction, slot): (Uuid, String, String, Option<Uuid>, Option<Uuid>) = sqlx::query_as(
-            "SELECT c.project_id,p.public_id,p.name,c.interaction_id,c.mutation_slot_id FROM email_challenges c JOIN projects p ON p.id=c.project_id
+        let row: MagicContext = sqlx::query_as(
+            "SELECT c.project_id,p.public_id AS project,p.name AS project_name,c.interaction_id,c.mutation_slot_id,c.lang
+             FROM email_challenges c JOIN projects p ON p.id=c.project_id
              WHERE c.id=$1 AND c.method='magic_link' AND c.expires_at>now() AND c.consumed_at IS NULL AND c.attempts<5 AND p.status='active'")
             .bind(challenge).fetch_optional(&mut *tx).await?.ok_or_else(unauthorized)?;
-        let (action, csrf, after, issued) = match (mutation, interaction, slot) {
+        let MagicContext {
+            project_id,
+            project,
+            project_name,
+            interaction_id,
+            mutation_slot_id,
+            lang,
+        } = row;
+        let (action, csrf, after, issued) = match (mutation, interaction_id, mutation_slot_id) {
             (false, Some(id), None) => {
                 let app = self.interaction_project(&mut tx, &project, id).await?;
                 if !app.magic {
@@ -1442,48 +1529,9 @@ impl Runtime {
                 }
                 app.lock(&mut tx).await?;
                 let interaction = db::interaction(&mut tx, &app, id, true).await?;
-                let binding = cookie.and_then(|cookie| {
-                    self.login_binding(&app, &interaction, cookie)
-                        .ok()
-                        .map(|version| (cookie, version))
-                });
-                let valid_transfer = match transfer {
-                    Some(token) => {
-                        let email = db::email(
-                            &mut tx,
-                            project_id,
-                            challenge,
-                            Target::Login(id),
-                            "magic_link",
-                        )
-                        .await?;
-                        self.transfer_csrf(project_id, id, &email, token).ok()
-                    }
-                    None => None,
-                };
-                let (csrf, issued) = if let Some((cookie, v)) = binding {
-                    (
-                        self.csrf(
-                            b"interaction-csrf",
-                            &[app.project.as_bytes(), id.as_bytes()],
-                            v,
-                            cookie,
-                        )?,
-                        None,
-                    )
-                } else if let Some(csrf) = valid_transfer {
-                    (csrf, None)
-                } else {
-                    let transfer = secret()?;
-                    let context: &[&[u8]] =
-                        &[project_id.as_bytes(), id.as_bytes(), challenge.as_bytes()];
-                    let digest = self.digest(b"email-transfer", context, transfer.as_bytes())?;
-                    db::bind_email_transfer(&mut tx, project_id, id, challenge, digest).await?;
-                    (
-                        self.csrf(b"email-transfer-csrf", context, digest.version, &transfer)?,
-                        Some(transfer),
-                    )
-                };
+                let (csrf, issued) = self
+                    .login_magic_binding(&mut tx, &app, &interaction, challenge, cookie, transfer)
+                    .await?;
                 (
                     format!("/v1/projects/{project}/auth/interactions/{id}/email/magic/confirm"),
                     csrf,
@@ -1514,6 +1562,7 @@ impl Runtime {
             }
             _ => return Err(unauthorized()),
         };
+        let presentation = db::presentation(&mut tx, project_id).await?;
         tx.commit().await?;
         Ok((
             MagicPage {
@@ -1524,8 +1573,48 @@ impl Runtime {
                 csrf,
                 challenge_id: challenge.to_string(),
                 after,
+                presentation,
+                ui_locale: lang.as_deref().and_then(HostedLocale::normalize),
             },
             issued,
         ))
+    }
+
+    async fn login_magic_binding(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        app: &App,
+        interaction: &Interaction,
+        challenge: Uuid,
+        cookie: Option<&str>,
+        transfer: Option<&str>,
+    ) -> Result<(String, Option<String>), AppError> {
+        let id = interaction.id;
+        let project = app.project;
+        if let Some((cookie, version)) = cookie.and_then(|cookie| {
+            self.login_binding(app, interaction, cookie)
+                .ok()
+                .map(|version| (cookie, version))
+        }) {
+            let csrf = self.csrf(
+                b"interaction-csrf",
+                &[project.as_bytes(), id.as_bytes()],
+                version,
+                cookie,
+            )?;
+            return Ok((csrf, None));
+        }
+        if let Some(token) = transfer {
+            let email = db::email(tx, project, challenge, Target::Login(id), "magic_link").await?;
+            if let Ok(csrf) = self.transfer_csrf(project, id, &email, token) {
+                return Ok((csrf, None));
+            }
+        }
+        let transfer = secret()?;
+        let context: &[&[u8]] = &[project.as_bytes(), id.as_bytes(), challenge.as_bytes()];
+        let digest = self.digest(b"email-transfer", context, transfer.as_bytes())?;
+        db::bind_email_transfer(tx, project, id, challenge, digest).await?;
+        let csrf = self.csrf(b"email-transfer-csrf", context, digest.version, &transfer)?;
+        Ok((csrf, Some(transfer)))
     }
 }

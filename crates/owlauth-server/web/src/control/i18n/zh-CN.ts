@@ -1,4 +1,4 @@
-import type { en } from "./en";
+import type { ControlMessageKey } from "./en";
 
 export const zhCN = {
   changeSaved: "更改已保存",
@@ -566,4 +566,28 @@ export const zhCN = {
   mutationMerge: "合并",
   disableEndpointQuestion: "停用端点？",
   activateEndpointQuestion: "启用端点？",
-} satisfies Record<keyof typeof en, string>;
+  projectPresentation: "托管身份验证",
+  projectPresentationHelp: "设置此项目托管身份验证页面的外观和回退语言。",
+  presentationAccent: "强调色",
+  presentationScheme: "配色模式",
+  presentationSurface: "背景",
+  presentationLocale: "默认语言",
+  presentationAttribution: "显示“OwlAuth 安全防护”",
+  presentationPreview: "实时预览",
+  presentationSaved: "已保存托管身份验证设置。",
+  presentationConflict: "设置已在其他位置更新。请重新加载当前设置后再保存。",
+  presentationReload: "重新加载当前设置",
+  presentationSave: "保存外观设置",
+  presentationTeal: "青色",
+  presentationNeutral: "中性色",
+  presentationBlue: "蓝色",
+  presentationIndigo: "靛蓝",
+  presentationEmerald: "翠绿",
+  presentationAmber: "琥珀色",
+  presentationRose: "玫红",
+  presentationSystem: "跟随系统",
+  presentationLight: "浅色",
+  presentationDark: "深色",
+  presentationGrid: "网格",
+  presentationPlain: "纯色",
+} satisfies Record<ControlMessageKey, string>;

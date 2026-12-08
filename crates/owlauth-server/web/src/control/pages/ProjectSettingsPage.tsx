@@ -14,6 +14,7 @@ import { useRouteId } from "../app/useRouteIds";
 import { useAfterDiscard, useUnsavedChanges } from "../app/UnsavedChangesGuard";
 import { CommandError, DecisionDialog, useCommand } from "../components/Command";
 import type { Decision } from "../components/Command";
+import { ProjectPresentationSettings } from "./ProjectPresentationSettings";
 import { Resource, ResourceStatus } from "../components/Resources";
 
 export function ProjectSettingsPage() {
@@ -41,6 +42,7 @@ export function ProjectSettingsPage() {
           <PolicyForm key={`${id}:${String(policy.data.revision)}`} id={id} policy={policy.data} />
         )}
       </Resource>
+      <ProjectPresentationSettings id={id} />
       {project.data && project.data.status !== "deleting" && (
         <ProjectLifecycle project={project.data} />
       )}

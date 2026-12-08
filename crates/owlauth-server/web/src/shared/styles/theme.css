@@ -28,6 +28,8 @@
   --owl-muted: #4f625b;
   --owl-subtle: #586a63;
   --owl-accent: #0f766e;
+  --owl-accent-ink: #ffffff;
+  --owl-danger-ink: #ffffff;
   --owl-accent-hover: #0b5f59;
   --owl-accent-soft: #dff4ef;
   --owl-accent-border: #99d5cc;
@@ -66,6 +68,8 @@
   --color-owl-muted: var(--owl-muted);
   --color-owl-subtle: var(--owl-subtle);
   --color-owl-accent: var(--owl-accent);
+  --color-owl-accent-ink: var(--owl-accent-ink);
+  --color-owl-danger-ink: var(--owl-danger-ink);
   --color-owl-accent-hover: var(--owl-accent-hover);
   --color-owl-accent-soft: var(--owl-accent-soft);
   --color-owl-accent-border: var(--owl-accent-border);
@@ -191,11 +195,11 @@
     border-radius: 0;
   }
 
-  .owl-dialog[data-side="left"] {
+  .owl-dialog[data-side="start"] {
     inset-inline-end: auto;
   }
 
-  .owl-dialog[data-side="right"] {
+  .owl-dialog[data-side="end"] {
     inset-inline-start: auto;
   }
 }

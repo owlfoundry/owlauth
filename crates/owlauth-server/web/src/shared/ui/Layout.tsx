@@ -132,7 +132,7 @@ export function DataTable<Row>({
       tabIndex={0}
       className="max-h-[60dvh] overflow-auto rounded-lg border border-owl-border bg-owl-surface shadow-[0_1px_2px_rgb(19_32_28/0.04)]"
     >
-      <table className="w-full border-separate border-spacing-0 text-left text-sm [&_tbody_tr:last-child_th]:border-b-0 [&_tbody_tr:last-child_td]:border-b-0">
+      <table className="w-full border-separate border-spacing-0 text-start text-sm [&_tbody_tr:last-child_th]:border-b-0 [&_tbody_tr:last-child_td]:border-b-0">
         <caption id={id} className="sr-only">
           {label}
         </caption>
@@ -165,7 +165,7 @@ export function DataTable<Row>({
                   <Tag
                     key={columnId}
                     scope={rowHeader ? "row" : undefined}
-                    className={`border-b border-owl-border px-3.5 py-2.5 text-left font-normal ${wrap ? "" : "whitespace-nowrap"}`}
+                    className={`border-b border-owl-border px-3.5 py-2.5 text-start font-normal ${wrap ? "" : "whitespace-nowrap"}`}
                   >
                     {cell(row)}
                   </Tag>

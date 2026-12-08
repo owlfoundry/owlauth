@@ -1,6 +1,8 @@
+import { hostedLoginCopy } from "../../shared/i18n/hosted-login-copy";
 import type { en } from "./en";
 
 export const zhCN = {
+  ...hostedLoginCopy["zh-CN"],
   logoutContinuing: "正在退出登录…",
   logoutContinuingHelp: "即将返回应用。",
   secondExistingAccount: "第二个账号",
@@ -24,7 +26,6 @@ export const zhCN = {
   verifyCodeError: "无法验证此验证码，请重试。",
   resendWait: "（{seconds} 秒后）",
   back: "返回",
-  continueEmail: "使用邮箱继续",
   verifyEmail: "使用邮箱验证",
   enterEmailForCode: "输入邮箱地址，获取一次性验证码。",
   enterEmailForLink: "输入邮箱地址，获取继续操作的链接。",
@@ -48,7 +49,6 @@ export const zhCN = {
   switchToCode: "改用验证码",
   switchToCodeLogin: "此请求使用邮件链接。若要用验证码，请返回应用重新发起登录。",
   switchToCodeMutation: "此请求使用邮件链接。若要用验证码，请联系发送方重新发起验证。",
-  securedBy: "由 OwlAuth 提供安全认证",
   logoutExpiredTitle: "此退出请求已失效",
   logoutExpiredHelp: "请返回应用，重新发起退出请求。",
   logoutCancelled: "已取消退出",
@@ -93,7 +93,6 @@ export const zhCN = {
   noSignInMethods: "没有可用的登录方式",
   noSignInMethodsHelp: "请返回应用，或联系项目管理员协助登录。",
   quickContinue: "已有登录会话",
-  signInTo: "登录 {application}",
   chooseSignIn: "请选择登录方式。",
   signInProviderError: "无法打开此身份提供商。请重试或选择其他登录方式。",
   continueWithProvider: "使用 {provider} 继续",
@@ -106,4 +105,8 @@ export const zhCN = {
   requestNotFound: "此请求已不可用，请返回应用重新发起请求。",
   requestConflict: "请求状态已更新，请返回应用重新发起请求。",
   requestUnavailable: "服务暂时不可用，请稍后重试。",
+  providerContinuing: "正在前往 {provider}…",
+  providerUnavailable: "此登录方式已不可用。",
+  providerRestart: "请返回应用并重新登录。",
+  providerContinuationFailed: "无法前往 {provider}。",
 } satisfies Record<keyof typeof en, string>;

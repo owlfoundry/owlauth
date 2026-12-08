@@ -1,9 +1,19 @@
 import type { components } from "../generated/runtime-openapi";
 
+import { SUPPORTED_LOCALES } from "../shared/i18n/locale";
+
 type Schemas = components["schemas"];
 export type InteractionBootstrap = Schemas["InteractionBootstrap"];
 export type BrowserLogoutBootstrap = Schemas["BrowserLogoutBootstrap"];
 export type MutationBootstrap = Schemas["MutationBootstrap"];
+export type HostedPresentation = Schemas["HostedPresentation"];
+export const defaultPresentation: HostedPresentation = {
+  accent_theme: "teal",
+  color_scheme: "system",
+  surface_style: "grid",
+  show_powered_by: true,
+  default_locale: "en",
+};
 
 interface MagicFields {
   project_public_id: string;
@@ -12,6 +22,8 @@ interface MagicFields {
   csrf: string;
   challenge_id: string;
   transferToken: string | null;
+  presentation: HostedPresentation;
+  ui_locale?: Schemas["HostedLocale"] | null | undefined;
 }
 
 export type MagicBootstrap = MagicFields &
@@ -76,8 +88,21 @@ export function isSlot(value: unknown): value is Schemas["MutationSlot"] {
   );
 }
 
+function isPresentation(value: unknown): value is HostedPresentation {
+  return (
+    isRecord(value) &&
+    oneOf(value["accent_theme"], "teal", "neutral", "blue", "indigo", "emerald", "amber", "rose") &&
+    oneOf(value["color_scheme"], "system", "light", "dark") &&
+    oneOf(value["surface_style"], "grid", "plain") &&
+    typeof value["show_powered_by"] === "boolean" &&
+    oneOf(value["default_locale"], ...SUPPORTED_LOCALES)
+  );
+}
+
 function common(value: Record<string, unknown>): boolean {
   return (
+    isPresentation(value["presentation"]) &&
+    (value["ui_locale"] == null || oneOf(value["ui_locale"], ...SUPPORTED_LOCALES)) &&
     isBoundedText(value["project_name"]) &&
     isBoundedText(value["project_public_id"], 128) &&
     /^[\w-]+$/u.test(value["project_public_id"]) &&
@@ -101,6 +126,8 @@ function isInteraction(value: Record<string, unknown>): value is InteractionBoot
     isBoundedText(value["application_id"], 128) &&
     isBoundedText(value["application_name"]) &&
     oneOf(value["status"], "started", "verified", "consumed", "cancelled") &&
+    (value["selected_provider_key"] == null ||
+      isBoundedText(value["selected_provider_key"], 128)) &&
     typeof value["session_reuse_available"] === "boolean"
   );
 }
@@ -195,6 +222,8 @@ export function consumeBootstrap(
         csrf: data.csrf,
         challenge_id: data.challenge_id,
         transferToken,
+        presentation: data.presentation,
+        ui_locale: data.ui_locale,
       };
       if (data.mutation && data.after !== null) {
         return { flow, data: { ...fields, mutation: true, after: data.after } };

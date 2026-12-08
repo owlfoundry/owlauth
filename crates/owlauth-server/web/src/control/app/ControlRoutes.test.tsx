@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
 
 import type { Schema } from "../api/client";
+import { initializeConsoleLocale } from "../i18n/locale";
 import { ControlRoot } from "./ControlRoot";
 import { controlRoutes } from "./router";
 
@@ -37,6 +38,8 @@ const apiProject = "/control/v1/projects/p1";
 const appPath = "/projects/p1/applications/a1";
 
 beforeEach(() => {
+  window.localStorage.clear();
+  window.history.replaceState(null, "", "/");
   const meta = document.createElement("meta");
   meta.name = "owlauth-control-base";
   meta.content = "/control/";
@@ -98,7 +101,7 @@ function mount(path: string, handle: Handle) {
   });
   render(
     <StrictMode>
-      <ControlRoot>
+      <ControlRoot initialLocale={initializeConsoleLocale()}>
         <RouterProvider router={router} />
       </ControlRoot>
     </StrictMode>,
@@ -611,7 +614,9 @@ it("switches locale without losing page state and keeps the modal header focused
   fireEvent.change(await screen.findByLabelText("Operator API key"), {
     target: { value: "operator-test" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "中文" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "zh-CN" },
+  });
   expect(document.documentElement.lang).toBe("zh-CN");
   expect(document.title).toBe("OwlAuth 管理控制台");
   expect(screen.getByLabelText("管理员 API 密钥")).toHaveValue("operator-test");
@@ -621,7 +626,7 @@ it("switches locale without losing page state and keeps the modal header focused
   const count = fetcher.mock.calls.length;
   const location = router.state.location;
 
-  fireEvent.click(screen.getByRole("button", { name: "EN" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "语言" }), { target: { value: "en" } });
   expect(document.documentElement.lang).toBe("en");
   expect(document.title).toBe("OwlAuth Control Console");
   expect(screen.getByRole("searchbox")).toHaveValue("Pri");
@@ -637,7 +642,7 @@ it("switches locale without losing page state and keeps the modal header focused
   });
   fireEvent.click(entry.getByRole("button", { name: "Create Project" }));
   expect(await entry.findByRole("alert")).toHaveTextContent("The server rejected the request.");
-  expect(entry.queryByRole("button", { name: "中文" })).not.toBeInTheDocument();
+  expect(entry.queryByRole("combobox", { name: "Language" })).not.toBeInTheDocument();
   expect(entry.getByRole("textbox", { name: "Name" })).toHaveValue("Unsaved name");
   expect(entry.queryByText(/private diagnostics/u)).not.toBeInTheDocument();
 });
@@ -667,9 +672,112 @@ it("switches an open destructive decision and its existing toast without resetti
   fireEvent.change(entry.getByRole("textbox"), { target: { value: "Prim" } });
   expect(entry.getByRole("button", { name: "Delete Project" })).toBeDisabled();
 
-  expect(entry.queryByRole("button", { name: "中文" })).not.toBeInTheDocument();
+  expect(entry.queryByRole("combobox", { name: "Language" })).not.toBeInTheDocument();
   expect(entry.getByRole("textbox")).toHaveValue("Prim");
   expect(fetcher.mock.calls.some(([request]) => request.method === "DELETE")).toBe(false);
+});
+
+it("previews a presentation draft and reloads the current revision after a conflict", async () => {
+  let current: Schema<"ProjectPresentation"> = {
+    accent_theme: "teal",
+    color_scheme: "system",
+    surface_style: "grid",
+    show_powered_by: true,
+    default_locale: "en",
+    presentation_revision: 1,
+  };
+  const writes: unknown[] = [];
+  mount("/projects/p1/settings", async (request, url) => {
+    if (url.pathname === `${apiProject}/policy`)
+      return Response.json({
+        revision: 1,
+        access_token_ttl_seconds: 3600,
+        application_session_ttl_seconds: 86400,
+        browser_session_ttl_seconds: 86400,
+      });
+    if (url.pathname !== `${apiProject}/presentation`) return undefined;
+    if (request.method === "GET") return Response.json(current);
+    writes.push(await request.json());
+    if (writes.length === 1) {
+      current = {
+        ...current,
+        color_scheme: "dark",
+        default_locale: "ar",
+        presentation_revision: 2,
+      };
+      return Response.json({ status: 409 }, { status: 409 });
+    }
+    current = { ...current, accent_theme: "rose", presentation_revision: 3 };
+    return Response.json(current);
+  });
+  await submitKey();
+  fireEvent.click(await screen.findByRole("radio", { name: "Rose" }));
+  const preview = screen.getByText("Live preview").nextElementSibling;
+  expect(preview).toHaveAttribute("data-theme", "rose");
+  expect(preview).toHaveAttribute("lang", "en");
+  expect(preview).toHaveTextContent("Sign in to Example App");
+  expect(preview?.querySelector('[aria-hidden="true"]')).toHaveClass("h-[3px]", "bg-owl-accent");
+
+  const scheme = screen.getByRole("combobox", { name: "Color scheme" });
+  scheme.focus();
+  fireEvent.keyDown(scheme, { key: "ArrowDown" });
+  fireEvent.keyDown(scheme, { key: "End" });
+  fireEvent.keyDown(scheme, { key: "Enter" });
+  expect(scheme).toHaveFocus();
+  expect(preview).toHaveAttribute("data-color-scheme", "dark");
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Background" }));
+  fireEvent.click(screen.getByRole("option", { name: "Plain" }));
+  expect(preview).toHaveAttribute("data-surface", "plain");
+
+  const language = screen.getByRole("combobox", { name: "Default language" });
+  fireEvent.click(language);
+  const localeOptions = within(screen.getByRole("listbox"));
+  expect(localeOptions.getAllByRole("option")).toHaveLength(10);
+  fireEvent.click(localeOptions.getByRole("option", { name: "Français" }));
+  expect(preview).toHaveAttribute("lang", "fr");
+  expect(preview).toHaveAttribute("dir", "ltr");
+  expect(preview).toHaveTextContent("Se connecter à Example App");
+  expect(preview).toHaveTextContent("Continuer avec une adresse e-mail");
+  expect(preview).toHaveTextContent("Protégé par OwlAuth");
+  fireEvent.click(language);
+  const arabic = within(screen.getByRole("listbox")).getByRole("option", { name: "العربية" });
+  expect(arabic).toHaveAttribute("lang", "ar");
+  fireEvent.click(arabic);
+  expect(preview).toHaveAttribute("lang", "ar");
+  expect(preview).toHaveAttribute("dir", "rtl");
+  expect(preview).toHaveTextContent("تسجيل الدخول إلى Example App");
+  expect(preview).toHaveTextContent("المتابعة بالبريد الإلكتروني");
+  expect(preview).toHaveTextContent("الحماية بواسطة OwlAuth");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save presentation" }));
+  const reload = await screen.findByRole("button", { name: "Reload current settings" });
+  expect(writes).toEqual([
+    expect.objectContaining({
+      expected_revision: 1,
+      accent_theme: "rose",
+      color_scheme: "dark",
+      surface_style: "plain",
+      default_locale: "ar",
+    }),
+  ]);
+  expect(screen.queryByRole("button", { name: "Save presentation" })).not.toBeInTheDocument();
+  fireEvent.click(reload);
+  await waitFor(() => {
+    expect(screen.getByRole("radio", { name: "Teal" })).toBeChecked();
+  });
+  expect(screen.getByText("Live preview").nextElementSibling).toHaveAttribute(
+    "data-color-scheme",
+    "dark",
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Rose" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save presentation" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Save presentation" })).toBeDisabled();
+  });
+  expect(writes[1]).toEqual(
+    expect.objectContaining({ expected_revision: 2, default_locale: "ar", accent_theme: "rose" }),
+  );
 });
 
 it("returns to Projects after deleting even with an unsaved settings draft", async () => {

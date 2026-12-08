@@ -84,7 +84,7 @@ export function WebhookEvents({ projectId, applicationId }: WebhookScope) {
       {selected !== null && (
         <SideSheet
           open
-          side="right"
+          side="end"
           title={t("eventPayload")}
           onClose={() => {
             setSelected(null);
@@ -160,7 +160,7 @@ export function WebhookDeliveries({
                   <Button
                     variant="quiet"
                     size="sm"
-                    className="-ml-2.5 max-w-56 font-mono text-xs"
+                    className="-ms-2.5 max-w-56 font-mono text-xs"
                     title={entry.id}
                     onClick={() => {
                       setSelected(entry.id);
@@ -203,7 +203,7 @@ export function WebhookDeliveries({
       {selected !== null && (
         <SideSheet
           open
-          side="right"
+          side="end"
           title={t("deliveryDetails")}
           onClose={() => {
             setSelected(null);

@@ -149,7 +149,7 @@ function CreateApplication({
     <SideSheet
       title={t("createApplication")}
       open
-      side="right"
+      side="end"
       onClose={() => {
         if (!command.busy) onClose();
       }}

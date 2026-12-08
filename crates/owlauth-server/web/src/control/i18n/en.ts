@@ -605,4 +605,32 @@ export const en = {
   mutationMerge: "Merge",
   disableEndpointQuestion: "Disable endpoint?",
   activateEndpointQuestion: "Activate endpoint?",
+  projectPresentation: "Hosted authentication",
+  projectPresentationHelp:
+    "Set the appearance and fallback language for this project’s hosted auth pages.",
+  presentationAccent: "Accent",
+  presentationScheme: "Color scheme",
+  presentationSurface: "Background",
+  presentationLocale: "Default language",
+  presentationAttribution: "Show “Secured by OwlAuth”",
+  presentationPreview: "Live preview",
+  presentationSaved: "Hosted authentication settings saved.",
+  presentationConflict:
+    "Settings changed elsewhere. Reload the current settings before saving again.",
+  presentationReload: "Reload current settings",
+  presentationSave: "Save presentation",
+  presentationTeal: "Teal",
+  presentationNeutral: "Neutral",
+  presentationBlue: "Blue",
+  presentationIndigo: "Indigo",
+  presentationEmerald: "Emerald",
+  presentationAmber: "Amber",
+  presentationRose: "Rose",
+  presentationSystem: "System",
+  presentationLight: "Light",
+  presentationDark: "Dark",
+  presentationGrid: "Grid",
+  presentationPlain: "Plain",
 } as const;
+
+export type ControlMessageKey = keyof typeof en;

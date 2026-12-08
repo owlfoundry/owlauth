@@ -79,13 +79,13 @@ it("distinguishes a backdrop click from a drag and respects dismissible on both 
 it("renders drawer variants as native modal dialogs", () => {
   const close = vi.fn();
   const { rerender } = render(
-    <SideSheet open title="Navigation" side="left" size="lg" onClose={close} />,
+    <SideSheet open title="Navigation" side="start" size="lg" onClose={close} />,
   );
   const drawer = screen.getByRole("dialog", { name: "Navigation" });
-  expect(drawer).toHaveAttribute("data-side", "left");
+  expect(drawer).toHaveAttribute("data-side", "start");
   expect(drawer).toHaveAttribute("data-size", "lg");
   expect(drawer).not.toHaveAttribute("data-flush");
-  rerender(<SideSheet open title="Navigation" side="left" size="lg" flush onClose={close} />);
+  rerender(<SideSheet open title="Navigation" side="start" size="lg" flush onClose={close} />);
   expect(drawer).toHaveAttribute("data-flush", "true");
 });
 

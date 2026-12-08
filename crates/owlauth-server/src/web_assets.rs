@@ -9,6 +9,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::get,
 };
+use owlauth_types::presentation::HostedPresentation;
 use rust_embed::Embed;
 use sha2::{Digest as _, Sha256};
 use tower_http::compression::CompressionLayer;
@@ -104,7 +105,11 @@ pub(crate) fn document_headers(headers: &mut HeaderMap) {
     }
 }
 
-pub(crate) fn shell(plane: Plane, base: &str, context: Option<(&str, &str)>) -> Response {
+pub(crate) fn shell(
+    plane: Plane,
+    base: &str,
+    context: Option<(&str, &str, &HostedPresentation)>,
+) -> Response {
     let manifest = plane.manifest();
     let (base_meta, subpath, title) = match plane {
         Plane::Runtime => (
@@ -120,8 +125,20 @@ pub(crate) fn shell(plane: Plane, base: &str, context: Option<(&str, &str)>) -> 
     };
     let prefix = format!("{}/{subpath}", base.trim_end_matches('/'));
     let asset_url = |path: &str| escape(&format!("{prefix}{path}"));
+    let attributes = if matches!(plane, Plane::Runtime) {
+        let default = HostedPresentation::default();
+        let presentation = context.map_or(&default, |(_, _, presentation)| presentation);
+        format!(
+            " data-theme=\"{}\" data-color-scheme=\"{}\" data-surface=\"{}\"",
+            presentation.accent_theme.as_str(),
+            presentation.color_scheme.as_str(),
+            presentation.surface_style.as_str()
+        )
+    } else {
+        String::new()
+    };
     let mut html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><meta name=\"{base_meta}\" content=\"{}\"><link rel=\"icon\" href=\"{}\">",
+        "<!doctype html><html lang=\"en\"{attributes}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><meta name=\"{base_meta}\" content=\"{}\"><link rel=\"icon\" href=\"{}\">",
         escape(base),
         asset_url(&FAVICON_PATH)
     );
@@ -145,7 +162,7 @@ pub(crate) fn shell(plane: Plane, base: &str, context: Option<(&str, &str)>) -> 
         )
         .expect("String write");
     }
-    if let Some((flow, bootstrap)) = context {
+    if let Some((flow, bootstrap, _)) = context {
         let flow = escape(flow);
         let bootstrap = escape(bootstrap);
         write!(html, "<meta name=\"owlauth-runtime-flow\" content=\"{flow}\"><meta name=\"owlauth-runtime-bootstrap\" content=\"{bootstrap}\">").expect("String write");
@@ -262,7 +279,11 @@ mod tests {
         let response = shell(
             Plane::Runtime,
             "/auth-base/",
-            Some(("interaction", "\"'><svg onload='test'>&")),
+            Some((
+                "interaction",
+                "\"'><svg onload='test'>&",
+                &HostedPresentation::default(),
+            )),
         );
         let headers = response.headers();
         assert_eq!(headers[header::CACHE_CONTROL], "no-store");

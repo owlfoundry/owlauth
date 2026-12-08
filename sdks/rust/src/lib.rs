@@ -9,7 +9,10 @@ mod error;
 mod models;
 mod transport;
 
-pub use client::{Client, ClientConfig, pkce_challenge, validate_callback};
+pub use client::{
+    BrowserLogoutOptions, Client, ClientConfig, StartLoginOptions, pkce_challenge,
+    validate_callback,
+};
 pub use error::OwlAuthError;
 pub use models::{
     CurrentUser, EmailProofMode, HostedNavigation, JwksDocument, PendingLogin, ProviderKind,

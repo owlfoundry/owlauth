@@ -111,7 +111,7 @@ export function ProjectOverviewPage() {
                         to={`${projectUrl(id)}/${path}`}
                       >
                         {t(action)}
-                        <ArrowRight size={13} aria-hidden="true" />
+                        <ArrowRight size={13} aria-hidden="true" className="rtl:-scale-x-100" />
                       </Link>
                     )
                   }

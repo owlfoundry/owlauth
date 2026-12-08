@@ -7,8 +7,8 @@ use std::{
 };
 
 use owlauth_client::{
-    Client, ClientConfig, HttpMethod, HttpRequest, HttpResponse, OwlAuthError, PendingLogin,
-    Transport, pkce_challenge, validate_callback,
+    BrowserLogoutOptions, Client, ClientConfig, HttpMethod, HttpRequest, HttpResponse,
+    OwlAuthError, PendingLogin, StartLoginOptions, Transport, pkce_challenge, validate_callback,
 };
 use serde_json::{Value, json, to_value};
 use url::Url;
@@ -252,6 +252,66 @@ async fn all_endpoint_requests_and_responses() {
         to_value(logout).unwrap(),
         hosted(&url, &endpoints["prepare_browser_logout"]["response"])
     );
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn explicit_hosted_options_on_the_wire() {
+    let fixture = corpus();
+    let (url, worker) = serve(2, |i, base, mut req, stream| {
+        let name = ["start_login", "prepare_browser_logout"][i];
+        let vector = &corpus()["endpoints"][name];
+        assert_eq!(
+            req.first_line,
+            format!(
+                "{} {} HTTP/1.1\r\n",
+                text(&vector["method"]),
+                text(&vector["path"])
+            )
+        );
+        if i == 0 {
+            req.body["pkce_challenge"] = corpus()["pkce"]["challenge"].clone();
+            req.body["state"] = corpus()["callbacks"]["state"].clone();
+        }
+        let mut expected = vector["request"].as_object().unwrap().clone();
+        expected.extend(
+            corpus()["hosted_options"][name]
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        assert_eq!(req.body, Value::Object(expected));
+        reply(
+            stream,
+            status(&vector["status"]),
+            &hosted(base, &vector["response"]).to_string(),
+        );
+    });
+    let client = client_at(&url);
+    let redirect = text(&fixture["callbacks"]["redirect_uri"]);
+    let login = &fixture["hosted_options"]["start_login"];
+    client
+        .start_login_with_options(
+            redirect,
+            StartLoginOptions {
+                ui_locale: Some(text(&login["ui_locale"])),
+                provider_key: Some(text(&login["provider_key"])),
+            },
+        )
+        .await
+        .unwrap();
+    client
+        .prepare_browser_logout_with_options(
+            text(&fixture["endpoints"]["prepare_browser_logout"]["bearer"]),
+            redirect,
+            BrowserLogoutOptions {
+                ui_locale: Some(text(
+                    &fixture["hosted_options"]["prepare_browser_logout"]["ui_locale"],
+                )),
+            },
+        )
+        .await
+        .unwrap();
     worker.join().unwrap();
 }
 

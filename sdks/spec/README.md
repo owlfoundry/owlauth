@@ -27,6 +27,8 @@ The server appends `handoff_code` and `state` to the registered redirect URI (re
 
 Use the validated handoff code with the verifier from that same transaction. Consume caller-held pending state once, remove sensitive callback parameters from application URLs, and serialize concurrent refresh attempts in the caller. The SDK owns no navigation, persistence, cookie jar, background refresh, or access-token verification.
 
+Login accepts optional `ui_locale` and `provider_key`; browser logout preparation accepts optional `ui_locale`. Use the key from the Application config. Runtime validates and pins the provider before creating the login; navigation still starts at the returned OwlAuth `hosted_url`. Unset options are omitted from the wire for compatibility with older servers. Use options only when the server supports them. TypeScript accepts an options object, Python uses keyword-only arguments, and Rust exposes `start_login_with_options` and `prepare_browser_logout_with_options` alongside the original methods.
+
 ## Transport and errors
 
 Require HTTPS unless explicitly allowing HTTP for `localhost`, `127.0.0.1`, or `::1`. Use HTTP(S) URLs without credentials or fragments. Do not follow API redirects, send cookies, retry requests automatically, or retain credentials between operations. Enforce a configurable finite request timeout (default 10 seconds) and a 1 MiB cap on response bodies. Injected transports are trusted application code. They must enforce the configured request deadline (the `timeout` argument in seconds in Python), avoid API redirects and cookies, and bound response reads.

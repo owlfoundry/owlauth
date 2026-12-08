@@ -97,6 +97,28 @@ test("checks HTML, code, workers, storage and style sinks regardless of identifi
   );
 });
 
+test("allows only get/set of the locale preference in the Console storage module", () => {
+  const file = "control/i18n/storage.ts";
+  const read = 'window.localStorage.getItem("owlauth.console.locale")';
+  const write = 'window.localStorage.setItem("owlauth.console.locale", locale)';
+  assert.deepEqual(checkSource(file, `${read}; ${write};`), []);
+  for (const elsewhere of ["runtime/App.tsx", "shared/i18n/locale.ts", "control/i18n/other.ts"])
+    assert.notEqual(checkSource(elsewhere, `${read}; ${write};`).length, 0);
+  for (const source of [
+    'window.localStorage.getItem("other")',
+    "window.localStorage.setItem(key, locale)",
+    'window.localStorage.removeItem("owlauth.console.locale")',
+    "window.localStorage.clear()",
+    "const { localStorage: storage } = window",
+    'window["localStorage"].getItem("owlauth.console.locale")',
+    "window.sessionStorage",
+    "window.indexedDB",
+    "window.caches",
+    "document.cookie",
+  ])
+    assert.notEqual(checkSource(file, source).length, 0, source);
+});
+
 test("allows only reviewed DocsLink destinations in localized anchor hrefs", () => {
   const file = "control/components/DocsLink.tsx";
   const en = "https://owlauth-docs.owlfoundry.org/guide/providers#google";

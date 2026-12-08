@@ -144,6 +144,25 @@ response!(MaintenancePruneReport {
     control_idempotency_records: u64,
 });
 
+pub use crate::presentation::{AccentTheme, ColorScheme, HostedLocale, SurfaceStyle};
+
+request!(ProjectPresentationUpdate {
+    accent_theme: AccentTheme,
+    color_scheme: ColorScheme,
+    surface_style: SurfaceStyle,
+    show_powered_by: bool,
+    default_locale: HostedLocale,
+    expected_revision: i64,
+});
+response!(ProjectPresentation {
+    accent_theme: AccentTheme,
+    color_scheme: ColorScheme,
+    surface_style: SurfaceStyle,
+    show_powered_by: bool,
+    default_locale: HostedLocale,
+    presentation_revision: i64,
+});
+
 request!(CreateProject { name: String, belongs_to: Option<String> });
 request!(UpdateProject { name: String, belongs_to: Option<String>, expected_revision: i64 });
 request!(RevisionRequest {
@@ -411,6 +430,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Delete project!(""), "deleteProject", key, "202", RevisionRequest => Project;
         Get project!("/policy"), "getProjectPolicy", key, "200", _ => ProjectPolicy;
         Put project!("/policy"), "updateProjectPolicy", key, "200", ProjectPolicyUpdate => ProjectPolicy;
+        Get project!("/presentation"), "getProjectPresentation", key, "200", _ => ProjectPresentation;
+        Put project!("/presentation"), "updateProjectPresentation", key, "200", ProjectPresentationUpdate => ProjectPresentation;
         Get project!("/overview"), "getProjectOverview", key, "200", _ => ProjectOverview;
         Post project!("/enable"), "enableProject", key, "200", RevisionRequest => Project;
         Post project!("/disable"), "disableProject", key, "200", RevisionRequest => Project;

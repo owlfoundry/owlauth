@@ -12,10 +12,10 @@ type ButtonProps = Omit<ComponentPropsWithRef<"button">, "style" | "dangerouslyS
 } & ({ readonly iconOnly: true; readonly "aria-label": string } | { readonly iconOnly?: false });
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "border-transparent bg-owl-accent text-white hover:bg-owl-accent-hover",
+  primary: "border-transparent bg-owl-accent text-owl-accent-ink hover:bg-owl-accent-hover",
   secondary: "border-owl-border-strong bg-owl-surface text-owl-ink hover:bg-owl-surface-hover",
   quiet: "border-transparent text-owl-accent hover:bg-owl-accent-soft",
-  danger: "border-transparent bg-owl-danger text-white hover:bg-owl-danger/90",
+  danger: "border-transparent bg-owl-danger text-owl-danger-ink hover:bg-owl-danger/90",
 };
 
 const sizes: Record<ButtonSize, string> = {

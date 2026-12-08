@@ -52,7 +52,7 @@ export function SmtpEditor({
   return (
     <SideSheet
       open
-      side="right"
+      side="end"
       title={initial === undefined ? t("createSmtpConfiguration") : t("editSmtpConfiguration")}
       onClose={close}
       dismissible={!command.busy}

@@ -52,7 +52,7 @@ export function ProvidersPage() {
               key={kind}
               aria-label={name}
               aria-describedby={`provider-${kind}-summary`}
-              className="grid gap-2 rounded-lg border border-owl-border bg-owl-surface p-4 text-left hover:border-owl-accent"
+              className="grid gap-2 rounded-lg border border-owl-border bg-owl-surface p-4 text-start hover:border-owl-accent"
               onClick={() => {
                 setPreset(kind);
               }}
@@ -105,7 +105,7 @@ export function ProvidersPage() {
       {saved !== null && (
         <SideSheet
           open
-          side="right"
+          side="end"
           title={t("providerSaved")}
           onClose={() => {
             setSaved(null);
@@ -162,7 +162,7 @@ function ProviderRow({
           <ChevronRight
             size={16}
             aria-hidden="true"
-            className="shrink-0 text-owl-subtle transition-transform group-open:rotate-90"
+            className="shrink-0 text-owl-subtle transition-transform group-open:rotate-90 rtl:-scale-x-100"
           />
           <ProviderIcon provider={kind} />
           <span className="font-medium text-owl-ink">{name}</span>
@@ -171,7 +171,7 @@ function ProviderRow({
         <ResourceStatus value={status} />
       </summary>
       {open && (
-        <div className="mt-3 grid gap-3 pl-7">
+        <div className="mt-3 grid gap-3 ps-7">
           <Resource request={query}>
             {data && (
               <>

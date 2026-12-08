@@ -34,6 +34,7 @@ use axum::{
     routing::post,
 };
 use owlauth_types::control::DrainMaintenance;
+use owlauth_types::presentation::HostedPresentation;
 use owlauth_types::runtime::{
     BrowserAction, BrowserLogoutPrepareRequest, EmailChallengeRequest, HandoffExchangeRequest,
     LoginStartRequest, MagicConfirmRequest, NavigationResponse, OtpVerifyRequest, RefreshRequest,
@@ -478,12 +479,17 @@ fn accepts_html(headers: &HeaderMap) -> bool {
         })
 }
 
-fn hosted_shell(runtime: &Runtime, flow: &str, dto: &impl Serialize) -> Result<Response, AppError> {
+fn hosted_shell(
+    runtime: &Runtime,
+    flow: &str,
+    dto: &impl Serialize,
+    presentation: &HostedPresentation,
+) -> Result<Response, AppError> {
     let data = serde_json::to_string(dto).map_err(internal)?;
     Ok(web_assets::shell(
         Plane::Runtime,
         runtime.origin.path(),
-        Some((flow, &data)),
+        Some((flow, &data, presentation)),
     ))
 }
 
@@ -492,9 +498,10 @@ fn bootstrap_representation(
     meta: &Meta,
     flow: &str,
     dto: &impl Serialize,
+    presentation: &HostedPresentation,
 ) -> Result<Response, AppError> {
     if accepts_html(&meta.headers) {
-        hosted_shell(runtime, flow, dto)
+        hosted_shell(runtime, flow, dto, presentation)
     } else {
         Ok(Json(dto).into_response())
     }
@@ -513,7 +520,7 @@ fn hosted_reply(runtime: &Runtime, meta: &Meta, result: Result<Response, AppErro
         let (_, body) = web_assets::shell(
             Plane::Runtime,
             runtime.origin.path(),
-            Some(("error", payload)),
+            Some(("error", payload, &HostedPresentation::default())),
         )
         .into_parts();
         *response.body_mut() = body;
@@ -607,7 +614,13 @@ async fn bootstrap(
             let mut response = hosted_reply(
                 &runtime,
                 &meta,
-                bootstrap_representation(&runtime, &meta, "interaction", &boot.dto),
+                bootstrap_representation(
+                    &runtime,
+                    &meta,
+                    "interaction",
+                    &boot.dto,
+                    &boot.dto.presentation,
+                ),
             );
             browser_cookies(&mut response, &runtime, project, &browser, None);
             if let Some(binding) = boot.binding {
@@ -662,7 +675,7 @@ async fn create_email(
         async {
             let proof = meta.proof(&runtime, INTERACTION, &input.csrf)?;
             runtime
-                .create_email(&project, id, proof, &input.email, input.method)
+                .create_email(&project, id, proof, &input)
                 .await
                 .map(|email| (StatusCode::ACCEPTED, Json(email)))
         }
@@ -923,12 +936,7 @@ async fn prepare_logout(
     meta.reply(
         async {
             runtime
-                .prepare_browser_logout(
-                    &project,
-                    meta.bearer()?,
-                    &input.redirect_uri,
-                    meta.origin(),
-                )
+                .prepare_browser_logout(&project, meta.bearer()?, &input, meta.origin())
                 .await
                 .map(|prep| (StatusCode::CREATED, Json(prep)))
         }
@@ -955,7 +963,13 @@ async fn bootstrap_logout(
         &meta,
         result.and_then(|(dto, binding)| {
             let project = &dto.project_public_id;
-            let mut response = bootstrap_representation(&runtime, &meta, "browser-logout", &dto)?;
+            let mut response = bootstrap_representation(
+                &runtime,
+                &meta,
+                "browser-logout",
+                &dto,
+                &dto.presentation,
+            )?;
             if let Some(binding) = binding {
                 secure_cookie(
                     &mut response,
@@ -1031,8 +1045,13 @@ async fn mutation_bootstrap(
         &runtime,
         &meta,
         result.and_then(|(dto, binding)| {
-            let mut response =
-                bootstrap_representation(&runtime, &meta, "identity-mutation", &dto)?;
+            let mut response = bootstrap_representation(
+                &runtime,
+                &meta,
+                "identity-mutation",
+                &dto,
+                &dto.presentation,
+            )?;
             if let Some(binding) = binding {
                 for path in ["/auth/identity-mutations", "/v1/projects", "/projects"] {
                     secure_cookie(&mut response, &runtime, IDENTITY, &binding, path, 600);
@@ -1186,7 +1205,7 @@ async fn magic_page<const MUTATION: bool>(
         } else {
             "email-magic"
         };
-        let mut response = hosted_shell(&runtime, flow, &page)?;
+        let mut response = hosted_shell(&runtime, flow, &page, &page.presentation)?;
         if let Some(transfer) = transfer {
             for path in [format!("/auth/email/confirm/{challenge}"), page.action] {
                 secure_cookie(
@@ -1526,6 +1545,87 @@ mod tests {
         .await;
         assert_eq!(next.status(), StatusCode::OK);
         assert_ne!(body(next).await["refresh_token"], tokens["refresh_token"]);
+    }
+
+    #[tokio::test]
+    async fn provider_pin_requires_an_assigned_method_and_preserves_browser_proof() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, app) = app(&pool).await;
+        let custody = add_github(&pool, project, app).await;
+        let router = runtime(&pool, keys("runtime", 1), custody);
+        let start = "/v1/projects/prj_test/auth/login/start";
+        let mut input = json!({"application_id":"app_test","publishable_key":"pk_test","redirect_uri":"https://app.example/cb",
+            "pkce_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest("v".repeat(43))),"state":"state","ui_locale":"pt-PT","provider_key":"missing"});
+        assert_eq!(
+            request(&router, Method::POST, start, None, Some(input.clone()))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        input["provider_key"] = json!("github");
+        let started = request(&router, Method::POST, start, None, Some(input)).await;
+        assert_eq!(started.status(), StatusCode::CREATED);
+        let hosted = Url::parse(body(started).await["hosted_url"].as_str().unwrap()).unwrap();
+        let boot = request(&router, Method::GET, hosted.path(), None, None).await;
+        assert_eq!(boot.status(), StatusCode::OK);
+        let cookie = first_cookie_pair(&boot);
+        let dto = body(boot).await;
+        assert_eq!(dto["ui_locale"], "pt-BR");
+        assert_eq!(dto["selected_provider_key"], "github");
+        assert_eq!(dto["session_reuse_available"], false);
+        assert_eq!(dto["email_proof_modes"], json!([]));
+        let memo: String =
+            sqlx::query_scalar("SELECT client_state FROM auth_interactions WHERE project_id=$1")
+                .bind(project)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        // A reader predating the pin cannot decode this as an ordinary login memo.
+        assert!(URL_SAFE_NO_PAD.decode(memo).is_err());
+        let prefix = format!(
+            "/v1/projects/prj_test/auth/interactions/{}",
+            dto["interaction_id"].as_str().unwrap()
+        );
+        let path = format!("{prefix}/provider");
+        let valid = json!({"provider_key":"github","csrf":dto["csrf"]});
+        for (binding, action) in [
+            (None, valid.clone()),
+            (
+                Some(cookie.as_str()),
+                json!({"provider_key":"github","csrf":"invalid"}),
+            ),
+        ] {
+            assert!(
+                request(&router, Method::POST, &path, binding, Some(action))
+                    .await
+                    .status()
+                    .is_client_error()
+            );
+        }
+        let selected = request(
+            &router,
+            Method::POST,
+            &path,
+            Some(&cookie),
+            Some(valid.clone()),
+        )
+        .await;
+        assert_eq!(
+            selected.status(),
+            StatusCode::OK,
+            "{}",
+            body(selected).await
+        );
+        sqlx::query("UPDATE provider_configurations SET security_revision=security_revision+1 WHERE project_id=$1 AND provider_key='github'")
+            .bind(project).execute(&pool).await.unwrap();
+        assert!(
+            request(&router, Method::POST, &path, Some(&cookie), Some(valid))
+                .await
+                .status()
+                .is_client_error()
+        );
     }
 
     #[tokio::test]
@@ -1973,6 +2073,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "observe the complete magic-link transfer lifecycle"
+    )]
     async fn login_magic_link_transfers_without_interaction_cookie_and_cannot_replay() {
         let Some((_container, pool)) = pg().await else {
             return;
@@ -1993,12 +2097,23 @@ mod tests {
             Method::POST,
             &format!("{prefix}/email/challenges"),
             Some(&interaction_cookie),
-            Some(json!({"email":"transfer@example.com","method":"magic_link","csrf":csrf})),
+            Some(json!({"email":"transfer@example.com","method":"magic_link","csrf":csrf,"lang":"ar-SA"})),
         )
         .await;
         assert_eq!(sent.status(), StatusCode::ACCEPTED, "{}", body(sent).await);
         let challenge = body(sent).await["challenge_id"].clone();
         let link = mailed_magic_link(&pool, &keys, project).await;
+        assert_eq!(link.query(), Some("lang=ar"));
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(
+                "SELECT lang FROM email_challenges WHERE project_id=$1"
+            )
+            .bind(project)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            "ar"
+        );
         let action = format!("{prefix}/email/magic/confirm");
 
         // A link scanner pre-fetching the URL without executing JS must not lock out the recipient.
@@ -2028,6 +2143,7 @@ mod tests {
         let page = parse_hosted_bootstrap(get, "email-magic").await;
         assert_eq!(page["project_public_id"], "prj_test");
         assert_eq!(page["project_name"], "Test");
+        assert_eq!(page["ui_locale"], "ar");
         assert_eq!(page["mutation"], false);
         assert_eq!(page["action"], action);
         let old = format!("owl_interaction={}; {transfer}", "Z".repeat(43));

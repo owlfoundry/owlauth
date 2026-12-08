@@ -113,6 +113,28 @@ test("exact HTTP wire contract for all endpoints", async (t) => {
   assert.equal(count, cases.length);
 });
 
+test("serializes explicit hosted options for login and browser logout", async (t) => {
+  const { start_login: login, prepare_browser_logout: logout } = corpus.hosted_options;
+  let calls = 0;
+  const { baseUrl, client } = await serve(t, async (request, response) => {
+    const options = calls++ === 0 ? login : logout;
+    const vector = options === login ? endpoints.start_login : endpoints.prepare_browser_logout;
+    const actual = await requestBody(request);
+    if (options === login) {
+      actual.state = callbacks.state;
+      actual.pkce_challenge = pkce.challenge;
+    }
+    assert.equal(request.method, vector.method);
+    assert.equal(request.url, vector.path);
+    assert.deepEqual(actual, { ...vector.request, ...options });
+    response.writeHead(vector.status, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ ...vector.response, hosted_url: baseUrl + new URL(vector.response.hosted_url).pathname }));
+  });
+  await client.startLogin(callbacks.redirect_uri, { ui_locale: login.ui_locale, provider_key: login.provider_key });
+  await client.prepareBrowserLogout(access, callbacks.redirect_uri, { ui_locale: logout.ui_locale });
+  assert.equal(calls, 2);
+});
+
 for (const vector of corpus.errors) {
   test(`error envelope: HTTP ${vector.status}`, async (t) => {
     const { client } = await serve(t, (_, response) => {
