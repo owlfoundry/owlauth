@@ -142,7 +142,7 @@ def _config(value: object) -> PublicApplicationConfig:
     for entry in _list(obj["providers"]):
         provider = _object(entry)
         key, label, kind = _strings(provider, "key", "display_name", "kind")
-        if kind != "oidc" and kind != "github":
+        if kind != "oidc" and kind != "github" and kind != "feishu":
             raise ValueError
         brand = provider.get("brand")
         if brand is not None and not isinstance(brand, str):

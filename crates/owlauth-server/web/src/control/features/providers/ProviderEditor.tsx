@@ -25,7 +25,7 @@ import { providerCallback } from "../../api/auth-urls";
 import { DocsLink } from "../../components/DocsLink";
 import { ProviderDiagnostics } from "./ProviderDiagnostics";
 
-export type Preset = "google" | "github" | "oidc";
+export type Preset = "google" | "github" | "feishu" | "oidc";
 
 export type Provider = Schema<"Provider">;
 interface Props {
@@ -40,6 +40,7 @@ interface Values {
   readonly issuer: string;
   readonly key: string;
   readonly clientId: string;
+  readonly expectedTenantKey: string;
   readonly scopes: string;
   readonly pkceMetadataPolicy: Schema<"PkceMetadataPolicy">;
   readonly tokenEndpointAuthMethod: Schema<"TokenEndpointAuthMethod">;
@@ -53,6 +54,10 @@ function oidcOptions(kind: Provider["kind"], values: Values) {
   };
 }
 
+const feishuIssuer = new URL("https:open.feishu.cn").origin;
+const larkIssuer = new URL("https:open.larksuite.com").origin;
+const larkPlatform = "Lark (open.larksuite.com)";
+
 const providerDefaults = {
   oidc: { name: "", issuer: "", key: "", scopes: "openid\nemail\nprofile" },
   google: {
@@ -61,6 +66,7 @@ const providerDefaults = {
     key: "google",
     scopes: "openid\nemail\nprofile",
   },
+  feishu: { name: "Feishu", issuer: feishuIssuer, key: "feishu", scopes: "" },
   github: {
     name: "GitHub",
     issuer: new URL("https:github.com").origin,
@@ -87,14 +93,16 @@ export function ProviderEditor({
   const command = useCommand();
   const preflight = useCommand();
   const defaults = providerDefaults[preset];
-  const kind = provider?.kind ?? (preset === "github" ? "github" : "oidc");
+  const kind = provider?.kind ?? (preset === "google" ? "oidc" : preset);
+  const feishu = kind === "feishu";
   const advanced = provider === undefined && preset !== "oidc";
-  const { register, handleSubmit, getValues, control } = useForm<Values>({
+  const { register, handleSubmit, getValues, control, setValue } = useForm<Values>({
     defaultValues: {
       displayName: provider?.display_name ?? defaults.name,
       issuer: provider?.issuer ?? defaults.issuer,
       key: provider?.key ?? defaults.key,
       clientId: provider?.client_id ?? "",
+      expectedTenantKey: provider?.expected_tenant_key ?? "",
       scopes: provider?.scopes.join("\n") ?? defaults.scopes,
       pkceMetadataPolicy: provider?.pkce_metadata_policy ?? "require_s256_metadata",
       tokenEndpointAuthMethod: provider?.token_endpoint_auth_method ?? "auto",
@@ -110,7 +118,8 @@ export function ProviderEditor({
     project.data === undefined
       ? null
       : providerCallback(system.auth_url, project.data.public_id, key);
-  const name = preset === "oidc" ? t("customOidc") : defaults.name;
+  const name =
+    preset === "feishu" ? t("feishuLark") : preset === "oidc" ? t("customOidc") : defaults.name;
   const clear = () => {
     if (secret.current !== null) secret.current.value = "";
   };
@@ -128,7 +137,14 @@ export function ProviderEditor({
       const result = await read(
         api.POST(`${providersPath}/preflight`, {
           params: projectParams(projectId),
-          body: { issuer, kind, ...oidcOptions(kind, values) },
+          body: {
+            issuer,
+            kind,
+            ...oidcOptions(kind, values),
+            ...(feishu && values.expectedTenantKey.trim() !== ""
+              ? { expected_tenant_key: values.expectedTenantKey.trim() }
+              : {}),
+          },
         }),
       );
       setPreflightResult(result);
@@ -147,7 +163,7 @@ export function ProviderEditor({
     </Field>
   );
   const scopes = (
-    <Field label={t("scopes")} description={t("scopesHelp")}>
+    <Field label={t("scopes")} description={t(feishu ? "feishuScopesHelp" : "scopesHelp")}>
       {(field) => <Textarea {...field} {...register("scopes")} />}
     </Field>
   );
@@ -162,6 +178,11 @@ export function ProviderEditor({
       {preflightResult !== null && <ProviderDiagnostics result={preflightResult} />}
       <CommandError error={preflight.error} />
     </div>
+  );
+  const tenantField = feishu && (
+    <Field label={t("expectedTenantKey")} description={t("expectedTenantKeyHelp")}>
+      {(field) => <Input {...field} {...register("expectedTenantKey")} maxLength={128} />}
+    </Field>
   );
   const oidcFields = kind === "oidc" && (
     <>
@@ -231,6 +252,7 @@ export function ProviderEditor({
             clear();
             const display_name = values.displayName.trim();
             const scopes = values.scopes.split(/\s+/u).filter(Boolean);
+            const tenant = values.expectedTenantKey.trim() || null;
             void command.run(async () => {
               if (provider !== undefined) {
                 await write(
@@ -241,6 +263,9 @@ export function ProviderEditor({
                       scopes,
                       expected_revision: provider.revision,
                       ...oidcOptions(kind, values),
+                      ...(feishu && (provider.expected_tenant_key ?? null) !== tenant
+                        ? { expected_tenant_key: tenant }
+                        : {}),
                     },
                   }),
                 );
@@ -255,11 +280,12 @@ export function ProviderEditor({
                       display_name,
                       scopes,
                       kind,
-                      issuer: (advanced ? defaults.issuer : values.issuer).trim(),
+                      issuer: values.issuer.trim(),
                       key: values.key,
                       client_id: values.clientId.trim(),
                       client_secret: clientSecret,
                       ...oidcOptions(kind, values),
+                      ...(feishu && tenant !== null ? { expected_tenant_key: tenant } : {}),
                     },
                   }),
                 );
@@ -270,6 +296,36 @@ export function ProviderEditor({
           })(event);
         }}
       >
+        {provider === undefined && feishu && (
+          <Field label={t("feishuRegion")}>
+            {(props) => (
+              <Controller
+                name="issuer"
+                control={control}
+                render={({ field }) => (
+                  <Select
+                    {...props}
+                    value={field.value}
+                    disabled={preflight.busy}
+                    options={[
+                      { value: feishuIssuer, label: t("feishuRegionChina") },
+                      { value: larkIssuer, label: larkPlatform },
+                    ]}
+                    onValueChange={(value) => {
+                      const next = value === larkIssuer ? "Lark" : "Feishu";
+                      const current = field.value === larkIssuer ? "Lark" : "Feishu";
+                      if (getValues("displayName") === current) setValue("displayName", next);
+                      if (getValues("key") === current.toLowerCase())
+                        setValue("key", next.toLowerCase());
+                      field.onChange(value);
+                      setPreflightResult(null);
+                    }}
+                  />
+                )}
+              />
+            )}
+          </Field>
+        )}
         {provider === undefined && (
           <div className="grid gap-2 rounded-md border border-owl-border bg-owl-canvas p-3">
             <p className="font-semibold">{t("callbackUri")}</p>
@@ -285,7 +341,9 @@ export function ProviderEditor({
                     ? "googleSetup"
                     : preset === "github"
                       ? "githubSetup"
-                      : "oidcSetup",
+                      : preset === "feishu"
+                        ? "feishuSetup"
+                        : "oidcSetup",
                 )}
               </li>
               <li>
@@ -294,10 +352,12 @@ export function ProviderEditor({
                     ? "googleCallback"
                     : preset === "github"
                       ? "githubCallback"
-                      : "oidcCallback",
+                      : preset === "feishu"
+                        ? "feishuCallback"
+                        : "oidcCallback",
                 )}
               </li>
-              <li>{t("enterProviderCredentials")}</li>
+              <li>{t(feishu ? "enterFeishuCredentials" : "enterProviderCredentials")}</li>
             </ol>
             <DocsLink topic={preset}>{t("providerSetupDocs")}</DocsLink>
           </div>
@@ -305,29 +365,42 @@ export function ProviderEditor({
         {!advanced && (
           <>
             {displayName}
-            <Field label={t("issuerUrl")}>
-              {(field) => (
-                <Input
-                  {...field}
-                  {...issuerField}
-                  type="url"
-                  required
-                  readOnly={provider !== undefined || preflight.busy}
-                />
-              )}
-            </Field>
+            {provider !== undefined && feishu ? (
+              <Field label={t("feishuRegion")}>
+                {(field) => (
+                  <Input
+                    {...field}
+                    dir="ltr"
+                    value={provider.issuer === larkIssuer ? larkPlatform : t("feishuRegionChina")}
+                    readOnly
+                  />
+                )}
+              </Field>
+            ) : (
+              <Field label={t("issuerUrl")}>
+                {(field) => (
+                  <Input
+                    {...field}
+                    {...issuerField}
+                    type="url"
+                    required
+                    readOnly={provider !== undefined || preflight.busy}
+                  />
+                )}
+              </Field>
+            )}
             {checkPanel}
             {provider === undefined && keyField}
           </>
         )}
         {provider === undefined && (
           <>
-            <Field label={t("clientId")}>
+            <Field label={t(feishu ? "feishuAppId" : "clientId")}>
               {(field) => (
                 <Input {...field} {...register("clientId")} required autoComplete="off" />
               )}
             </Field>
-            <Field label={t("clientSecret")}>
+            <Field label={t(feishu ? "feishuAppSecret" : "clientSecret")}>
               {(field) => (
                 <PasswordInput {...field} ref={secret} required autoComplete="new-password" />
               )}
@@ -344,18 +417,22 @@ export function ProviderEditor({
               {keyField}
               {scopes}
               {oidcFields}
+              {tenantField}
               {checkPanel}
             </div>
           </details>
         ) : (
           <>
             {scopes}
-            {kind === "oidc" && (
+            {(kind === "oidc" || feishu) && (
               <details className="rounded-md border border-owl-border p-3">
                 <summary className="cursor-pointer text-sm font-medium">
                   {t("advancedSettings")}
                 </summary>
-                <div className="mt-3 grid gap-3">{oidcFields}</div>
+                <div className="mt-3 grid gap-3">
+                  {oidcFields}
+                  {tenantField}
+                </div>
               </details>
             )}
           </>

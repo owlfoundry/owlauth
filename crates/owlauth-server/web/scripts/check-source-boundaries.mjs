@@ -21,7 +21,7 @@ const forbiddenNames = new Map([
 const remoteUrl = /https?:\/\/|(?:^|[\s(=])\/\/[\w\p{L}.[%-]/iu;
 
 const docsUrl =
-  /^https:\/\/owlauth-docs\.owlfoundry\.org\/(?:zh\/)?guide\/(?:providers#(?:google|github|custom-oidc)|web-surfaces|sdks|building-saas|security)$/u;
+  /^https:\/\/owlauth-docs\.owlfoundry\.org\/(?:zh\/)?guide\/(?:providers#(?:google|github|feishu-lark|custom-oidc)|web-surfaces|sdks|building-saas|security)$/u;
 
 function isConsoleLocaleStorage(relative, name) {
   if (

@@ -8,7 +8,7 @@ from typing import Literal
 class PublicProvider:
     key: str
     display_name: str
-    kind: Literal["oidc", "github"]
+    kind: Literal["oidc", "github", "feishu"]
     brand: str | None = None
 
 

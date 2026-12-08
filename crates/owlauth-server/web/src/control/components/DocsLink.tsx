@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useLocale } from "../../shared/i18n";
 
-type Topic = "web" | "google" | "github" | "oidc" | "sdks" | "saas" | "security";
+type Topic = "web" | "google" | "github" | "feishu" | "oidc" | "sdks" | "saas" | "security";
 
 export function DocsLink({
   topic,
@@ -44,6 +44,18 @@ export function DocsLink({
             chinese
               ? "https://owlauth-docs.owlfoundry.org/zh/guide/providers#github"
               : "https://owlauth-docs.owlfoundry.org/guide/providers#github"
+          }
+        >
+          {children}
+        </DocsAnchor>
+      );
+    case "feishu":
+      return (
+        <DocsAnchor
+          href={
+            chinese
+              ? "https://owlauth-docs.owlfoundry.org/zh/guide/providers#feishu-lark"
+              : "https://owlauth-docs.owlfoundry.org/guide/providers#feishu-lark"
           }
         >
           {children}

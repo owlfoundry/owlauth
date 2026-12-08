@@ -352,6 +352,108 @@ async fn assert_presentation_upgrade(deployed_version: i64) {
 }
 
 #[tokio::test]
+async fn feishu_provider_upgrades_deployed_0003_and_enforces_kind_and_tenant() {
+    let Some((_container, options)) = postgres().await else {
+        return;
+    };
+    let pool = connect_pool(&options, 2, limits(), "feishu-upgrade")
+        .await
+        .unwrap();
+    migrations_through(3).run(&pool).await.unwrap();
+    let project = uuid::Uuid::new_v4();
+    let provider = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO projects(id,public_id,name,default_locale,presentation_revision)
+        VALUES($1,'prj_feishu_upgrade','Deployed','ja',7)",
+    )
+    .bind(project)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let insert = "INSERT INTO provider_configurations
+        (project_id,id,provider_key,kind,display_name,issuer,client_id,security_revision)
+        VALUES ($1,$2,$3,$3,$3,$4,'app-id',8)";
+    sqlx::query(insert)
+        .bind(project)
+        .bind(provider)
+        .bind("github")
+        .bind("https://github.com")
+        .execute(&pool)
+        .await
+        .unwrap();
+    migrate(&options, limits(), MigrationMode::Auto)
+        .await
+        .unwrap();
+    migrate(&options, limits(), MigrationMode::Verify)
+        .await
+        .unwrap();
+    let preserved: (i64, Option<String>, String, i64) = sqlx::query_as(
+        "SELECT c.security_revision,c.expected_tenant_key,p.default_locale,p.presentation_revision
+         FROM provider_configurations c JOIN projects p ON p.id=c.project_id WHERE c.id=$1",
+    )
+    .bind(provider)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(preserved, (8, None, "ja".into(), 7));
+    let feishu = uuid::Uuid::new_v4();
+    sqlx::query(insert)
+        .bind(project)
+        .bind(feishu)
+        .bind("feishu")
+        .bind("https://open.feishu.cn")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let update = "UPDATE provider_configurations SET expected_tenant_key=$2 WHERE id=$1";
+    sqlx::query(update)
+        .bind(feishu)
+        .bind("tenant")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, value) in [
+        (provider, "tenant".to_owned()),
+        (feishu, String::new()),
+        (feishu, "t".repeat(129)),
+    ] {
+        let error = sqlx::query(update)
+            .bind(id)
+            .bind(value)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.as_database_error().unwrap().constraint(),
+            Some("provider_configurations_expected_tenant_key_check")
+        );
+    }
+    let error = sqlx::query("UPDATE provider_configurations SET token_endpoint_auth_method='client_secret_basic' WHERE id=$1")
+        .bind(feishu).execute(&pool).await.unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().constraint(),
+        Some("provider_configurations_oidc_options_check")
+    );
+    let user = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO project_users(project_id,id) VALUES($1,$2)")
+        .bind(project)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for issuer in [
+        "urn:owlauth:feishu:feishu:app1",
+        "urn:owlauth:feishu:feishu:app2",
+        "urn:owlauth:feishu:lark:app1",
+    ] {
+        sqlx::query("INSERT INTO user_identities(project_id,id,user_id,provider_id,kind,provider_issuer,provider_subject)
+          VALUES($1,$2,$3,$4,'feishu',$5,'same-open-id')")
+            .bind(project).bind(uuid::Uuid::new_v4()).bind(user).bind(feishu).bind(issuer)
+            .execute(&pool).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn serving_pool_releases_all_idle_connections_and_can_reconnect() {
     let Some((_container, options)) = postgres().await else {
         return;

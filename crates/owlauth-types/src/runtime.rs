@@ -4,7 +4,11 @@ use crate::{
     presentation::{HostedLocale, HostedPresentation},
 };
 
-values!(ProviderKind { Oidc, Github });
+values!(ProviderKind {
+    Oidc,
+    Github,
+    Feishu
+});
 values!(EmailProofMode { Otp, MagicLink });
 values!(InteractionStatus {
     Started,

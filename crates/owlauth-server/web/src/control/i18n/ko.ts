@@ -51,6 +51,24 @@ export const copy = {
   configureProvider: "1. {provider} 설정",
   chooseProvider: "로그인 제공업체 추가",
   customOidc: "맞춤 OIDC",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "Feishu 또는 Lark 계정으로 로그인할 수 있게 합니다.",
+  feishuRegion: "플랫폼",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "Feishu Open Platform 또는 Lark Developer Console에서 앱을 만든 후 대상 사용자가 앱을 사용할 수 있는지 확인하세요.",
+  feishuCallback:
+    "보안 설정(Security Settings) → 리디렉션 URL(Redirect URLs)에 이 URI를 그대로 추가하세요.",
+  enterFeishuCredentials:
+    "인증 정보 및 기본 정보(Credentials & Basic Info)에서 App ID와 App Secret을 복사해 입력한 뒤 저장하세요.",
+  feishuAppId: "App ID",
+  feishuAppSecret: "App Secret",
+  feishuScopesHelp:
+    "기본 로그인에는 입력하지 않아도 됩니다. 필요한 경우 외부 앱에 이미 부여된 권한 범위만 추가하세요(한 줄에 하나씩 또는 공백으로 구분).",
+  expectedTenantKey: "허용할 테넌트 키",
+  expectedTenantKeyHelp:
+    "선택 사항입니다. 이 테넌트의 사용자만 허용합니다. 비워 두면 외부 앱에서 허용한 모든 테넌트를 사용할 수 있습니다.",
+  feishuAnyTenant: "허용된 모든 테넌트",
   googleCatalog: "사용자가 Google 계정으로 로그인할 수 있게 합니다.",
   githubCatalog: "사용자가 GitHub 계정으로 로그인할 수 있게 합니다.",
   oidcCatalog: "기존 OpenID Connect 서비스를 연결합니다.",
@@ -497,7 +515,7 @@ export const copy = {
   filterProjects: "프로젝트 필터링…",
   showInactive: "비활성 항목 표시",
   projectCreated: "프로젝트를 생성했습니다",
-  providersHelp: "OpenID Connect 및 GitHub 인증 제공업체를 관리합니다.",
+  providersHelp: "애플리케이션에서 로그인에 사용할 수 있는 제공업체를 관리합니다.",
   createProviderAction: "제공업체 추가",
   configuredProviders: "구성된 제공업체",
   callbackUri: "콜백 URI",

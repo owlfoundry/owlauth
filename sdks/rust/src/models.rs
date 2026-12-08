@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub enum ProviderKind {
     Oidc,
     Github,
+    Feishu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

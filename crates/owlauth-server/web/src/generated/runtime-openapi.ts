@@ -581,7 +581,7 @@ export interface components {
             csrf: string;
         };
         /** @enum {string} */
-        ProviderKind: "oidc" | "github";
+        ProviderKind: "oidc" | "github" | "feishu";
         PublicApplicationConfig: {
             application_id: string;
             application_name: string;

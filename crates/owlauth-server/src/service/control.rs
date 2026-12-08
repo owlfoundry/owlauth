@@ -39,7 +39,7 @@ use crate::{
     error::{AppError, ErrorKind},
     providers::{
         MailOutcome, MailTransport, OidcOptions, SmtpTarget, UpstreamProviderClient,
-        egress::EgressPolicy,
+        egress::EgressPolicy, feishu::Region,
     },
 };
 
@@ -142,6 +142,10 @@ impl ControlService {
             let project = project.ok_or_else(|| invalid("project"))?;
             let input: ProviderPreflight = call.input()?;
             let url = https_url(&input.issuer)?;
+            if input.kind == ProviderKind::Feishu && Region::from_issuer(&input.issuer).is_none() {
+                return Err(invalid("unsupported Feishu or Lark issuer"));
+            }
+            validate_tenant_key(input.kind, input.expected_tenant_key.as_deref())?;
             let policy = egress(&mut *self.pool.acquire().await?, Some(project)).await?;
             let options = oidc_options(
                 input.kind,
@@ -579,6 +583,16 @@ fn oidc_options(
         ));
     }
     Ok(options)
+}
+
+fn validate_tenant_key(kind: ProviderKind, value: Option<&str>) -> Result<(), AppError> {
+    if let Some(key) = value {
+        if kind != ProviderKind::Feishu || key.trim() != key {
+            return Err(invalid("invalid expected tenant key"));
+        }
+        text(key, 128)?;
+    }
+    Ok(())
 }
 
 fn https_url(input: &str) -> Result<Url, AppError> {
@@ -1026,6 +1040,13 @@ impl ControlService {
                 if input.kind == ProviderKind::Oidc && issuer.query().is_some() {
                     return Err(invalid("invalid OIDC issuer"));
                 }
+                if input.kind == ProviderKind::Feishu {
+                    input.issuer = Region::from_issuer(&input.issuer)
+                        .ok_or_else(|| invalid("unsupported Feishu or Lark issuer"))?
+                        .issuer()
+                        .into();
+                }
+                validate_tenant_key(input.kind, input.expected_tenant_key.as_deref())?;
                 oidc_options(
                     input.kind,
                     input.pkce_metadata_policy,
@@ -1178,18 +1199,18 @@ impl ControlService {
             Prepared::RotateSigning(signing) => self.persist_signing(conn, p()?, signing).await,
             Prepared::CreateProvider { id, input, secret } => {
                 let p = p()?;
-                let kind = if input.kind == ProviderKind::Oidc {
-                    "oidc"
-                } else {
-                    "github"
+                let kind = match input.kind {
+                    ProviderKind::Oidc => "oidc",
+                    ProviderKind::Github => "github",
+                    ProviderKind::Feishu => "feishu",
                 };
                 let options = oidc_options(
                     input.kind,
                     input.pkce_metadata_policy,
                     input.token_endpoint_auth_method,
                 )?;
-                let mut value = db::change(conn, db::PROVIDER, "INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id,scopes,secret_envelope,secret_provider_id,secret_format_version,pkce_metadata_policy,token_endpoint_auth_method)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *", args![p,id,input.key,kind,input.display_name,input.issuer,input.client_id,input.scopes,secret.bytes,secret.provider.as_str(),i32::from(secret.format.get()),OidcOptions::pkce_name(options.pkce),OidcOptions::auth_name(options.token_auth)]).await?;
+                let mut value = db::change(conn, db::PROVIDER, "INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id,scopes,secret_envelope,secret_provider_id,secret_format_version,pkce_metadata_policy,token_endpoint_auth_method,expected_tenant_key)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *", args![p,id,input.key,kind,input.display_name,input.issuer,input.client_id,input.scopes,secret.bytes,secret.provider.as_str(),i32::from(secret.format.get()),OidcOptions::pkce_name(options.pkce),OidcOptions::auth_name(options.token_auth),input.expected_tenant_key]).await?;
                 self.provider_uri(&mut value, &project_public_id(conn, p).await?)?;
                 Ok(value)
             }
@@ -1362,6 +1383,11 @@ impl ControlService {
             self.auth_url.as_str().trim_end_matches('/')
         );
         value["callback_uri"] = Value::String(target);
+        if value["expected_tenant_key"].is_null()
+            && let Some(record) = value.as_object_mut()
+        {
+            record.remove("expected_tenant_key");
+        }
         let issuer = value["issuer"]
             .as_str()
             .ok_or_else(|| internal("provider issuer"))?;
@@ -1388,15 +1414,18 @@ impl ControlService {
                 let i: UpdateProvider = call.input()?;
                 strings(&i.scopes, 32, 128)?;
                 let expected = revision(i.expected_revision)?;
-                if i.pkce_metadata_policy.is_some() || i.token_endpoint_auth_method.is_some() {
+                if i.pkce_metadata_policy.is_some() || i.token_endpoint_auth_method.is_some() || i.expected_tenant_key.is_some() {
                     let provider = get_project_resource(c, p, d, db::PROVIDER).await?;
                     let kind = provider["kind"].as_str().ok_or_else(|| internal("provider kind"))?;
-                    oidc_options(super::auth::provider_kind(kind)?, i.pkce_metadata_policy, i.token_endpoint_auth_method)?;
+                    let kind = super::auth::provider_kind(kind)?;
+                    oidc_options(kind, i.pkce_metadata_policy, i.token_endpoint_auth_method)?;
+                    validate_tenant_key(kind, i.expected_tenant_key.as_ref().and_then(|value| value.as_deref()))?;
                 }
                 db::change(c, db::PROVIDER, "UPDATE provider_configurations SET display_name=$4,scopes=$5,
                     pkce_metadata_policy=COALESCE($6,pkce_metadata_policy),token_endpoint_auth_method=COALESCE($7,token_endpoint_auth_method),
+                    expected_tenant_key=CASE WHEN $8 THEN $9 ELSE expected_tenant_key END,
                     security_revision=security_revision+1,updated_at=now()
-                    WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,d,expected,label(&i.display_name)?,i.scopes,i.pkce_metadata_policy.map(OidcOptions::pkce_name),i.token_endpoint_auth_method.map(OidcOptions::auth_name)]).await?
+                    WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,d,expected,label(&i.display_name)?,i.scopes,i.pkce_metadata_policy.map(OidcOptions::pkce_name),i.token_endpoint_auth_method.map(OidcOptions::auth_name),i.expected_tenant_key.is_some(),i.expected_tenant_key.flatten()]).await?
             }
             "deleteProvider" => return required_change(db::execute(c,"DELETE FROM provider_configurations WHERE project_id=$1 AND id=$2 AND security_revision=$3",args![p,d,call.revision()?]).await?),
             "assignProvider" | "unassignProvider" => {
@@ -2040,7 +2069,7 @@ impl ControlService {
             .ok_or_else(|| conflict("identity proof profile"))?;
         let kind = proof["kind"]
             .as_str()
-            .filter(|s| matches!(*s, "email" | "oidc" | "github"))
+            .filter(|s| matches!(*s, "email" | "oidc" | "github" | "feishu"))
             .ok_or_else(|| conflict("proof kind"))?;
         if (kind == "email") != (issuer == "urn:owlauth:email") {
             return Err(conflict("proof kind and issuer"));

@@ -49,6 +49,23 @@ export const en = {
   configureProvider: "1. Set up {provider}",
   chooseProvider: "Add a sign-in provider",
   customOidc: "Custom OIDC",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "Let users sign in with a Feishu or Lark account.",
+  feishuRegion: "Platform",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "In Feishu Open Platform or Lark Developer Console, create an app and make sure it is available to your users.",
+  feishuCallback: "Add this URI under Security Settings → Redirect URLs.",
+  enterFeishuCredentials:
+    "Copy the App ID and App Secret from Credentials & Basic Info, then save.",
+  feishuAppId: "App ID",
+  feishuAppSecret: "App Secret",
+  feishuScopesHelp:
+    "Leave blank for basic sign-in. Only add scopes already granted to the upstream app (one per line or space-separated).",
+  expectedTenantKey: "Expected tenant key",
+  expectedTenantKeyHelp:
+    "Optional. Only accept users from this tenant. Leave blank to allow any tenant authorized by the upstream app.",
+  feishuAnyTenant: "Any authorized tenant",
   googleCatalog: "Let users sign in with a Google account.",
   githubCatalog: "Let users sign in with a GitHub account.",
   oidcCatalog: "Connect an existing OpenID Connect service.",
@@ -498,7 +515,7 @@ export const en = {
   filterProjects: "Filter projects...",
   showInactive: "Show inactive",
   projectCreated: "Project created",
-  providersHelp: "Manage OpenID Connect and GitHub authentication providers.",
+  providersHelp: "Manage the providers your applications can use for sign-in.",
   createProviderAction: "Create Provider",
   configuredProviders: "Configured providers",
   callbackUri: "Callback URI",

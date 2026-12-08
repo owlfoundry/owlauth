@@ -80,6 +80,9 @@ macro_rules! read_field {
     ($name:ident, OptionalText, $args:ident) => {
         field::<String>($args, stringify!($name))
     };
+    ($name:ident, TenantKeyUpdate, $args:ident) => {
+        field::<String>($args, stringify!($name)).map(|value| (!value.is_empty()).then_some(value))
+    };
     ($name:ident, Strings, $args:ident) => {
         $args
             .get_many::<String>(stringify!($name))
@@ -251,7 +254,7 @@ operations! {
         201 None false: CreateProvider {
             key: Text, kind: ProviderKind, display_name: Text,
             issuer: Text, client_id: Text, scopes: Strings,
-            client_secret: Secret, pkce_metadata_policy: OptionalPkceMetadataPolicy,
+            client_secret: Secret, expected_tenant_key: OptionalText, pkce_metadata_policy: OptionalPkceMetadataPolicy,
             token_endpoint_auth_method: OptionalTokenEndpointAuthMethod,
         } => Provider;
     "provider delete" DELETE "/v1/projects/{project_id}/providers/{provider_id}"
@@ -265,12 +268,12 @@ operations! {
     "provider get" GET "/v1/projects/{project_id}/providers/{provider_id}" 200 None false: - => Provider;
     "provider list" GET "/v1/projects/{project_id}/providers" 200 Page false: - => Providers;
     "provider preflight" POST "/v1/projects/{project_id}/providers/preflight"
-        200 None false: ProviderPreflight { kind: ProviderKind, issuer: Text,
+        200 None false: ProviderPreflight { kind: ProviderKind, issuer: Text, expected_tenant_key: OptionalText,
             pkce_metadata_policy: OptionalPkceMetadataPolicy, token_endpoint_auth_method: OptionalTokenEndpointAuthMethod } => ProviderPreflightResult;
     "provider replace-secret" POST "/v1/projects/{project_id}/providers/{provider_id}/replace-secret"
         200 None false: ReplaceProviderSecret { client_id: Text, client_secret: Secret, expected_revision: Revision } => Provider;
     "provider update" PATCH "/v1/projects/{project_id}/providers/{provider_id}"
-        200 None false: UpdateProvider { display_name: Text, scopes: Strings, expected_revision: Revision,
+        200 None false: UpdateProvider { display_name: Text, scopes: Strings, expected_revision: Revision, expected_tenant_key: TenantKeyUpdate,
             pkce_metadata_policy: OptionalPkceMetadataPolicy, token_endpoint_auth_method: OptionalTokenEndpointAuthMethod } => Provider;
 
     "server-key create" POST "/v1/projects/{project_id}/server-keys" 201 None false: CreateServerKey { name: Text } => CreatedServerKey;
@@ -597,6 +600,7 @@ fn parse_idempotency_key(value: &str) -> Result<String, &'static str> {
 enum Field {
     Text,
     OptionalText,
+    TenantKeyUpdate,
     Strings,
     Revision,
     SomeRevision,
@@ -645,6 +649,7 @@ fn argument(cmd: Command, name: &'static str, kind: Field) -> Command {
     let arg = match kind {
         Field::Text => arg.required(true),
         Field::OptionalText => arg,
+        Field::TenantKeyUpdate => arg.help("Feishu/Lark tenant key; pass an empty value to clear"),
         Field::Strings => arg
             .action(ArgAction::Append)
             .help("Repeat for multiple values; omit for an empty list"),
@@ -676,7 +681,7 @@ fn argument(cmd: Command, name: &'static str, kind: Field) -> Command {
                 .required(true)
         }
         Field::ProviderKind => arg
-            .value_parser(PossibleValuesParser::new(["oidc", "github"]))
+            .value_parser(PossibleValuesParser::new(["oidc", "github", "feishu"]))
             .required(true),
         Field::OptionalPkceMetadataPolicy => arg.value_parser(PossibleValuesParser::new([
             "require_s256_metadata",

@@ -58,6 +58,24 @@ export const copy = {
   configureProvider: "1. Configura {provider}",
   chooseProvider: "Agregar un proveedor de inicio de sesión",
   customOidc: "OIDC personalizado",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "Permite iniciar sesión con una cuenta de Feishu o Lark.",
+  feishuRegion: "Plataforma",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "Crea una aplicación en Feishu Open Platform o Lark Developer Console y comprueba que tus usuarios puedan usarla.",
+  feishuCallback:
+    "Añade esta URI tal cual en Security Settings → Redirect URLs (Configuración de seguridad → URL de redirección).",
+  enterFeishuCredentials:
+    "Copia el App ID y el App Secret desde Credentials & Basic Info (Credenciales e información básica) y guarda los cambios.",
+  feishuAppId: "ID de la aplicación",
+  feishuAppSecret: "Secreto de la aplicación",
+  feishuScopesHelp:
+    "Deja el campo vacío para el inicio de sesión básico. Añade solo los ámbitos ya concedidos a la aplicación externa (uno por línea o separados por espacios).",
+  expectedTenantKey: "Clave del inquilino permitido",
+  expectedTenantKeyHelp:
+    "Opcional. Solo admite usuarios de este inquilino. Déjalo vacío para admitir a cualquier inquilino autorizado por la aplicación externa.",
+  feishuAnyTenant: "Cualquier inquilino autorizado",
   googleCatalog: "Permite iniciar sesión con una cuenta de Google.",
   githubCatalog: "Permite iniciar sesión con una cuenta de GitHub.",
   oidcCatalog: "Conecta un servicio OpenID Connect existente.",
@@ -523,7 +541,7 @@ export const copy = {
   filterProjects: "Filtrar proyectos…",
   showInactive: "Mostrar inactivos",
   projectCreated: "Proyecto creado",
-  providersHelp: "Administra los proveedores de autenticación de OpenID Connect y GitHub.",
+  providersHelp: "Administra los proveedores que pueden usar tus aplicaciones para iniciar sesión.",
   createProviderAction: "Crear proveedor",
   configuredProviders: "Proveedores configurados",
   callbackUri: "URI de retorno",

@@ -1141,6 +1141,7 @@ export interface components {
             client_id: string;
             client_secret: string;
             display_name: string;
+            expected_tenant_key?: string | null;
             issuer: string;
             key: string;
             kind: components["schemas"]["ProviderKind"];
@@ -1196,7 +1197,7 @@ export interface components {
         /** @enum {string} */
         HostedLocale: "en" | "zh-CN" | "zh-TW" | "ja" | "ko" | "es" | "pt-BR" | "fr" | "de" | "ar";
         /** @enum {string} */
-        IdentityKind: "oidc" | "github" | "email";
+        IdentityKind: "oidc" | "github" | "feishu" | "email";
         IdentityMutationIntent: {
             expires_at: string;
             id: string;
@@ -1347,6 +1348,7 @@ export interface components {
             callback_uri: string;
             client_id: string;
             display_name: string;
+            expected_tenant_key?: string | null;
             id: string;
             issuer: string;
             key: string;
@@ -1391,10 +1393,11 @@ export interface components {
         /** @enum {string} */
         ProviderEndpointKind: "authorization" | "token" | "jwks" | "userinfo";
         /** @enum {string} */
-        ProviderKind: "oidc" | "github";
+        ProviderKind: "oidc" | "github" | "feishu";
         /** @enum {string} */
         ProviderPkceMetadata: "s256" | "omitted" | "unsupported";
         ProviderPreflight: {
+            expected_tenant_key?: string | null;
             issuer: string;
             kind: components["schemas"]["ProviderKind"];
             pkce_metadata_policy?: null | components["schemas"]["PkceMetadataPolicy"];
@@ -1555,6 +1558,8 @@ export interface components {
             display_name: string;
             /** Format: int64 */
             expected_revision: number;
+            /** @description Omit to retain the configured tenant or send null to allow any tenant. */
+            expected_tenant_key?: string | null;
             pkce_metadata_policy?: null | components["schemas"]["PkceMetadataPolicy"];
             scopes: string[];
             token_endpoint_auth_method?: null | components["schemas"]["TokenEndpointAuthMethod"];

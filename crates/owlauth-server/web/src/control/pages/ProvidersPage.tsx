@@ -39,11 +39,12 @@ export function ProvidersPage() {
         description={t("providersHelp")}
       />
       <Section title={t("chooseProvider")} bordered={false}>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {(
             [
               ["google", "Google", "googleCatalog"],
               ["github", "GitHub", "githubCatalog"],
+              ["feishu", t("feishuLark"), "feishuCatalog"],
               ["oidc", t("customOidc"), "oidcCatalog"],
             ] as const
           ).map(([kind, name, description]) => (
@@ -130,7 +131,7 @@ function ProviderRow({
   readonly id: string;
   readonly providerKey: string;
   readonly name: string;
-  readonly kind: "google" | "github" | "oidc";
+  readonly kind: ReturnType<typeof providerBrandIcon>;
   readonly status: string;
 }) {
   const t = useControlT();
@@ -190,10 +191,23 @@ function ProviderRow({
                     { id: "issuer", term: t("issuer"), value: <CopyValue value={data.issuer} /> },
                     {
                       id: "client-id",
-                      term: t("clientId"),
+                      term: t(data.kind === "feishu" ? "feishuAppId" : "clientId"),
                       value: <CopyValue value={data.client_id} />,
                     },
                     { id: "scopes", term: t("scopes"), value: data.scopes.join(", ") || "—" },
+                    ...(data.kind === "feishu"
+                      ? [
+                          {
+                            id: "tenant",
+                            term: t("expectedTenantKey"),
+                            value: data.expected_tenant_key ? (
+                              <CopyValue value={data.expected_tenant_key} />
+                            ) : (
+                              t("feishuAnyTenant")
+                            ),
+                          },
+                        ]
+                      : []),
                     ...(data.kind === "oidc" &&
                     data.pkce_metadata_policy === "operator_verified_s256"
                       ? [

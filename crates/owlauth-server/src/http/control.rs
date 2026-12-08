@@ -1065,6 +1065,64 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn feishu_tenant_key_is_revision_fenced_and_can_be_cleared() {
+        let Some(conf) =
+            config("http::control::tests::feishu_tenant_key_is_revision_fenced_and_can_be_cleared")
+        else {
+            return;
+        };
+        let Some((_db, pool)) = postgres().await else {
+            return;
+        };
+        let (service, key, _) = service(conf, pool);
+        let app = router(service, key, false);
+        let project = control(
+            &app,
+            Method::POST,
+            "/v1/projects",
+            json!({"name":"Feishu"}),
+            201,
+        )
+        .await;
+        let root = format!("/v1/projects/{}/providers", project["id"].as_str().unwrap());
+        let body = json!({"key":"work","kind":"feishu","display_name":"Work","issuer":"https://open.larksuite.com/",
+            "client_id":"app-id","client_secret":"fixture-secret","scopes":[],"expected_tenant_key":"our-tenant"});
+        for (field, value) in [
+            ("issuer", json!("https://open.larksuite.com/extra")),
+            ("expected_tenant_key", json!(" ")),
+            ("token_endpoint_auth_method", json!("client_secret_basic")),
+            ("kind", json!("github")),
+        ] {
+            let mut invalid = body.clone();
+            invalid[field] = value;
+            control(&app, Method::POST, &root, invalid, 400).await;
+        }
+        let created = control(&app, Method::POST, &root, body, 201).await;
+        assert_eq!(created["issuer"], "https://open.larksuite.com");
+        assert_eq!(created["brand"], "lark");
+        assert_eq!(created["expected_tenant_key"], "our-tenant");
+        let path = format!("{root}/{}", created["id"].as_str().unwrap());
+        let renamed = control(
+            &app,
+            Method::PATCH,
+            &path,
+            json!({"display_name":"Renamed","scopes":[],"expected_revision":created["revision"]}),
+            200,
+        )
+        .await;
+        assert_eq!(renamed["expected_tenant_key"], "our-tenant");
+        control(&app, Method::PATCH, &path,
+            json!({"display_name":"Stale","scopes":[],"expected_revision":created["revision"],"expected_tenant_key":null}),409).await;
+        let cleared = control(&app, Method::PATCH, &path,
+            json!({"display_name":"Renamed","scopes":[],"expected_revision":renamed["revision"],"expected_tenant_key":null}),200).await;
+        assert!(cleared.get("expected_tenant_key").is_none());
+        assert_eq!(
+            control(&app, Method::GET, &path, Value::Null, 200).await,
+            cleared
+        );
+    }
+
+    #[tokio::test]
     #[expect(clippy::too_many_lines, reason = "end-to-end Control journey")]
     async fn full_control_lifecycle() {
         let Some(conf) = config("http::control::tests::full_control_lifecycle") else {

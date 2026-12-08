@@ -49,6 +49,24 @@ export const copy = {
   configureProvider: "1. إعداد {provider}",
   chooseProvider: "إضافة مزوّد لتسجيل الدخول",
   customOidc: "OIDC مخصّص",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "أتح للمستخدمين تسجيل الدخول بحساب Feishu أو Lark.",
+  feishuRegion: "المنصة",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "أنشئ تطبيقًا على منصة Feishu Open Platform أو في Lark Developer Console، وتأكّد من إتاحته للمستخدمين المعنيّين.",
+  feishuCallback:
+    "أضف عنوان URI هذا كما هو ضمن إعدادات الأمان (Security Settings)، في قسم عناوين إعادة التوجيه (Redirect URLs).",
+  enterFeishuCredentials:
+    "انسخ معرّف التطبيق (App ID) وسرّه (App Secret) من قسم بيانات الاعتماد والمعلومات الأساسية (Credentials & Basic Info)، ثم احفظ.",
+  feishuAppId: "معرّف التطبيق",
+  feishuAppSecret: "سرّ التطبيق",
+  feishuScopesHelp:
+    "اترك الحقل فارغًا لتسجيل الدخول الأساسي. لا تضف إلا نطاقات الصلاحيات الممنوحة للتطبيق الخارجي مسبقًا، بحيث يكون كل نطاق في سطر مستقل أو مفصولًا بمسافة.",
+  expectedTenantKey: "مفتاح المستأجر المسموح به",
+  expectedTenantKeyHelp:
+    "اختياري. لا يُسمح إلا لمستخدمي هذا المستأجر. اترك الحقل فارغًا للسماح لأي مستأجر مخوّل باستخدام التطبيق الخارجي.",
+  feishuAnyTenant: "أي مستأجر مخوّل",
   googleCatalog: "أتح للمستخدمين تسجيل الدخول بحساب Google.",
   githubCatalog: "أتح للمستخدمين تسجيل الدخول بحساب GitHub.",
   oidcCatalog: "اربط خدمة OpenID Connect قائمة.",
@@ -490,7 +508,7 @@ export const copy = {
   filterProjects: "تصفية المشاريع…",
   showInactive: "إظهار غير النشطة",
   projectCreated: "تم إنشاء المشروع",
-  providersHelp: "أدر مزوّدي المصادقة عبر OpenID Connect وGitHub.",
+  providersHelp: "أدر مزوّدي تسجيل الدخول الذين يمكن لتطبيقاتك استخدامهم.",
   createProviderAction: "إنشاء مزوّد",
   configuredProviders: "المزوّدون الذين تم إعدادهم",
   callbackUri: "عنوان URI لمعاودة الاتصال",

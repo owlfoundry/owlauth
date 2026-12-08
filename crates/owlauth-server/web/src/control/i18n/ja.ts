@@ -55,6 +55,24 @@ export const copy = {
   configureProvider: "1. {provider} を設定",
   chooseProvider: "サインインプロバイダーを追加",
   customOidc: "カスタム OIDC",
+  feishuLark: "Feishu / Lark",
+  feishuCatalog: "Feishu または Lark のアカウントでサインインできるようにします。",
+  feishuRegion: "プラットフォーム",
+  feishuRegionChina: "Feishu (open.feishu.cn)",
+  feishuSetup:
+    "Feishu Open Platform または Lark Developer Console でアプリを作成し、対象ユーザーが利用できることを確認します。",
+  feishuCallback:
+    "「Security Settings（セキュリティ設定）」→「Redirect URLs（リダイレクト URL）」に、この URI をそのまま追加します。",
+  enterFeishuCredentials:
+    "「Credentials & Basic Info（認証情報と基本情報）」から App ID と App Secret をコピーして入力し、保存します。",
+  feishuAppId: "App ID",
+  feishuAppSecret: "App Secret",
+  feishuScopesHelp:
+    "基本的なサインインでは空欄のままにします。追加する場合は、連携先アプリに付与済みのスコープのみを、改行またはスペースで区切って入力してください。",
+  expectedTenantKey: "許可するテナントキー",
+  expectedTenantKeyHelp:
+    "任意。このテナントのユーザーのみ許可します。空欄の場合は、連携先アプリが許可するすべてのテナントを受け入れます。",
+  feishuAnyTenant: "許可済みのすべてのテナント",
   googleCatalog: "ユーザーが Google アカウントでサインインできるようにします。",
   githubCatalog: "ユーザーが GitHub アカウントでサインインできるようにします。",
   oidcCatalog: "既存の OpenID Connect サービスに接続します。",
@@ -513,7 +531,7 @@ export const copy = {
   filterProjects: "プロジェクトを絞り込み…",
   showInactive: "無効な項目も表示",
   projectCreated: "プロジェクトを作成しました",
-  providersHelp: "OpenID Connect と GitHub の認証プロバイダーを管理します。",
+  providersHelp: "アプリケーションでサインインに使用できるプロバイダーを管理します。",
   createProviderAction: "プロバイダーを作成",
   configuredProviders: "設定済みのプロバイダー",
   callbackUri: "コールバック URI",
