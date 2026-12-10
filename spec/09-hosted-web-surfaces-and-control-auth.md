@@ -25,3 +25,9 @@ Both browser surfaces support `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `pt-BR`,
 - **Hosted Runtime:** Resolve the first supported locale from `?lang`, the bootstrap `ui_locale` hint, browser language preferences, Project default, then `en`. The switcher updates only `lang` without navigation or reintroducing a consumed proof fragment. Runtime never reads or writes browser storage.
 
 Runtime sets the typed theme, color scheme, and surface on the document before styles load. Pages without verified Project context use the safe defaults. Hosted assets, including the Arabic font, are same-origin and require no inline script, inline style allowance, or additional CSP origins.
+
+## Last used sign-in method
+
+After a successful provider or email sign-in, Hosted Auth records the method in a 90-day `HttpOnly; SameSite=Lax` cookie scoped to `/auth/interactions` (`Secure` on HTTPS). The cookie name ends with the first eight bytes of the SHA-256 hash of the Project public ID, encoded in hex. The value holds only a provider key or an email proof mode; it contains no identity data or credentials and grants no authority. Session reuse and identity mutations leave it unchanged. Browser logout leaves the hint in place.
+
+The login bootstrap includes the hint only when the provider is still enabled for the Application or email sign-in is still available. If the previous email mode is no longer enabled, the bootstrap uses the remaining mode. Hosted Auth marks the method without changing provider order; the hint never starts a sign-in or bypasses proof.

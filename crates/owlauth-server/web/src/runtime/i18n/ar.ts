@@ -103,6 +103,7 @@ export const copy = {
   chooseSignIn: "اختَر طريقة المتابعة.",
   signInProviderError: "تعذّر فتح خدمة تسجيل الدخول هذه. حاوِل مجددًا أو اختَر طريقة أخرى.",
   continueWithProvider: "المتابعة باستخدام {provider}",
+  lastUsed: "المستخدم أخيرًا",
   or: "أو",
   reuseSessionError: "تعذّر استخدام جلستك الحالية. حاوِل مجددًا أو اختَر طريقة أخرى.",
   reuseSession: "المتابعة باستخدام جلستك الحالية",

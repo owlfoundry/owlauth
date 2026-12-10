@@ -117,6 +117,7 @@ export const copy = {
   signInProviderError:
     "No pudimos acceder a este proveedor de inicio de sesión. Inténtalo de nuevo o elige otro método.",
   continueWithProvider: "Continuar con {provider}",
+  lastUsed: "Último usado",
   or: "o",
   reuseSessionError: "No pudimos usar tu sesión actual. Inténtalo de nuevo o elige otro método.",
   reuseSession: "Continuar con tu sesión actual",

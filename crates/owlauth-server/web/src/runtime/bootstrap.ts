@@ -79,6 +79,17 @@ function isEmailMode(value: unknown): value is Schemas["EmailProofMode"] {
   return oneOf(value, "otp", "magic_link");
 }
 
+function isLastUsedMethod(value: unknown): value is Schemas["LastUsedMethod"] {
+  if (!isRecord(value)) return false;
+  return (
+    (value["kind"] === "provider" &&
+      typeof value["provider_key"] === "string" &&
+      /^[A-Za-z0-9_-]{1,64}$/u.test(value["provider_key"]) &&
+      value["email_mode"] == null) ||
+    (value["kind"] === "email" && isEmailMode(value["email_mode"]) && value["provider_key"] == null)
+  );
+}
+
 export function isSlot(value: unknown): value is Schemas["MutationSlot"] {
   return (
     isRecord(value) &&
@@ -128,6 +139,7 @@ function isInteraction(value: Record<string, unknown>): value is InteractionBoot
     oneOf(value["status"], "started", "verified", "consumed", "cancelled") &&
     (value["selected_provider_key"] == null ||
       isBoundedText(value["selected_provider_key"], 128)) &&
+    (value["last_used_method"] == null || isLastUsedMethod(value["last_used_method"])) &&
     typeof value["session_reuse_available"] === "boolean"
   );
 }

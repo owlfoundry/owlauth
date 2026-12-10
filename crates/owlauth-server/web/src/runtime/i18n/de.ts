@@ -122,6 +122,7 @@ export const copy = {
   signInProviderError:
     "Der Dienst dieses Anmeldeanbieters konnte nicht geöffnet werden. Versuchen Sie es erneut oder wählen Sie eine andere Methode.",
   continueWithProvider: "Mit {provider} fortfahren",
+  lastUsed: "Zuletzt verwendet",
   or: "oder",
   reuseSessionError:
     "Ihre bestehende Sitzung konnte nicht verwendet werden. Versuchen Sie es erneut oder wählen Sie eine andere Methode.",

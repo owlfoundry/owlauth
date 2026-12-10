@@ -95,8 +95,8 @@ use owlauth_types::{
     control,
     runtime::{
         self, EmailChallengeResponse, EmailProofMode, InteractionBootstrap, InteractionStatus,
-        JwksDocument, LoginStartRequest, LoginStartResponse, PublicApplicationConfig, PublicJwk,
-        PublicProvider,
+        JwksDocument, LastUsedMethod, LoginStartRequest, LoginStartResponse,
+        PublicApplicationConfig, PublicJwk, PublicProvider,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -155,6 +155,7 @@ pub(crate) struct Bootstrap {
 pub(crate) struct Completion {
     pub url: String,
     pub browser_cookie: Option<String>,
+    pub last_used: Option<LastUsedMethod>,
 }
 
 #[derive(Clone, Copy)]
@@ -362,6 +363,7 @@ impl Runtime {
             presentation: db::presentation(&mut tx, app.project).await?,
             ui_locale: memo.ui_locale,
             selected_provider_key: memo.selected.map(|selected| selected.key),
+            last_used_method: None,
             csrf,
             expires_at: timestamp(interaction.expires_at)?,
         };
@@ -573,6 +575,7 @@ impl Runtime {
                 Ok(Completion {
                     url: self.hosted(&format!("/auth/identity-mutations/{}", intent.id)),
                     browser_cookie: None,
+                    last_used: None,
                 })
             }
             _ => Err(unauthorized()),
@@ -1055,6 +1058,13 @@ impl Runtime {
             return Ok(Completion {
                 url,
                 browser_cookie: Some(format!("{}.{browser_secret}", digest.version)),
+                last_used: provider
+                    .map(|provider| LastUsedMethod::provider(provider.method.provider_key.clone()))
+                    .or_else(|| match email?.0.method.as_str() {
+                        "otp" => Some(LastUsedMethod::email(EmailProofMode::Otp)),
+                        "magic_link" => Some(LastUsedMethod::email(EmailProofMode::MagicLink)),
+                        _ => None,
+                    }),
             });
         }
         Err(unauthorized())
@@ -1115,6 +1125,7 @@ impl Runtime {
         Ok(Completion {
             url,
             browser_cookie: None,
+            last_used: None,
         })
     }
 

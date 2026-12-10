@@ -107,6 +107,7 @@ export const copy = {
   chooseSignIn: "계속할 방법을 선택하세요.",
   signInProviderError: "이 로그인 서비스를 열 수 없습니다. 다시 시도하거나 다른 방법을 선택하세요.",
   continueWithProvider: "{provider} 계정으로 계속하기",
+  lastUsed: "최근 사용",
   or: "또는",
   reuseSessionError: "기존 세션을 사용하지 못했습니다. 다시 시도하거나 다른 방법을 선택하세요.",
   reuseSession: "기존 세션으로 계속하기",

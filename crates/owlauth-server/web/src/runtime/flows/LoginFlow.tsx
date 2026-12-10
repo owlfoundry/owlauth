@@ -23,7 +23,9 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
     providers,
     email_proof_modes,
     session_reuse_available,
+    last_used_method,
   } = data;
+  const emailHint = last_used_method?.kind === "email" ? last_used_method : undefined;
   const [leaving, setLeaving] = useState(false);
   const [expired] = useState(() => Date.parse(data.expires_at) <= Date.now());
   const submission = useSubmission();
@@ -99,6 +101,11 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
         <MethodButton
           key={provider.key}
           provider={providerBrandIcon(provider.kind, provider.brand)}
+          badge={
+            last_used_method?.kind === "provider" && last_used_method.provider_key === provider.key
+              ? t("lastUsed")
+              : undefined
+          }
           disabled={busy}
           busy={submission.pending === `provider:${provider.key}`}
           onClick={() => {
@@ -142,6 +149,8 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
       {hasEmail ? (
         <EmailProof
           modes={email_proof_modes}
+          lastUsedBadge={emailHint ? t("lastUsed") : undefined}
+          defaultMode={emailHint?.email_mode ?? undefined}
           purpose="login"
           sharedSubmission={submission}
           entryBefore={methods}

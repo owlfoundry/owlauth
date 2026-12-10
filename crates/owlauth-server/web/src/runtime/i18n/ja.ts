@@ -113,6 +113,7 @@ export const copy = {
   signInProviderError:
     "このログインプロバイダーを開けませんでした。もう一度お試しいただくか、別の方法を選んでください。",
   continueWithProvider: "{provider} で続行する",
+  lastUsed: "前回使用",
   or: "または",
   reuseSessionError:
     "既存のセッションを使用できませんでした。もう一度お試しいただくか、別の方法を選んでください。",
