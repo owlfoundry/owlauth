@@ -113,6 +113,7 @@ export const copy = {
   signInProviderError:
     "Não foi possível abrir a página do provedor de acesso. Tente novamente ou escolha outro método.",
   continueWithProvider: "Continuar com {provider}",
+  lastUsed: "Último usado",
   or: "ou",
   reuseSessionError:
     "Não foi possível usar sua sessão atual. Tente novamente ou escolha outro método.",

@@ -10,6 +10,7 @@ values!(ProviderKind {
     Feishu
 });
 values!(EmailProofMode { Otp, MagicLink });
+values!(LastUsedKind { Provider, Email });
 values!(InteractionStatus {
     Started,
     Verified,
@@ -72,6 +73,32 @@ response!(LoginStartResponse {
     hosted_url: String,
     expires_at: String
 });
+response!(LastUsedMethod {
+    kind: LastUsedKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")] provider_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] email_mode: Option<EmailProofMode>,
+});
+
+impl LastUsedMethod {
+    #[must_use]
+    pub fn provider(key: String) -> Self {
+        Self {
+            kind: LastUsedKind::Provider,
+            provider_key: Some(key),
+            email_mode: None,
+        }
+    }
+
+    #[must_use]
+    pub fn email(mode: EmailProofMode) -> Self {
+        Self {
+            kind: LastUsedKind::Email,
+            provider_key: None,
+            email_mode: Some(mode),
+        }
+    }
+}
+
 response!(InteractionBootstrap {
     project_public_id: String,
     project_name: String,
@@ -81,6 +108,7 @@ response!(InteractionBootstrap {
     presentation: HostedPresentation,
     #[serde(skip_serializing_if = "Option::is_none")] ui_locale: Option<HostedLocale>,
     #[serde(skip_serializing_if = "Option::is_none")] selected_provider_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] last_used_method: Option<LastUsedMethod>,
 });
 request!(SelectProviderRequest {
     provider_key: String,

@@ -146,6 +146,22 @@ test("clears malformed fragments without submitting them as transfer tokens", ()
 });
 
 test.each([
+  undefined,
+  null,
+  { kind: "provider", provider_key: "github" },
+  { kind: "email", email_mode: "magic_link", provider_key: null },
+])("accepts an absent or well-formed last sign-in hint (%j)", (last_used_method) => {
+  bootstrapMeta("interaction", { ...interaction, last_used_method });
+  expect(consumeBootstrap()).toMatchObject({ flow: "interaction" });
+});
+
+test.each([
+  { last_used_method: { kind: "provider", provider_key: "" } },
+  { last_used_method: { kind: "provider", provider_key: "a".repeat(65) } },
+  { last_used_method: { kind: "provider", provider_key: "personal@example.com" } },
+  { last_used_method: { kind: "provider", provider_key: "github", email_mode: "otp" } },
+  { last_used_method: { kind: "email", email_mode: "password" } },
+  { last_used_method: { kind: "unknown" } },
   { providers: [{ ...provider, kind: "unreviewed" }] },
   { project_name: "x".repeat(513) },
   { project_public_id: "prj/../test" },

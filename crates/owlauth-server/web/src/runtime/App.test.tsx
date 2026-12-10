@@ -7,6 +7,8 @@ import { App } from "./App";
 import { defaultPresentation } from "./bootstrap";
 import type { InteractionBootstrap, MagicBootstrap, MutationBootstrap } from "./bootstrap";
 import { hostedNavigation } from "./client";
+import { catalogs } from "./i18n/catalogs";
+import { SUPPORTED_LOCALES } from "../shared/i18n/locale";
 
 const id = "849a1f6b-77a5-41c3-9ab3-2dd26364f655";
 const challenge = "17b2233c-1907-4ed6-95d0-cf710b67ec60";
@@ -118,6 +120,46 @@ test("lists social methods first and keeps server provider order; POSTs the sele
   });
   await request(0, `${interactionRoot}/provider`, { csrf: project.csrf, provider_key: "work" });
 });
+
+test("marks the last provider without moving it ahead of other providers or Quick continue", () => {
+  showLogin({ last_used_method: { kind: "provider", provider_key: "github" } });
+  const buttons = within(screen.getByRole("region")).getAllByRole("button");
+  expect(buttons).toHaveLength(4);
+  expect(buttons[0]).toHaveTextContent("Continue with your existing session");
+  expect(buttons[1]).toHaveAccessibleName("Continue with Work Account");
+  expect(buttons[2]).toHaveAccessibleName("Continue with GitHub Last used");
+  expect(screen.getAllByText("Last used")).toHaveLength(1);
+});
+
+test("marks email and defaults to the last successful email proof mode", async () => {
+  json({ challenge_id: challenge, expires_at: activeUntil() }, 202);
+  showLogin({ last_used_method: { kind: "email", email_mode: "magic_link" } });
+  const badge = screen.getByText("Last used");
+  expect(badge.closest("label")).toHaveTextContent("Email address");
+  expect(screen.getByRole("radio", { name: "Sign-in link" })).toBeChecked();
+  text("Email address Last used", "person@example.com");
+  click("Send sign-in link");
+  await screen.findByRole("heading", { name: "Check your email" });
+  expect(screen.queryByText("Last used")).not.toBeInTheDocument();
+  await request(0, `${interactionRoot}/email/challenges`, {
+    csrf: project.csrf,
+    email: "person@example.com",
+    method: "magic_link",
+    lang: "en",
+  });
+});
+
+test.each(SUPPORTED_LOCALES)(
+  "localizes the last-used provider badge and direction in %s",
+  (locale) => {
+    window.history.replaceState(null, "", `?lang=${locale}`);
+    showLogin({ last_used_method: { kind: "provider", provider_key: "github" } });
+    const badge = screen.getByText(catalogs[locale].lastUsed);
+    expect(badge.closest("button")).toHaveTextContent("GitHub");
+    expect(document.documentElement).toHaveAttribute("lang", locale);
+    expect(document.documentElement).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+  },
+);
 
 test("reuses the existing session only on click and supports a native final callback", async () => {
   const destination = "com.example.native:/callback?state=abc";

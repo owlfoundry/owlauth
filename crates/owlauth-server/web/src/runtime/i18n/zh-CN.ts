@@ -96,6 +96,7 @@ export const zhCN = {
   chooseSignIn: "请选择登录方式。",
   signInProviderError: "无法打开此身份提供商。请重试或选择其他登录方式。",
   continueWithProvider: "使用 {provider} 继续",
+  lastUsed: "上次使用",
   or: "或",
   reuseSessionError: "无法使用现有会话。请重试或选择其他登录方式。",
   reuseSession: "使用现有会话继续",

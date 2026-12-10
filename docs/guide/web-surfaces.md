@@ -34,4 +34,6 @@ Open a Hosted Auth UI transaction at its `hosted_url`. Applications receive this
 
 Hosted Auth uses the first supported locale from the URL’s `?lang`, the SDK’s locale hint, browser preferences, the Project default, then English. Its switcher updates `lang` without dropping other parameters. Hosted Auth does not use browser storage. Verification email uses the language shown when it was requested. If a gateway removes `?lang` from a magic link, the page can still use the language stored with the challenge.
 
+Hosted Auth marks the last successful sign-in method if it’s still available to the Application. The server keeps this hint for 90 days in a Project-scoped `HttpOnly` cookie, including after browser logout. It contains only a provider key or an email proof mode, never an email address or account identifier.
+
 An Application can also [choose a specific provider at login start](sdks.md#hosted-language-and-direct-provider-entry). OwlAuth checks that it is assigned and available, then continues through the Hosted Auth page. If the provider is no longer available, the user must start again from the Application.

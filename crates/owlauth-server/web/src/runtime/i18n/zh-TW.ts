@@ -97,6 +97,7 @@ export const copy = {
   chooseSignIn: "請選擇要使用的方式。",
   signInProviderError: "無法開啟此登入服務。請再試一次，或選擇其他方式。",
   continueWithProvider: "使用 {provider} 繼續",
+  lastUsed: "上次使用",
   or: "或",
   reuseSessionError: "無法使用現有的工作階段。請再試一次，或選擇其他方式。",
   reuseSession: "使用現有的工作階段繼續",

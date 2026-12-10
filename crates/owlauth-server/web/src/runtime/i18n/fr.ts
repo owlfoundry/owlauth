@@ -123,6 +123,7 @@ export const copy = {
   signInProviderError:
     "Impossible d’accéder à ce fournisseur de connexion. Réessayez ou choisissez une autre méthode.",
   continueWithProvider: "Continuer avec {provider}",
+  lastUsed: "Dernier utilisé",
   or: "ou",
   reuseSessionError:
     "Impossible d’utiliser votre session actuelle. Réessayez ou choisissez une autre méthode.",

@@ -510,6 +510,7 @@ export interface components {
             email_proof_modes: components["schemas"]["EmailProofMode"][];
             expires_at: string;
             interaction_id: string;
+            last_used_method?: null | components["schemas"]["LastUsedMethod"];
             presentation: components["schemas"]["HostedPresentation"];
             project_name: string;
             project_public_id: string;
@@ -523,6 +524,13 @@ export interface components {
         InteractionStatus: "started" | "verified" | "consumed" | "cancelled";
         JwksDocument: {
             keys: components["schemas"]["PublicJwk"][];
+        };
+        /** @enum {string} */
+        LastUsedKind: "provider" | "email";
+        LastUsedMethod: {
+            email_mode?: null | components["schemas"]["EmailProofMode"];
+            kind: components["schemas"]["LastUsedKind"];
+            provider_key?: string | null;
         };
         LoginStartRequest: {
             application_id: string;

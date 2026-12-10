@@ -108,6 +108,7 @@ export const en = {
   signInProviderError:
     "We couldn’t open this sign-in provider. Try again or choose another method.",
   continueWithProvider: "Continue with {provider}",
+  lastUsed: "Last used",
   or: "or",
   reuseSessionError: "We couldn’t use your existing session. Try again or choose another method.",
   reuseSession: "Continue with your existing session",

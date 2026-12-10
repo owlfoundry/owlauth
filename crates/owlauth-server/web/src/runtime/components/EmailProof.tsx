@@ -13,6 +13,7 @@ import { hasHttpStatus, identityErrorKey, runtimeErrorKey } from "../errors";
 import type { RuntimeMessageKey } from "../i18n";
 import { useSubmission } from "../submission";
 import { useHeadingFocus } from "./HostedShell";
+import { LastUsedBadge } from "./LastUsedBadge";
 
 type Mode = components["schemas"]["EmailProofMode"];
 type Challenge = components["schemas"]["EmailChallengeResponse"];
@@ -21,6 +22,8 @@ type EmailStep =
 
 interface EmailProofProps {
   readonly modes: readonly Mode[];
+  readonly defaultMode?: Mode | undefined;
+  readonly lastUsedBadge?: string | undefined;
   readonly purpose: "login" | "identity";
   readonly onBack?: () => void;
   readonly entryBefore?: ReactNode;
@@ -44,6 +47,8 @@ function validEmail(value: string): boolean {
 
 export function EmailProof({
   modes,
+  defaultMode,
+  lastUsedBadge,
   purpose,
   onBack,
   entryBefore,
@@ -55,7 +60,13 @@ export function EmailProof({
   const t = useRuntimeT();
   const { locale } = useLocale();
   const [step, setStep] = useState<EmailStep>({ kind: "email-entry" });
-  const [mode, setMode] = useState<Mode>(modes.includes("otp") ? "otp" : "magic_link");
+  const [mode, setMode] = useState<Mode>(() =>
+    defaultMode !== undefined && modes.includes(defaultMode)
+      ? defaultMode
+      : modes.includes("otp")
+        ? "otp"
+        : "magic_link",
+  );
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<RuntimeMessageKey | undefined>();
@@ -169,7 +180,18 @@ export function EmailProof({
             send("send");
           }}
         >
-          <Field label={t("emailAddress")} {...(fieldError ? { error: t(fieldError) } : {})}>
+          <Field
+            label={
+              lastUsedBadge ? (
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {t("emailAddress")} <LastUsedBadge>{lastUsedBadge}</LastUsedBadge>
+                </span>
+              ) : (
+                t("emailAddress")
+              )
+            }
+            {...(fieldError ? { error: t(fieldError) } : {})}
+          >
             {(props) => (
               <Input
                 {...props}

@@ -36,11 +36,13 @@ use axum::{
 use owlauth_types::control::DrainMaintenance;
 use owlauth_types::presentation::HostedPresentation;
 use owlauth_types::runtime::{
-    BrowserAction, BrowserLogoutPrepareRequest, EmailChallengeRequest, HandoffExchangeRequest,
-    LoginStartRequest, MagicConfirmRequest, NavigationResponse, OtpVerifyRequest, RefreshRequest,
+    BrowserAction, BrowserLogoutPrepareRequest, EmailChallengeRequest, EmailProofMode,
+    HandoffExchangeRequest, InteractionBootstrap, LastUsedKind, LastUsedMethod, LoginStartRequest,
+    MagicConfirmRequest, NavigationResponse, OtpVerifyRequest, RefreshRequest,
     SelectProviderRequest,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -56,6 +58,7 @@ use crate::{
     },
     telemetry::Metrics,
     web_assets::{self, Plane},
+    web_manifest,
     workers::{DEFAULT_MAX_ITEMS, DrainService, ManualDrain},
 };
 
@@ -64,6 +67,8 @@ const EMAIL_TRANSFER: &str = "owl_email_transfer";
 const IDENTITY: &str = "owl_identity_proof";
 const BROWSER: &str = "owl_browser";
 const LOGOUT: &str = "owl_logout";
+const LAST_USED_PATH: &str = "/auth/interactions";
+const LAST_USED_MAX_AGE: i32 = 7_776_000;
 
 #[derive(Clone)]
 struct RuntimeState(Arc<Runtime>);
@@ -404,6 +409,53 @@ fn secure_cookie(
     }
 }
 
+fn last_used_cookie_name(project: &str) -> String {
+    let digest = Sha256::digest(project.as_bytes());
+    format!("owl_lu_{}", web_manifest::hex(&digest[..8]))
+}
+
+fn valid_hint_provider_key(key: &str) -> bool {
+    (1..=64).contains(&key.len())
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn encode_last_used(method: &LastUsedMethod) -> Option<String> {
+    match (
+        method.kind,
+        method.provider_key.as_deref(),
+        method.email_mode,
+    ) {
+        (LastUsedKind::Provider, Some(key), None) if valid_hint_provider_key(key) => {
+            Some(format!("provider:{key}"))
+        }
+        (LastUsedKind::Email, None, Some(EmailProofMode::Otp)) => Some("email:otp".into()),
+        (LastUsedKind::Email, None, Some(EmailProofMode::MagicLink)) => {
+            Some("email:magic_link".into())
+        }
+        _ => None,
+    }
+}
+
+fn project_last_used(value: &str, boot: &InteractionBootstrap) -> Option<LastUsedMethod> {
+    let mode = match value {
+        "email:otp" => EmailProofMode::Otp,
+        "email:magic_link" => EmailProofMode::MagicLink,
+        _ => {
+            let key = value.strip_prefix("provider:")?;
+            return (valid_hint_provider_key(key) && boot.providers.iter().any(|p| p.key == key))
+                .then(|| LastUsedMethod::provider(key.into()));
+        }
+    };
+    let enabled = &boot.email_proof_modes;
+    if enabled.contains(&mode) {
+        Some(LastUsedMethod::email(mode))
+    } else {
+        enabled.first().copied().map(LastUsedMethod::email)
+    }
+}
+
 fn browser_cookies(
     response: &mut Response,
     runtime: &Runtime,
@@ -608,7 +660,10 @@ async fn bootstrap(
     }
     .await;
     match result {
-        Ok(boot) => {
+        Ok(mut boot) => {
+            boot.dto.last_used_method = meta
+                .cookie(&last_used_cookie_name(&boot.dto.project_public_id))
+                .and_then(|hint| project_last_used(hint, &boot.dto));
             let id = &boot.dto.interaction_id;
             let project = &boot.dto.project_public_id;
             let mut response = hosted_reply(
@@ -841,6 +896,16 @@ fn completion(
                 browser,
                 completed.browser_cookie.as_deref(),
             );
+            if let Some(value) = completed.last_used.as_ref().and_then(encode_last_used) {
+                secure_cookie(
+                    &mut response,
+                    runtime,
+                    &last_used_cookie_name(project),
+                    &value,
+                    LAST_USED_PATH,
+                    LAST_USED_MAX_AGE,
+                );
+            }
             response
         }
         Err(error) => {
@@ -1254,7 +1319,6 @@ mod tests {
     };
     use owlauth_types::control::ProviderKind;
     use serde_json::{Value, json};
-    use sha2::{Digest as _, Sha256};
     use tower::ServiceExt;
     use url::Url;
 
@@ -1379,9 +1443,39 @@ mod tests {
             .map(|value| value.to_str().unwrap())
     }
 
+    const TEST_HINT_COOKIE: &str = "owl_lu_08c9b09c4412e78c";
+
+    fn assert_hint_cookie(response: &Response, value: &str) -> String {
+        let pair = format!("{TEST_HINT_COOKIE}={value}");
+        assert_eq!(
+            cookies(response)
+                .filter(|cookie| cookie.starts_with("owl_lu_"))
+                .collect::<Vec<_>>(),
+            [format!(
+                "{pair}; Path=/auth/interactions; HttpOnly; SameSite=Lax; Max-Age=7776000; Secure"
+            )]
+        );
+        pair
+    }
+
+    fn assert_no_hint_update(response: &Response) {
+        assert!(cookies(response).all(|cookie| !cookie.starts_with("owl_lu_")));
+    }
+
+    async fn login_with_hint(router: &Router, cookie: &str) -> Value {
+        let hosted = start_login(router).await;
+        let reply = request(router, Method::GET, hosted.path(), Some(cookie), None).await;
+        assert_eq!(reply.status(), StatusCode::OK);
+        body(reply).await
+    }
+
     async fn start_login(router: &Router) -> Url {
-        let started = request(router, Method::POST, "/v1/projects/prj_test/auth/login/start", None,
-            Some(json!({"application_id":"app_test","publishable_key":"pk_test","redirect_uri":"https://app.example/cb",
+        start_project_login(router, "prj_test", "pk_test").await
+    }
+
+    async fn start_project_login(router: &Router, project: &str, key: &str) -> Url {
+        let started = request(router, Method::POST, &format!("/v1/projects/{project}/auth/login/start"), None,
+            Some(json!({"application_id":"app_test","publishable_key":key,"redirect_uri":"https://app.example/cb",
                 "pkce_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest("v".repeat(43))),"state":"state"}))).await;
         assert_eq!(started.status(), StatusCode::CREATED);
         Url::parse(body(started).await["hosted_url"].as_str().unwrap()).unwrap()
@@ -1629,7 +1723,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retired_cookie_is_cleared_on_bootstrap_and_successful_callback() {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "observe provider login, browser reuse, and later bootstraps"
+    )]
+    async fn provider_callback_sets_last_used_hint_and_retires_old_browser_cookie() {
         let Some((_container, pool)) = pg().await else {
             return;
         };
@@ -1681,13 +1779,88 @@ mod tests {
             cookies(&callback)
                 .any(|value| value.starts_with("owl_browser=;") && value.contains("Max-Age=0"))
         );
-        assert!(cookies(&callback).any(|value| value.starts_with("owl_browser=2.")));
+        let browser = cookies(&callback)
+            .find(|value| value.starts_with("owl_browser=2."))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        let hint = assert_hint_cookie(&callback, "provider:github");
+        let hosted = start_login(&router).await;
+        let boot = request(
+            &router,
+            Method::GET,
+            hosted.path(),
+            Some(&format!("{hint}; {browser}")),
+            None,
+        )
+        .await;
+        let binding = first_cookie_pair(&boot);
+        let dto = body(boot).await;
+        assert_eq!(
+            dto["last_used_method"],
+            json!({"kind":"provider","provider_key":"github"})
+        );
+        assert_eq!(dto["session_reuse_available"], true);
+        let html = document(
+            &router,
+            hosted.path(),
+            &format!("{hint}; {browser}; {binding}"),
+        )
+        .await;
+        assert_eq!(parse_hosted_bootstrap(html, "interaction").await, dto);
+        let reuse = request(
+            &router,
+            Method::POST,
+            &format!(
+                "/v1/projects/prj_test/auth/interactions/{}/session/reuse",
+                dto["interaction_id"].as_str().unwrap()
+            ),
+            Some(&format!("{browser}; {binding}")),
+            Some(json!({"csrf":dto["csrf"]})),
+        )
+        .await;
+        assert_eq!(reuse.status(), StatusCode::OK);
+        assert_no_hint_update(&reuse);
         exchange_and_refresh(
             &router,
             callback.headers()[header::LOCATION].to_str().unwrap(),
             &pool,
         )
         .await;
+        for malformed in [
+            "provider:",
+            "provider:bad@key",
+            "provider:elsewhere",
+            "email:invalid",
+        ] {
+            let dto = login_with_hint(&router, &format!("{TEST_HINT_COOKIE}={malformed}")).await;
+            assert!(dto.get("last_used_method").is_none(), "{malformed}");
+        }
+        sqlx::query("UPDATE provider_configurations SET status='disabled' WHERE project_id=$1")
+            .bind(project)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            login_with_hint(&router, &hint)
+                .await
+                .get("last_used_method")
+                .is_none()
+        );
+        sqlx::query("UPDATE provider_configurations SET status='active' WHERE project_id=$1")
+            .bind(project)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM application_provider_assignments WHERE project_id=$1 AND application_id=$2")
+            .bind(project).bind(app).execute(&pool).await.unwrap();
+        assert!(
+            login_with_hint(&router, &hint)
+                .await
+                .get("last_used_method")
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -1703,18 +1876,49 @@ mod tests {
         let keys = keys("runtime", 2);
         let router = runtime(&pool, keys.clone(), ProviderRegistrations::new());
         let (prefix, csrf, cookie) = start_and_bootstrap(&router).await;
-        let sent = request(
+        let proof = issue_otp(&router, &pool, &keys, project, &prefix, &csrf, &cookie).await;
+        sqlx::query("UPDATE smtp_configurations SET status='compromised',security_revision=security_revision+1 WHERE id=$1")
+            .bind(relay).execute(&pool).await.unwrap();
+        let verify = request(
             &router,
             Method::POST,
-            &format!("{prefix}/email/challenges"),
+            &format!("{prefix}/email/otp/verify"),
             Some(&cookie),
+            Some(proof),
+        )
+        .await;
+        assert_eq!(verify.status(), StatusCode::UNAUTHORIZED);
+        assert_no_hint_update(&verify);
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM project_users WHERE project_id=$1")
+                .bind(project)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    async fn issue_otp(
+        router: &Router,
+        pool: &PgPool,
+        keys: &VersionedKeyRing,
+        project: Uuid,
+        prefix: &str,
+        csrf: &str,
+        cookie: &str,
+    ) -> Value {
+        let sent = request(
+            router,
+            Method::POST,
+            &format!("{prefix}/email/challenges"),
+            Some(cookie),
             Some(json!({"email":"User@Example.COM","method":"otp","csrf":csrf})),
         )
         .await;
         assert_eq!(sent.status(), StatusCode::ACCEPTED);
         let dto = body(sent).await;
         let (job,envelope): (Uuid,Vec<u8>) = sqlx::query_as("SELECT id,payload_envelope FROM mail_jobs WHERE project_id=$1 AND smtp_security_revision=1")
-            .bind(project).fetch_one(&pool).await.unwrap();
+            .bind(project).fetch_one(pool).await.unwrap();
         let bytes = keys
             .open(
                 b"mail-job-payload",
@@ -1737,24 +1941,56 @@ mod tests {
             })
             .unwrap()
             .trim_end_matches('.');
-        sqlx::query("UPDATE smtp_configurations SET status='compromised',security_revision=security_revision+1 WHERE id=$1")
-            .bind(relay).execute(&pool).await.unwrap();
-        let verify = request(
+        json!({"challenge_id":dto["challenge_id"],"code":code,"csrf":csrf})
+    }
+
+    #[tokio::test]
+    async fn otp_login_hint_is_project_scoped() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, _) = app(&pool).await;
+        sqlx::query("INSERT INTO smtp_configurations(id,project_id,name,host,port,tls_mode,sender_address,status)
+            VALUES($1,$2,'Test','smtp.example',465,'implicit_tls','test@example.com','active')")
+            .bind(Uuid::new_v4()).bind(project).execute(&pool).await.unwrap();
+        let keys = keys("runtime", 1);
+        let router = runtime(&pool, keys.clone(), ProviderRegistrations::new());
+        let (prefix, csrf, cookie) = start_and_bootstrap(&router).await;
+        let proof = issue_otp(&router, &pool, &keys, project, &prefix, &csrf, &cookie).await;
+        let done = request(
             &router,
             Method::POST,
             &format!("{prefix}/email/otp/verify"),
             Some(&cookie),
-            Some(json!({"challenge_id":dto["challenge_id"],"code":code,"csrf":csrf})),
+            Some(proof),
         )
         .await;
-        assert_eq!(verify.status(), StatusCode::UNAUTHORIZED);
-        let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM project_users WHERE project_id=$1")
-                .bind(project)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(count, 0);
+        assert_eq!(done.status(), StatusCode::OK, "{}", body(done).await);
+        let hint = assert_hint_cookie(&done, "email:otp");
+        let expected = json!({"kind":"email","email_mode":"otp"});
+        assert_eq!(
+            login_with_hint(&router, &hint).await["last_used_method"],
+            expected
+        );
+
+        let (other, other_app) = (Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query("INSERT INTO projects(id,public_id,name,email_enabled) VALUES($1,'prj_other','Other',true)")
+            .bind(other).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO applications(project_id,id,public_id,name,allowed_origins,redirect_uris,email_enabled)
+            VALUES($1,$2,'app_test','Other',ARRAY['https://app.example'],ARRAY['https://app.example/cb'],true)")
+            .bind(other).bind(other_app).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO application_publishable_keys(project_id,application_id,public_key) VALUES($1,$2,'pk_other')")
+            .bind(other).bind(other_app).execute(&pool).await.unwrap();
+        let hosted = start_project_login(&router, "prj_other", "pk_other").await;
+        let boot = request(&router, Method::GET, hosted.path(), Some(&hint), None).await;
+        assert_eq!(boot.status(), StatusCode::OK);
+        let bound = first_cookie_pair(&boot);
+        let dto = body(boot).await;
+        assert_eq!(dto["email_proof_modes"], json!(["otp"]));
+        assert!(dto.get("last_used_method").is_none());
+        let own_hint = format!("{bound}; {}=email:otp", last_used_cookie_name("prj_other"));
+        let boot = request(&router, Method::GET, hosted.path(), Some(&own_hint), None).await;
+        assert_eq!(body(boot).await["last_used_method"], expected);
     }
 
     async fn mailed_magic_link(pool: &PgPool, keys: &VersionedKeyRing, project: Uuid) -> Url {
@@ -2174,6 +2410,12 @@ mod tests {
         assert_eq!(done.status(), StatusCode::OK, "{}", body(done).await);
         assert!(cookies(&done).all(|cookie| !cookie.starts_with("owl_interaction=")));
         let browser = first_cookie_pair(&done);
+        let hint = assert_hint_cookie(&done, "email:magic_link");
+        let expected = json!({"kind":"email","email_mode":"magic_link"});
+        assert_eq!(
+            login_with_hint(&router, &hint).await["last_used_method"],
+            expected
+        );
         let replay = document(&router, link.path(), &transfer).await;
         assert_hosted_error_headers(&replay, StatusCode::UNAUTHORIZED);
         assert_eq!(
@@ -2192,10 +2434,33 @@ mod tests {
             Some(json!({"application_id":"app_test","handoff_code":handoff,"pkce_verifier":"v".repeat(43)}))).await;
         assert_eq!(tokens.status(), StatusCode::OK, "{}", body(tokens).await);
         let tokens = body(tokens).await;
-        verify_logout_bootstrap(&router, tokens["access_token"].as_str().unwrap(), &browser).await;
+        verify_browser_logout(&router, tokens["access_token"].as_str().unwrap(), &browser).await;
+        let dto = login_with_hint(&router, &format!("{hint}; {browser}")).await;
+        assert_eq!(dto["session_reuse_available"], false);
+        assert_eq!(dto["last_used_method"], expected);
+        sqlx::query("UPDATE projects SET email_magic_link_enabled=false WHERE id=$1")
+            .bind(project)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            login_with_hint(&router, &hint).await["last_used_method"],
+            json!({"kind":"email","email_mode":"otp"})
+        );
+        sqlx::query("UPDATE projects SET email_otp_enabled=false WHERE id=$1")
+            .bind(project)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            login_with_hint(&router, &hint)
+                .await
+                .get("last_used_method")
+                .is_none()
+        );
     }
 
-    async fn verify_logout_bootstrap(router: &Router, access: &str, browser: &str) {
+    async fn verify_browser_logout(router: &Router, access: &str, browser: &str) {
         let response = router
             .clone()
             .oneshot(
@@ -2232,6 +2497,16 @@ mod tests {
         let response = request(router, Method::GET, url.path(), Some(&cookies), None).await;
         assert_eq!(response.headers()[header::VARY], "Accept");
         assert_eq!(body(response).await, dto);
+        let confirmed = request(
+            router,
+            Method::POST,
+            &format!("/v1/projects/prj_test/auth/browser-logout/{id}/confirm"),
+            Some(&cookies),
+            Some(json!({"csrf":dto["csrf"]})),
+        )
+        .await;
+        assert_eq!(confirmed.status(), StatusCode::OK);
+        assert_no_hint_update(&confirmed);
     }
 
     #[tokio::test]
@@ -2239,7 +2514,8 @@ mod tests {
         let Some((_container, pool)) = pg().await else {
             return;
         };
-        let (project, _) = app(&pool).await;
+        let (project, application) = app(&pool).await;
+        let custody = add_github(&pool, project, application).await;
         let user = Uuid::new_v4();
         let identity = Uuid::new_v4();
         let intent = Uuid::new_v4();
@@ -2263,14 +2539,10 @@ mod tests {
             VALUES ($1,$2,$3,'https://github.com','mock-account','github',true)").bind(project).bind(identity).bind(user).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO identity_mutation_intents(project_id,id,kind,user_id,identity_id,project_revision,user_revision,bootstrap_digest,bootstrap_digest_version,expires_at)
             VALUES ($1,$2,'unlink',$3,$4,1,1,$5,1,now()+interval '1 minute')").bind(project).bind(intent).bind(user).bind(identity).bind(digest.as_slice()).execute(&pool).await.unwrap();
-        let provider = Uuid::new_v4();
-        sqlx::query("INSERT INTO provider_configurations(project_id,id,provider_key,kind,display_name,issuer,client_id)
-            VALUES($1,$2,'github','github','GitHub','https://github.com','test')")
-            .bind(project).bind(provider).execute(&pool).await.unwrap();
         let slot = Uuid::new_v4();
         sqlx::query("INSERT INTO identity_mutation_slots(project_id,id,intent_id,ordinal,purpose,expected_user_id,expected_identity_id,expected_identity_revision)
             VALUES($1,$2,$3,1,'existing_identity',$4,$5,1)").bind(project).bind(slot).bind(intent).bind(user).bind(identity).execute(&pool).await.unwrap();
-        let router = runtime(&pool, keys, ProviderRegistrations::new());
+        let router = runtime(&pool, keys, custody);
         let boot = request(
             &router,
             Method::GET,
@@ -2298,9 +2570,7 @@ mod tests {
         )
         .await;
         assert_eq!(pending.status(), StatusCode::CONFLICT);
-        sqlx::query("UPDATE identity_mutation_slots SET verified_at=now(),verified_identity_id=$3,proof_issuer='https://github.com',
-            proof_subject='mock-account',proof_profile=$4,proof_provider_id=$5,proof_provider_revision=1 WHERE project_id=$1 AND id=$2")
-            .bind(project).bind(slot).bind(identity).bind(json!({"kind":"github","profile":{}})).bind(provider).execute(&pool).await.unwrap();
+        complete_mutation_provider_proof(&router, intent, slot, &browser, &csrf).await;
         let ready = request(
             &router,
             Method::POST,
@@ -2325,5 +2595,54 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(unchanged, ("pending".into(), true, true));
+    }
+    async fn complete_mutation_provider_proof(
+        router: &Router,
+        intent: Uuid,
+        slot: Uuid,
+        browser: &str,
+        csrf: &Value,
+    ) {
+        let selected = request(
+            router,
+            Method::POST,
+            &format!(
+                "/v1/projects/prj_test/auth/identity-mutations/{intent}/slots/{slot}/provider"
+            ),
+            Some(browser),
+            Some(json!({"provider_key":"github","csrf":csrf})),
+        )
+        .await;
+        assert_eq!(
+            selected.status(),
+            StatusCode::OK,
+            "{}",
+            body(selected).await
+        );
+        let chosen = Url::parse(body(selected).await["url"].as_str().unwrap()).unwrap();
+        let state = chosen
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .unwrap()
+            .1;
+        let callback = request(
+            router,
+            Method::GET,
+            &format!("/projects/prj_test/auth/callback/github?state={state}&code=mock-code"),
+            Some(browser),
+            None,
+        )
+        .await;
+        assert_eq!(
+            callback.status(),
+            StatusCode::SEE_OTHER,
+            "{}",
+            body(callback).await
+        );
+        assert_eq!(
+            callback.headers()[header::LOCATION],
+            format!("https://auth.example/auth/identity-mutations/{intent}")
+        );
+        assert_no_hint_update(&callback);
     }
 }
