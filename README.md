@@ -12,6 +12,7 @@
   <a href="https://github.com/owlfoundry/owlauth/actions/workflows/ci.yml"><img src="https://github.com/owlfoundry/owlauth/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-0f766e.svg" alt="BSD 3-Clause License" /></a>
   <a href="https://owlauth-docs.owlfoundry.org"><img src="https://img.shields.io/badge/docs-owlauth--docs.owlfoundry.org-0f766e.svg" alt="Documentation" /></a>
+  <a href="https://github.com/sponsors/wh1isper"><img src="https://img.shields.io/badge/Sponsor-wh1isper-ea4aaa?logo=githubsponsors&amp;logoColor=white" alt="Sponsor OwlAuth on GitHub" /></a>
 </p>
 
 <p align="center"><a href="https://owlauth-docs.owlfoundry.org/zh/">简体中文文档</a></p>
@@ -69,6 +70,8 @@ Launch PostgreSQL 17 and OwlAuth with [`compose.yml`](compose.yml), unlock the C
 ## Status & Contributing
 
 OwlAuth is in **Beta**. Install the v1 schema in a fresh PostgreSQL database. See [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, commit conventions, and release rules, [spec/README.md](spec/README.md) for architectural invariants, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+
+Support OwlAuth through [GitHub Sponsors](https://github.com/sponsors/wh1isper) or learn more about [OwlFoundry](https://owlfoundry.org).
 
 ## License
 
