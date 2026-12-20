@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from changelog import ChangelogError, generate_notes, parse_title, render_notes
+from changelog import ChangelogError, generate_notes, parse_title, previous_tag, render_notes
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -117,6 +117,38 @@ def test_uses_previous_component_tag_and_first_parent_order() -> None:
         assert "Python client" not in notes
 
 
+def test_published_baselines_survive_the_unpublished_090_tags() -> None:
+    components = ("server", "cli", "rust", "typescript", "python")
+    with tempfile.TemporaryDirectory() as directory:
+        repository = Path(directory)
+        git(repository, "init", "--quiet", "--initial-branch=main")
+        git(repository, "config", "user.name", "Changelog Test")
+        git(repository, "config", "user.email", "test@example.com")
+        commit(repository, "feat(all): ship previous release (#1)")
+        for component in components:
+            prior_version = "0.8.1" if component == "server" else "0.8.0"
+            git(repository, "tag", f"{component}-v{prior_version}")
+        commit(repository, "feat(all): add opt-in application session renewal (#24)")
+        for component in ("server", "rust", "typescript", "python"):
+            git(repository, "tag", f"{component}-v0.9.0")
+        commit(repository, "chore(repo): preserve release notes across unpublished tags")
+        output = repository / "notes.md"
+
+        for component in components:
+            git(repository, "tag", f"{component}-v0.9.1")
+            generate_notes(component=component, version="0.9.1", output=output, cwd=repository)
+            notes = output.read_text(encoding="utf-8")
+            prior_version = "0.8.1" if component == "server" else "0.8.0"
+            assert f"compare/{component}-v{prior_version}...{component}-v0.9.1" in notes
+            assert "Add opt-in application session renewal ([#24]" in notes
+            assert "Ship previous release" not in notes
+            assert previous_tag(component, "0.9.2", "HEAD", repository) == f"{component}-v0.9.1"
+
+        # A tag with the same version in an unaffected component is still eligible.
+        git(repository, "tag", "cli-v0.9.0", "HEAD~1")
+        assert previous_tag("cli", "0.9.1", "HEAD", repository) == "cli-v0.9.0"
+
+
 def main() -> None:
     tests = (
         test_accepts_release_internal_and_multi_scope_titles,
@@ -124,6 +156,7 @@ def main() -> None:
         test_filters_components_and_renders_sections_and_links,
         test_first_release_uses_commits_link_and_requires_entry,
         test_uses_previous_component_tag_and_first_parent_order,
+        test_published_baselines_survive_the_unpublished_090_tags,
     )
     for test in tests:
         test()

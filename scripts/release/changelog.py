@@ -17,6 +17,16 @@ COMPONENT_TAG_PREFIXES = {
     "python": "python-v",
     "rust": "rust-v",
 }
+# GitHub did not start the release workflows when these four tags were pushed
+# together on 2026-12-20. The public tags remain, but none produced a release.
+UNPUBLISHED_RELEASE_TAGS = frozenset(
+    {
+        "server-v0.9.0",
+        "rust-v0.9.0",
+        "typescript-v0.9.0",
+        "python-v0.9.0",
+    }
+)
 RELEASE_SCOPES = frozenset(COMPONENT_TAG_PREFIXES) | {"all"}
 INTERNAL_SCOPES = frozenset({"repo", "docs", "plugin", "deps-dev"})
 ALLOWED_SCOPES = RELEASE_SCOPES | INTERNAL_SCOPES
@@ -132,7 +142,10 @@ def previous_tag(component: str, version: str, reference: str, cwd: Path) -> str
         "--sort=-version:refname",
         cwd=cwd,
     ).splitlines()
-    return next((tag for tag in tags if tag != current_tag), None)
+    return next(
+        (tag for tag in tags if tag != current_tag and tag not in UNPUBLISHED_RELEASE_TAGS),
+        None,
+    )
 
 
 def commit_titles(reference: str, start_tag: str | None, cwd: Path) -> list[str]:
