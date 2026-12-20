@@ -210,6 +210,21 @@ request!(UpdateApplication {
 });
 request!(ApplicationConfigurationUpdate { allowed_origins: Vec<String>, redirect_uris: Vec<String>, projection_fields: Vec<String>, expected_revision: i64 });
 response!(ApplicationConfiguration { allowed_origins: Vec<String>, redirect_uris: Vec<String>, projection_fields: Vec<String>, revision: i64 });
+request!(ApplicationSessionPolicyUpdate {
+    /// Set an idle window to opt in; omit it to use fixed sessions.
+    idle_window_seconds: Option<u32>,
+    /// An explicit total lifetime. If absent, use the Project lifetime unless unbounded is selected.
+    absolute_lifetime_seconds: Option<u32>,
+    unbounded: bool,
+    expected_revision: i64,
+});
+response!(ApplicationSessionPolicy {
+    idle_window_seconds: Option<u32>,
+    absolute_lifetime_seconds: Option<u32>,
+    unbounded: bool,
+    project_lifetime_seconds: u32,
+    revision: i64,
+});
 response!(Application {
     id: String, project_id: String, public_id: String, name: String, status: ResourceStatus,
     publishable_keys: Vec<String>, configuration: ApplicationConfiguration, created_at: String,
@@ -467,6 +482,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Delete app!(""), "deleteApplication", key, "204", RevisionRequest => _;
         Get app!("/configuration"), "getApplicationConfiguration", key, "200", _ => ApplicationConfiguration;
         Put app!("/configuration"), "updateApplicationConfiguration", key, "200", ApplicationConfigurationUpdate => ApplicationConfiguration;
+        Get app!("/session-policy"), "getApplicationSessionPolicy", key, "200", _ => ApplicationSessionPolicy;
+        Put app!("/session-policy"), "updateApplicationSessionPolicy", key, "200", ApplicationSessionPolicyUpdate => ApplicationSessionPolicy;
         Post app!("/disable"), "disableApplication", key, "200", RevisionRequest => Application;
         Get project!("/signing-keys"), "listSigningKeys", key, "200", _ => SigningKeys, PAGINATION;
         Post project!("/signing-keys/rotate"), "rotateSigningKey", key, "202", RotateSigningKey => SigningKeyRotation;

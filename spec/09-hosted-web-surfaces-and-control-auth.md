@@ -15,6 +15,10 @@ Browser session endpoints require the exact Control `Origin`, `Sec-Fetch-Site: s
 
 Use distinct browser surfaces, maintain same-origin boundaries, and apply product UI requirements in [chapter 12](12-product-ui-and-interaction-design.md).
 
+## Application session settings
+
+The Control Console exposes [Application session policy](03-project-auth-flows-and-security-invariants.md#application-session-policy) in the Application’s Sessions tab. It shows the effective total lifetime and flags policies with no room to renew. Saving a change states its effect on previous opted-in grants. A revision conflict preserves the draft until the operator reloads the current policy.
+
 ## Hosted presentation and locale
 
 Project presentation is a typed set of choices: accent (`teal`, `neutral`, `blue`, `indigo`, `emerald`, `amber`, `rose`), color scheme (`system`, `light`, `dark`), surface (`grid`, `plain`), optional OwlAuth attribution, and a default locale. Defaults are teal, system, grid, visible attribution, and English. Changes advance `presentation_revision` independently of `security_revision` and do not invalidate login interactions or browser sessions.

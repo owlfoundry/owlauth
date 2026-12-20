@@ -157,12 +157,13 @@ fn hosted(url: &str, value: &Value) -> Value {
     output
 }
 
-const ORDER: [&str; 8] = [
+const ORDER: &[&str] = &[
     "config",
     "jwks",
     "start_login",
     "exchange_handoff",
     "refresh",
+    "renew",
     "current_user",
     "logout",
     "prepare_browser_logout",
@@ -234,10 +235,12 @@ async fn all_endpoint_requests_and_responses() {
         assert!(!preview.contains(secret));
     }
     assert_eq!(&to_value(&tokens).unwrap(), exchange);
-    assert_eq!(
-        to_value(client.refresh(&tokens.refresh_token).await.unwrap()).unwrap(),
-        endpoints["refresh"]["response"]
-    );
+    let next = client.refresh(&tokens.refresh_token).await.unwrap();
+    assert_eq!(to_value(&next).unwrap(), endpoints["refresh"]["response"]);
+    let renewed = client.renew(&next.refresh_token).await.unwrap();
+    assert!(renewed.idle_renewal_available);
+    assert!(!format!("{renewed:?}").contains(&renewed.tokens.refresh_token));
+    assert_eq!(to_value(renewed).unwrap(), endpoints["renew"]["response"]);
     assert_eq!(
         to_value(client.current_user(&tokens.access_token).await.unwrap()).unwrap(),
         endpoints["current_user"]["response"]

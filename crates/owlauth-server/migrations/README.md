@@ -7,3 +7,5 @@
 `0003_hosted_presentation_and_locale.sql` adds Project presentation with an independent revision and stores optional locale hints for browser logout and email challenges. Applying it preserves the existing security revisions and OIDC options.
 
 `0004_feishu_provider.sql` enables Feishu and Lark provider and identity records and adds an optional tenant key for these providers. Existing registrations and security revisions are unchanged.
+
+`0005_application_session_renewal.sql` adds opt-in Application session policy and nullable snapshots for newly issued grants. Existing Applications and Application sessions retain fixed expiry.

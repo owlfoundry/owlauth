@@ -114,6 +114,19 @@ impl fmt::Debug for SessionTokens {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[non_exhaustive]
+pub struct SessionGrant {
+    #[serde(flatten)]
+    pub tokens: SessionTokens,
+    #[serde(default, deserialize_with = "renewal_capability")]
+    pub idle_renewal_available: bool,
+}
+
+fn renewal_capability<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<bool, D::Error> {
+    Ok(Option::<bool>::deserialize(reader)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct UserProjection {
     pub user_id: String,
     pub revision: i64,

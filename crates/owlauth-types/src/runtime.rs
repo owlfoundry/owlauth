@@ -157,6 +157,12 @@ response!(SessionTokens {
     expires_in: u32,
     session_expires_at: String,
 });
+response!(SessionGrant {
+    #[serde(flatten)] tokens: SessionTokens,
+    /// Whether this session can extend its inactivity deadline via explicit renewal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    idle_renewal_available: Option<bool>,
+});
 response!(UserProjection {
     user_id: String, revision: i64, display_name: Option<String>,
     picture_url: Option<String>, locale: Option<String>, verified_email: Option<String>,
@@ -228,8 +234,9 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Post "/v1/projects/{project_public_id}/auth/interactions/{interaction}/email/magic/confirm", "confirmEmailMagicLink", browser, "200", MagicConfirmRequest => NavigationResponse;
         Post "/v1/projects/{project_public_id}/auth/interactions/{interaction}/session/reuse", "reuseBrowserSession", browser, "200", BrowserAction => NavigationResponse;
         Get "/projects/{project_public_id}/auth/callback/{provider_key}", "providerCallback", None, "303", _ => _, &[("state", true), ("code", false), ("error", false)][..];
-        Post "/v1/projects/{project_public_id}/auth/handoff/exchange", "exchangeHandoff", None, "200", HandoffExchangeRequest => SessionTokens;
-        Post "/v1/projects/{project_public_id}/auth/sessions/refresh", "refreshSession", None, "200", RefreshRequest => SessionTokens;
+        Post "/v1/projects/{project_public_id}/auth/handoff/exchange", "exchangeHandoff", None, "200", HandoffExchangeRequest => SessionGrant;
+        Post "/v1/projects/{project_public_id}/auth/sessions/refresh", "refreshSession", None, "200", RefreshRequest => SessionGrant;
+        Post "/v1/projects/{project_public_id}/auth/sessions/renew", "renewSession", None, "200", RefreshRequest => SessionGrant;
         Get "/v1/projects/{project_public_id}/auth/users/me", "getCurrentUser", token, "200", _ => CurrentUserResponse;
         Post "/v1/projects/{project_public_id}/auth/sessions/logout", "logoutSession", token, "204", _ => _;
         Post "/v1/projects/{project_public_id}/auth/browser-logout/prepare", "prepareBrowserLogout", token, "201", BrowserLogoutPrepareRequest => BrowserLogoutPreparation;

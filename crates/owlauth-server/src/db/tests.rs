@@ -270,6 +270,61 @@ fn migrations_through(version: i64) -> Migrator {
 }
 
 #[tokio::test]
+async fn session_policy_migration_preserves_an_existing_v1_application_and_session() {
+    let Some((_container, options)) = postgres().await else {
+        return;
+    };
+    let pool = connect_pool(&options, 2, limits(), "session-policy-upgrade")
+        .await
+        .unwrap();
+    migrations_through(1).run(&pool).await.unwrap();
+    let (project, application) = super::sessions::tests::app(&pool).await;
+    let user = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO project_users (project_id,id) VALUES ($1,$2)")
+        .bind(project)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let session = super::sessions::tests::seed_session(&pool, project, application, user).await;
+    let before: time::OffsetDateTime = sqlx::query_scalar(
+        "SELECT expires_at FROM application_sessions WHERE project_id=$1 AND id=$2",
+    )
+    .bind(project)
+    .bind(session)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    migrate(&options, limits(), MigrationMode::Auto)
+        .await
+        .unwrap();
+    migrate(&options, limits(), MigrationMode::Verify)
+        .await
+        .unwrap();
+    let app: (i64, i64, Option<i32>, Option<i32>, bool) = sqlx::query_as(
+        "SELECT security_revision,session_policy_revision,session_idle_seconds,session_max_seconds,session_unbounded
+        FROM applications WHERE project_id=$1 AND id=$2",
+    ).bind(project).bind(application).fetch_one(&pool).await.unwrap();
+    assert_eq!(app, (1, 1, None, None, false));
+    let row: (
+        time::OffsetDateTime,
+        Option<i64>,
+        Option<i32>,
+        Option<time::OffsetDateTime>,
+    ) = sqlx::query_as(
+        "SELECT expires_at,session_policy_revision,idle_window_seconds,absolute_expires_at
+        FROM application_sessions WHERE project_id=$1 AND id=$2",
+    )
+    .bind(project)
+    .bind(session)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row, (before, None, None, None));
+}
+
+#[tokio::test]
 async fn hosted_presentation_upgrades_an_applied_v1_without_changing_security() {
     assert_presentation_upgrade(1).await;
 }

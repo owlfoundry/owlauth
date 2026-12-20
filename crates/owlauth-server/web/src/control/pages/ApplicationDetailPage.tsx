@@ -9,12 +9,14 @@ import { Resource, ResourceStatus } from "../components/Resources";
 import { useRouteTabs } from "../components/RouteTabs";
 import { ApplicationAuthentication } from "../features/applications/ApplicationAuthentication";
 import { ApplicationConfiguration } from "../features/applications/ApplicationConfiguration";
+import { ApplicationSessions } from "../features/applications/ApplicationSessions";
 import { WebhooksPanel } from "../features/webhooks/WebhooksPanel";
 import { useControlT } from "../i18n";
 
 const tabs = [
   { id: "configuration", label: "configuration" },
   { id: "authentication", label: "authentication" },
+  { id: "sessions", label: "sessionPolicyTab" },
   { id: "webhooks", label: "webhooks" },
 ] as const;
 export function ApplicationDetailPage() {
@@ -30,6 +32,7 @@ export function ApplicationDetailPage() {
     tabs.filter(
       ({ id }) =>
         id === "configuration" ||
+        id === "sessions" ||
         (id === "webhooks"
           ? system.capabilities.includes("webhooks")
           : system.capabilities.includes("providers") || system.capabilities.includes("email")),
@@ -101,6 +104,9 @@ export function ApplicationDetailPage() {
             {active === "configuration" && <ApplicationConfiguration application={app.data} />}
             {active === "authentication" && (
               <ApplicationAuthentication projectId={projectId} applicationId={applicationId} />
+            )}
+            {active === "sessions" && (
+              <ApplicationSessions projectId={projectId} applicationId={applicationId} />
             )}
             {active === "webhooks" && (
               <WebhooksPanel

@@ -57,12 +57,17 @@ pub(crate) struct App {
     pub otp: bool,
     pub magic: bool,
     pub browser_ttl: i32,
+    pub session_policy_revision: i64,
+    pub session_idle_seconds: Option<i32>,
+    pub session_max_seconds: Option<i32>,
+    pub session_unbounded: bool,
 }
 
 const SCOPE: &str = "SELECT p.id AS project,p.public_id AS project_public,p.name AS project_name,a.id AS application,a.public_id AS application_public,
     a.name,p.security_revision AS project_revision,a.security_revision AS application_revision,a.allowed_origins,a.redirect_uris,
     (p.email_enabled AND a.email_enabled AND p.email_otp_enabled) AS otp,
-    (p.email_enabled AND a.email_enabled AND p.email_magic_link_enabled) AS magic,p.browser_session_ttl_seconds AS browser_ttl
+    (p.email_enabled AND a.email_enabled AND p.email_magic_link_enabled) AS magic,p.browser_session_ttl_seconds AS browser_ttl,
+    a.session_policy_revision,a.session_idle_seconds,a.session_max_seconds,a.session_unbounded
     FROM projects p JOIN applications a ON a.project_id=p.id
     WHERE p.status='active' AND a.status='active' AND ((p.public_id=$1 AND a.public_id=$2) OR
     EXISTS (SELECT 1 FROM auth_interactions i WHERE i.id=$3 AND i.project_id=p.id AND i.application_id=a.id))";

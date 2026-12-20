@@ -1,7 +1,7 @@
 import { OwlAuthError } from "./errors.js";
 import type {
   BrowserLogoutOptions, ClientConfig, CurrentUser, HostedNavigation, JwksDocument, PendingLogin,
-  PublicApplicationConfig, PublicProvider, SessionTokens, StartLoginOptions, ValidatedCallback,
+  PublicApplicationConfig, PublicProvider, SessionGrant, SessionTokens, StartLoginOptions, ValidatedCallback,
 } from "./types.js";
 
 const MAX_BODY = 1024 * 1024;
@@ -125,6 +125,18 @@ const tokenShape = shape<SessionTokens>({
   access_token: string, refresh_token: string, token_type: string, expires_in: uint32,
   session_expires_at: string,
 });
+function grantShape(value: unknown): value is SessionTokens & { idle_renewal_available?: boolean | null } {
+  return object(value) && (value.idle_renewal_available == null ||
+    typeof value.idle_renewal_available === "boolean") && tokenShape(value);
+}
+
+function tokenRecord(t: SessionTokens): SessionTokens {
+  return record({
+    access_token: t.access_token, refresh_token: t.refresh_token, token_type: t.token_type,
+    expires_in: t.expires_in, session_expires_at: t.session_expires_at,
+  }, "access_token", "refresh_token");
+}
+
 const userShape = shape<CurrentUser>({
   project_id: string, application_id: string, user_id: string,
   projection: shape({ user_id: string, revision: integer, display_name: nullableString,
@@ -227,8 +239,26 @@ export class Client {
     return this.exchangeHandoff(validateCallback(callback, pending).handoff_code, pending.pkce_verifier);
   }
 
+  exchangeHandoffGrant(handoffCode: string, pkceVerifier: string): Promise<SessionGrant> {
+    return this.#grant("handoff/exchange", { handoff_code: handoffCode, pkce_verifier: pkceVerifier });
+  }
+
+  async completeLoginGrant(callback: string, pending: PendingLogin): Promise<SessionGrant> {
+    return this.exchangeHandoffGrant(validateCallback(callback, pending).handoff_code, pending.pkce_verifier);
+  }
+
+  /** Rotate tokens without extending the session deadline. */
   refresh(refreshToken: string): Promise<SessionTokens> {
     return this.#tokens("sessions/refresh", { refresh_token: refreshToken });
+  }
+
+  refreshGrant(refreshToken: string): Promise<SessionGrant> {
+    return this.#grant("sessions/refresh", { refresh_token: refreshToken });
+  }
+
+  /** Rotate tokens and extend an eligible session. Serialize with refresh. */
+  renew(refreshToken: string): Promise<SessionGrant> {
+    return this.#grant("sessions/renew", { refresh_token: refreshToken });
   }
 
   currentUser(accessToken: string): Promise<CurrentUser> {
@@ -269,10 +299,13 @@ export class Client {
   async #tokens(suffix: string, credentials: Record<string, string>): Promise<SessionTokens> {
     const t = await this.#request(this.#auth(suffix), 200, tokenShape,
       { application_id: this.#application, ...credentials });
-    return record({
-      access_token: t.access_token, refresh_token: t.refresh_token, token_type: t.token_type,
-      expires_in: t.expires_in, session_expires_at: t.session_expires_at,
-    }, "access_token", "refresh_token");
+    return tokenRecord(t);
+  }
+
+  async #grant(suffix: string, credentials: Record<string, string>): Promise<SessionGrant> {
+    const result = await this.#request(this.#auth(suffix), 200, grantShape,
+      { application_id: this.#application, ...credentials });
+    return { tokens: tokenRecord(result), idle_renewal_available: result.idle_renewal_available ?? false };
   }
 
   async #request<T>(path: string, expected: number, valid: Guard<T>,

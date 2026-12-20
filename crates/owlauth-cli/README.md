@@ -64,6 +64,16 @@ owlauth webhook deliveries list "$PROJECT_ID" "$APPLICATION_ID" "$ENDPOINT_ID"
 
 Use Control resource UUIDs for Project, Application, and User IDs. `owlauth application providers PROJECT_UUID APPLICATION_UUID` returns the provider assignments in one response. `owlauth identity-mutation list PROJECT_UUID [--user-id USER_UUID]` lists identity mutation intents, optionally filtered by User.
 
+Read the Application session policy and its revision before updating it:
+
+```sh
+owlauth application session-policy get PROJECT_UUID APPLICATION_UUID
+owlauth application session-policy update PROJECT_UUID APPLICATION_UUID \
+  --expected-revision 1 --idle-window-seconds 604800 --unbounded false --yes
+```
+
+This example uses a seven-day idle window and inherits the Project’s total lifetime. Use `--absolute-lifetime-seconds` to set a different cap or explicitly pass `--unbounded true` to omit the cap. To restore fixed expiry for new sign-ins, omit both durations and pass `--unbounded false`. A changed policy invalidates prior renewable grants for that Application. On a revision conflict, read the current policy before saving again.
+
 Paginated commands take `--cursor` (the previous response's `next_cursor`) and `--limit` (1–100). Use `owlauth <command> --help` to check which flags a command supports. Repeat array flags such as `--allowed-origins` for multiple values; omitting them sends an empty array. Boolean flags that set state take `true` or `false`. Revision-fenced commands take `--expected-revision`; Project enable, disable, and delete also require `--yes`.
 
 Mutations accept `--idempotency-key`. The server applies it only to eligible operations. Use a stable key when creating a server key, creating a webhook, rotating a webhook secret, or creating an identity mutation intent: values returned once cannot be recovered by replay, and a retry without the same key can create another resource or rotate another secret. Capture these successful responses directly into an approved secret-handling workflow.

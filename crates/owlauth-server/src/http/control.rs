@@ -1065,6 +1065,85 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn application_session_policy_is_opt_in_project_scoped_and_revision_fenced() {
+        let Some(conf) = config(
+            "http::control::tests::application_session_policy_is_opt_in_project_scoped_and_revision_fenced",
+        ) else {
+            return;
+        };
+        let Some((_db, pool)) = postgres().await else {
+            return;
+        };
+        let (service, key, _) = service(conf, pool);
+        let router = router(service, key, false);
+        let first = control(
+            &router,
+            Method::POST,
+            "/v1/projects",
+            json!({"name":"First"}),
+            201,
+        )
+        .await;
+        let other = control(
+            &router,
+            Method::POST,
+            "/v1/projects",
+            json!({"name":"Other"}),
+            201,
+        )
+        .await;
+        let root = format!(
+            "/v1/projects/{}/applications",
+            first["id"].as_str().unwrap()
+        );
+        let application = control(&router, Method::POST, &root, json!({"name":"Client",
+            "allowed_origins":["https://client.example.com"],"redirect_uris":["https://client.example.com/callback"],"projection_fields":[]}), 201).await;
+        let id = application["id"].as_str().unwrap();
+        let path = format!("{root}/{id}/session-policy");
+        let initial = control(&router, Method::GET, &path, Value::Null, 200).await;
+        assert_eq!(initial["revision"], 1);
+        assert_eq!(initial["unbounded"], false);
+        assert_eq!(initial["idle_window_seconds"], Value::Null);
+        assert!(initial["project_lifetime_seconds"].as_u64().unwrap() >= 60);
+
+        let policy = json!({"expected_revision":1,"idle_window_seconds":604_800,"unbounded":true});
+        let wrong = format!(
+            "/v1/projects/{}/applications/{id}/session-policy",
+            other["id"].as_str().unwrap()
+        );
+        control(&router, Method::PUT, &wrong, policy.clone(), 409).await;
+        let changed = control(&router, Method::PUT, &path, policy.clone(), 200).await;
+        assert_eq!(changed["revision"], 2);
+        assert_eq!(changed["idle_window_seconds"], 604_800);
+        assert_eq!(changed["unbounded"], true);
+        control(&router, Method::PUT, &path, policy, 409).await;
+        let config_path = format!("{root}/{id}/configuration");
+        let configuration = control(&router, Method::GET, &config_path, Value::Null, 200).await;
+        assert_eq!(
+            configuration["revision"],
+            application["configuration"]["revision"]
+        );
+        for invalid in [
+            json!({"expected_revision":2,"unbounded":true}),
+            json!({"expected_revision":2,"idle_window_seconds":59,"unbounded":false}),
+            json!({"expected_revision":2,"idle_window_seconds":120,"absolute_lifetime_seconds":60,"unbounded":false}),
+            json!({"expected_revision":2,"idle_window_seconds":120,"absolute_lifetime_seconds":120,"unbounded":true}),
+        ] {
+            control(&router, Method::PUT, &path, invalid, 400).await;
+        }
+        let fixed = control(
+            &router,
+            Method::PUT,
+            &path,
+            json!({"expected_revision":2,"unbounded":false}),
+            200,
+        )
+        .await;
+        assert_eq!(fixed["revision"], 3);
+        assert_eq!(fixed["idle_window_seconds"], Value::Null);
+    }
+
+    #[tokio::test]
     async fn feishu_tenant_key_is_revision_fenced_and_can_be_cleared() {
         let Some(conf) =
             config("http::control::tests::feishu_tenant_key_is_revision_fenced_and_can_be_cleared")

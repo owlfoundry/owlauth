@@ -42,6 +42,8 @@ def handle_callback(callback_url: str, pending: PendingLogin) -> SessionTokens:
 
 Use `get_config()` for public sign-in configuration and `get_jwks()` for signing keys. Serialize refresh requests and replace both tokens returned by `refresh(refresh_token)` together.
 
+For Applications that opt in to idle renewal, use `complete_login_grant()`, `exchange_handoff_grant()`, or `refresh_grant()` to read `idle_renewal_available` alongside `tokens`. On user activity, call `renew(refresh_token)` only when available. Serialize both rotations and save the new pair and capability together. `refresh()` keeps the original deadline.
+
 `logout(access_token)` revokes the Application session. For hosted browser logout, use `prepare_browser_logout(access_token, redirect_uri)` with a registered redirect URI while the Application session is active. Send the same browser to `hosted_url` and let the user confirm. Keep the Application session active through confirmation; confirmed browser logout invalidates its linked sessions. Clear your local session on return.
 
 Requests default to 10 seconds (`timeout`) and a 1 MiB response limit. The SDK follows no redirects and sends no cookies. Set `allow_insecure_http=True` with a loopback base such as `http://127.0.0.1:8080` for local development. An injected `transport` must enforce the request deadline and response limit without redirects or cookies.

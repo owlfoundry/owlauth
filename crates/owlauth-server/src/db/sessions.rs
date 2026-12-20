@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::{
     crypto::{CryptoError, VersionedKeyRing, secret_eq},
     error::{AppError, ErrorKind},
+    providers::Clock,
 };
 
 #[derive(Clone, Copy, Debug, FromRow, PartialEq, Eq)]
@@ -45,6 +46,9 @@ pub(crate) struct RefreshSession {
     pub refresh_generation: i32,
     pub expires_at: OffsetDateTime,
     refresh_expires_at: OffsetDateTime,
+    session_policy_revision: Option<i64>,
+    idle_window_seconds: Option<i32>,
+    absolute_expires_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     refresh_status: String,
     revoked_at: Option<OffsetDateTime>,
@@ -129,14 +133,17 @@ pub(crate) async fn signing_key(
 }
 
 /// Exclusive project locks belong to lifecycle transitions, never to session issuance.
-pub(crate) async fn lock_authority(
+async fn lock_authority(
     tx: &mut Transaction<'_, Postgres>,
     owner: Owner,
+    session_policy_revision: Option<i64>,
     signing: Option<&SigningKey>,
 ) -> Result<(), AppError> {
     lock_project(tx, owner.project_id, owner.project_revision).await?;
-    require(sqlx::query_scalar::<_, bool>("SELECT true FROM applications WHERE project_id=$1 AND id=$2 AND status='active' AND security_revision=$3 FOR SHARE")
-        .bind(owner.project_id).bind(owner.application_id).bind(owner.application_revision).fetch_optional(&mut **tx).await?)?;
+    require(sqlx::query_scalar::<_, bool>("SELECT true FROM applications WHERE project_id=$1 AND id=$2 AND status='active' AND security_revision=$3
+        AND ($4::bigint IS NULL OR session_policy_revision=$4) FOR SHARE")
+        .bind(owner.project_id).bind(owner.application_id).bind(owner.application_revision).bind(session_policy_revision)
+        .fetch_optional(&mut **tx).await?)?;
     if let Some(signing) = signing {
         require(sqlx::query_scalar::<_, bool>("SELECT true FROM project_signing_keys WHERE project_id=$1 AND id=$2 AND status='active'
             AND signing_handle=$3 AND provider_id=$4 AND provider_format_version=$5 AND public_key=$6 AND key_id=$7 FOR SHARE")
@@ -165,15 +172,24 @@ pub(crate) async fn lock_user(
         .bind(project).bind(user).bind(revision).fetch_optional(&mut **tx).await?)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum BrowserValidity {
+    Live,
+    RevocationAnchor,
+}
+
 pub(crate) async fn lock_browser(
     tx: &mut Transaction<'_, Postgres>,
     owner: Owner,
+    validity: BrowserValidity,
 ) -> Result<(), AppError> {
     if let Some(browser) = owner.browser_session_id {
         require(sqlx::query_scalar::<_, bool>("SELECT true FROM project_browser_sessions WHERE project_id=$1 AND id=$2 AND user_id=$3
-            AND project_revision=$4 AND user_revision=$5 AND security_revision=$6 AND revoked_at IS NULL AND expires_at>now() FOR SHARE")
+            AND project_revision=$4 AND user_revision=$5 AND security_revision=$6 AND revoked_at IS NULL
+            AND ($7 OR expires_at>now()) FOR SHARE")
             .bind(owner.project_id).bind(browser).bind(owner.user_id).bind(owner.project_revision).bind(owner.user_revision)
-            .bind(owner.browser_revision).fetch_optional(&mut **tx).await?)?;
+            .bind(owner.browser_revision).bind(matches!(validity, BrowserValidity::RevocationAnchor))
+            .fetch_optional(&mut **tx).await?)?;
     }
     Ok(())
 }
@@ -230,10 +246,24 @@ impl Handoff {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct IdlePolicy {
+    pub window_seconds: i32,
+    pub absolute_expires_at: Option<OffsetDateTime>,
+}
+
+impl IdlePolicy {
+    pub(crate) fn cap(self, proposed: OffsetDateTime) -> OffsetDateTime {
+        self.absolute_expires_at
+            .map_or(proposed, |end| end.min(proposed))
+    }
+}
+
 pub(crate) struct HandoffGrant {
     pub session: Uuid,
     pub digest: Digest,
     pub expires_at: OffsetDateTime,
+    pub idle: Option<IdlePolicy>,
 }
 
 pub(crate) async fn commit_handoff(
@@ -246,11 +276,18 @@ pub(crate) async fn commit_handoff(
         session,
         digest,
         expires_at,
+        idle,
     }: HandoffGrant,
 ) -> Result<(), AppError> {
     let owner = handoff.owner;
     let mut tx = pool.begin().await?;
-    lock_authority(&mut tx, owner, Some(signing)).await?;
+    lock_authority(
+        &mut tx,
+        owner,
+        Some(app.session_policy_revision),
+        Some(signing),
+    )
+    .await?;
     lock_user(
         &mut tx,
         owner.project_id,
@@ -268,13 +305,15 @@ pub(crate) async fn commit_handoff(
     )
     .await?;
     lock_binding(&mut tx, owner).await?;
-    lock_browser(&mut tx, owner).await?;
+    lock_browser(&mut tx, owner, BrowserValidity::Live).await?;
     sqlx::query("INSERT INTO application_sessions (project_id,id,application_id,user_id,browser_session_id,
-        project_revision,application_revision,user_revision,browser_revision,refresh_expires_at,expires_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)")
+        project_revision,application_revision,user_revision,browser_revision,refresh_expires_at,expires_at,
+        session_policy_revision,idle_window_seconds,absolute_expires_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13)")
         .bind(owner.project_id).bind(session).bind(owner.application_id).bind(owner.user_id).bind(owner.browser_session_id)
         .bind(owner.project_revision).bind(owner.application_revision).bind(owner.user_revision).bind(owner.browser_revision)
-        .bind(expires_at).execute(&mut *tx).await?;
+        .bind(expires_at).bind(idle.map(|_| app.session_policy_revision)).bind(idle.map(|value| value.window_seconds))
+        .bind(idle.and_then(|value| value.absolute_expires_at)).execute(&mut *tx).await?;
     insert_generation(
         &mut tx,
         owner.project_id,
@@ -322,8 +361,10 @@ const SESSION_SNAPSHOT: &str = "SELECT s.* FROM application_sessions s JOIN proj
     LEFT JOIN project_browser_sessions b ON b.project_id=s.project_id AND b.id=s.browser_session_id
     WHERE s.project_id=$1 AND s.id=$2 AND a.public_id=$3 AND p.status='active' AND p.security_revision=s.project_revision
       AND a.status='active' AND a.security_revision=s.application_revision AND u.status='active' AND u.security_revision=s.user_revision
+      AND (s.session_policy_revision IS NULL OR s.session_policy_revision=a.session_policy_revision)
       AND (s.browser_session_id IS NULL OR (b.user_id=s.user_id AND b.project_revision=s.project_revision AND b.user_revision=s.user_revision
-          AND b.security_revision=s.browser_revision AND b.revoked_at IS NULL AND b.expires_at>now()))";
+          AND b.security_revision=s.browser_revision AND b.revoked_at IS NULL
+          AND (s.session_policy_revision IS NOT NULL OR b.expires_at>now())))";
 
 pub(crate) async fn session_snapshot(
     tx: &mut Transaction<'_, Postgres>,
@@ -343,6 +384,21 @@ pub(crate) async fn session_snapshot(
 impl RefreshSession {
     pub(crate) fn active(&self, now: OffsetDateTime) -> bool {
         self.refresh_status == "active" && self.revoked_at.is_none() && self.expires_at > now
+    }
+
+    pub(crate) fn idle_policy(&self) -> Option<IdlePolicy> {
+        Some(IdlePolicy {
+            window_seconds: self.idle_window_seconds?,
+            absolute_expires_at: self.absolute_expires_at,
+        })
+    }
+
+    fn browser_validity(&self) -> BrowserValidity {
+        if self.session_policy_revision.is_some() {
+            BrowserValidity::RevocationAnchor
+        } else {
+            BrowserValidity::Live
+        }
     }
 }
 
@@ -396,20 +452,26 @@ pub(crate) async fn prepare_refresh(
     Ok((session, replay))
 }
 
+pub(crate) struct Rotation<'a> {
+    pub signing: &'a SigningKey,
+    pub digest: Digest,
+    pub renewed_expiry: Option<OffsetDateTime>,
+}
+
 pub(crate) async fn commit_refresh(
     pool: &PgPool,
     keys: &VersionedKeyRing,
     snapshot: &RefreshSession,
     token: &PresentedRefresh<'_>,
-    issuance: Option<(&SigningKey, Digest)>,
-    now: OffsetDateTime,
+    issuance: Option<Rotation<'_>>,
+    clock: &dyn Clock,
 ) -> Result<(), AppError> {
     let owner = snapshot.owner;
     let mut tx = pool.begin().await?;
     // Lock the key before the user, but do not reject a rotated key until after replay handling.
     // A replay must compromise even when signing finished against a key that has since rotated.
-    lock_authority(&mut tx, owner, None).await?;
-    let key_is_current = if let Some((key, _)) = issuance {
+    lock_authority(&mut tx, owner, snapshot.session_policy_revision, None).await?;
+    let key_is_current = if let Some(Rotation { signing: key, .. }) = &issuance {
         sqlx::query_scalar::<_, bool>("SELECT true FROM project_signing_keys WHERE project_id=$1 AND id=$2 AND key_id=$3
             AND status='active' AND public_key=$4 AND signing_handle=$5 AND provider_id=$6 AND provider_format_version=$7 FOR SHARE")
             .bind(owner.project_id).bind(key.id).bind(&key.key_id).bind(&key.public_key).bind(&key.signing_handle)
@@ -425,7 +487,7 @@ pub(crate) async fn commit_refresh(
     )
     .await?;
     lock_binding(&mut tx, owner).await?;
-    lock_browser(&mut tx, owner).await?;
+    lock_browser(&mut tx, owner, snapshot.browser_validity()).await?;
     let live = lock_session(&mut tx, snapshot).await?;
     let prior = generation(&mut tx, keys, owner.project_id, token, true).await?;
     if prior.consumed_at.is_some() {
@@ -434,7 +496,12 @@ pub(crate) async fn commit_refresh(
         tx.commit().await?;
         return Err(unauthorized());
     }
-    let Some((_, new_digest)) = issuance else {
+    let Some(Rotation {
+        digest,
+        renewed_expiry,
+        ..
+    }) = issuance
+    else {
         // The candidate failed before signing; no state changes unless we detect replay.
         tx.rollback().await?;
         return Ok(());
@@ -442,30 +509,46 @@ pub(crate) async fn commit_refresh(
     if !key_is_current {
         return Err(unauthorized());
     }
+    // A request can wait on authority or proof locks past its previous deadline.
+    let now = clock.now();
     if !live.active(now)
         || live.refresh_expires_at <= now
         || live.refresh_generation != token.generation
     {
         return Err(unauthorized());
     }
+    let expires = if let Some(proposed) = renewed_expiry {
+        let policy = live.idle_policy().ok_or_else(unauthorized)?;
+        if proposed != policy.cap(proposed) || proposed < live.expires_at {
+            return Err(unauthorized());
+        }
+        proposed
+    } else {
+        live.expires_at
+    };
     let next = token.generation.checked_add(1).ok_or_else(unauthorized)?;
-    sqlx::query("UPDATE refresh_token_generations SET consumed_at=now() WHERE project_id=$1 AND session_id=$2 AND generation=$3")
-        .bind(owner.project_id).bind(live.id).bind(token.generation).execute(&mut *tx).await?;
+    sqlx::query("UPDATE refresh_token_generations SET consumed_at=now(),
+        retain_until=CASE WHEN $4 THEN LEAST(retain_until, now()+interval '24 hours') ELSE retain_until END
+        WHERE project_id=$1 AND session_id=$2 AND generation=$3")
+        .bind(owner.project_id).bind(live.id).bind(token.generation).bind(live.session_policy_revision.is_some())
+        .execute(&mut *tx).await?;
     insert_generation(
         &mut tx,
         owner.project_id,
         live.id,
         next,
-        new_digest,
-        live.expires_at + Duration::days(1),
+        digest,
+        expires + Duration::days(1),
     )
     .await?;
     sqlx::query(
-        "UPDATE application_sessions SET refresh_generation=$3 WHERE project_id=$1 AND id=$2",
+        "UPDATE application_sessions SET refresh_generation=$3, expires_at=COALESCE($4,expires_at),
+            refresh_expires_at=COALESCE($4,refresh_expires_at) WHERE project_id=$1 AND id=$2",
     )
     .bind(owner.project_id)
     .bind(live.id)
     .bind(next)
+    .bind(renewed_expiry)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -493,7 +576,7 @@ async fn lock_session(
 pub(crate) async fn logout(pool: &PgPool, snapshot: &RefreshSession) -> Result<(), AppError> {
     let owner = snapshot.owner;
     let mut tx = pool.begin().await?;
-    lock_authority(&mut tx, owner, None).await?;
+    lock_authority(&mut tx, owner, snapshot.session_policy_revision, None).await?;
     lock_user(
         &mut tx,
         owner.project_id,
@@ -502,7 +585,7 @@ pub(crate) async fn logout(pool: &PgPool, snapshot: &RefreshSession) -> Result<(
     )
     .await?;
     lock_binding(&mut tx, owner).await?;
-    lock_browser(&mut tx, owner).await?;
+    lock_browser(&mut tx, owner, snapshot.browser_validity()).await?;
     lock_session(&mut tx, snapshot).await?;
     sqlx::query("UPDATE application_sessions SET refresh_status='revoked',revoked_at=now() WHERE project_id=$1 AND id=$2 AND revoked_at IS NULL")
         .bind(owner.project_id).bind(snapshot.id).execute(&mut *tx).await?;
@@ -549,7 +632,7 @@ pub(crate) async fn prepare_logout(
 ) -> Result<(), AppError> {
     let owner = session.owner;
     let mut tx = pool.begin().await?;
-    lock_authority(&mut tx, owner, None).await?;
+    lock_authority(&mut tx, owner, session.session_policy_revision, None).await?;
     lock_user(
         &mut tx,
         owner.project_id,
@@ -558,7 +641,7 @@ pub(crate) async fn prepare_logout(
     )
     .await?;
     lock_binding(&mut tx, owner).await?;
-    lock_browser(&mut tx, owner).await?;
+    lock_browser(&mut tx, owner, BrowserValidity::Live).await?;
     let live = lock_session(&mut tx, session).await?;
     if !live.active(OffsetDateTime::now_utc()) {
         return Err(unauthorized());
@@ -592,7 +675,7 @@ pub(crate) async fn confirm_logout(
 ) -> Result<(), AppError> {
     let owner = session.owner;
     let mut tx = pool.begin().await?;
-    lock_authority(&mut tx, owner, None).await?;
+    lock_authority(&mut tx, owner, session.session_policy_revision, None).await?;
     lock_user(
         &mut tx,
         owner.project_id,
@@ -601,7 +684,7 @@ pub(crate) async fn confirm_logout(
     )
     .await?;
     lock_binding(&mut tx, owner).await?;
-    lock_browser(&mut tx, owner).await?;
+    lock_browser(&mut tx, owner, BrowserValidity::Live).await?;
     let browser = owner.browser_session_id.ok_or_else(unauthorized)?;
     sqlx::query("UPDATE project_browser_sessions SET revoked_at=now(),security_revision=security_revision+1 WHERE project_id=$1 AND id=$2")
         .bind(owner.project_id).bind(browser).execute(&mut *tx).await?;
@@ -808,17 +891,23 @@ pub(crate) mod tests {
         lock_user(&mut first_user_lock, project, user1, 1)
             .await
             .unwrap();
+        let rotation = |digest| Rotation {
+            signing: &signing,
+            digest,
+            renewed_expiry: None,
+        };
+        let clock = &crate::providers::SystemClock;
         tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            commit_refresh(&pool, &keys, &s2, &t2, Some((&signing, new2)), now),
+            commit_refresh(&pool, &keys, &s2, &t2, Some(rotation(new2)), clock),
         )
         .await
         .unwrap()
         .unwrap();
         first_user_lock.rollback().await.unwrap();
         let (first, second) = tokio::join!(
-            commit_refresh(&pool, &keys, &s1, &t1, Some((&signing, new1)), now),
-            commit_refresh(&pool, &keys, &s1, &t1, Some((&signing, new1)), now)
+            commit_refresh(&pool, &keys, &s1, &t1, Some(rotation(new1)), clock),
+            commit_refresh(&pool, &keys, &s1, &t1, Some(rotation(new1)), clock)
         );
         assert_ne!(first.is_ok(), second.is_ok());
         assert_eq!(

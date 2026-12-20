@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -57,6 +58,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
   document.querySelector('meta[name="owlauth-control-base"]')?.remove();
   Reflect.deleteProperty(navigator, "clipboard");
   vi.unstubAllGlobals();
@@ -522,6 +524,114 @@ it("reads actual provider and email assignments, then writes and refetches each 
   });
   expect(writes).toEqual(["DELETE", "PUT", "EMAIL"]);
   expect(router.state.location.search).toBe("?tab=authentication");
+});
+
+it("shows the effective session cap and requires reloading a stale policy before saving", async () => {
+  const apiApplication = `${apiProject}/applications/a1`;
+  let current: Schema<"ApplicationSessionPolicy"> = {
+    idle_window_seconds: null,
+    absolute_lifetime_seconds: null,
+    project_lifetime_seconds: 86_400,
+    unbounded: false,
+    revision: 1,
+  };
+  const writes: unknown[] = [];
+  const reads: number[] = [];
+  const start = Date.now();
+  let elapsed = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => start + elapsed);
+  async function refocus(revision: number) {
+    await act(async () => {
+      focusManager.setFocused(false);
+      elapsed += 16_000;
+      focusManager.setFocused(true);
+      await waitFor(() => {
+        expect(reads).toContain(revision);
+      });
+    });
+  }
+  mount(`${appPath}?tab=sessions`, async (request, url) => {
+    if (url.pathname === apiApplication) {
+      return Response.json({
+        id: "a1",
+        project_id: "p1",
+        public_id: "application-a1",
+        name: "Portal",
+        status: "active",
+        publishable_keys: [],
+      });
+    }
+    if (url.pathname !== `${apiApplication}/session-policy`) return undefined;
+    if (request.method === "GET") {
+      reads.push(current.revision);
+      return Response.json(current);
+    }
+    writes.push(await request.json());
+    if (writes.length === 1) return Response.json({ status: 409 }, { status: 409 });
+    current = { ...current, unbounded: true, revision: 4 };
+    return Response.json(current);
+  });
+  await submitKey();
+  const enable = await screen.findByRole("switch", { name: "Renew sessions on activity" });
+  expect(enable).not.toBeChecked();
+  expect(
+    screen.getByText(
+      "Sessions last up to 1 day after sign-in and can end sooner when the browser session expires.",
+    ),
+  ).toBeVisible();
+  fireEvent.click(enable);
+  expect(screen.getByText(/These sessions cannot extend their deadline/u)).toBeVisible();
+  const save = () => screen.getByRole("button", { name: "Save session policy" });
+  const idle = () => screen.getByRole("spinbutton", { name: "Idle window (seconds)" });
+  current = { ...current, idle_window_seconds: 7_200, revision: 2 };
+  await refocus(2);
+  expect(idle()).toHaveValue(604_800);
+  fireEvent.click(save());
+  const reload = await screen.findByRole("button", { name: "Reload current settings" });
+  expect(writes).toEqual([
+    {
+      expected_revision: 1,
+      idle_window_seconds: 604_800,
+      absolute_lifetime_seconds: null,
+      unbounded: false,
+    },
+  ]);
+  expect(enable).toBeDisabled();
+  current = { ...current, idle_window_seconds: 3_600, revision: 3 };
+  await refocus(3);
+  expect(reload).toBeVisible();
+  expect(idle()).toHaveValue(604_800);
+  fireEvent.click(reload);
+  await waitFor(() => {
+    expect(screen.getByRole("spinbutton", { name: "Idle window (seconds)" })).toHaveValue(3_600);
+  });
+  expect(
+    screen.queryByText(/These sessions cannot extend their deadline/u),
+  ).not.toBeInTheDocument();
+  expect(save()).toBeDisabled();
+
+  const limit = screen.getByRole("combobox", { name: "Total lifetime" });
+  fireEvent.click(limit);
+  fireEvent.click(screen.getByRole("option", { name: "Set a custom lifetime" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Custom lifetime (seconds)" }), {
+    target: { value: "60" },
+  });
+  expect(screen.getByText(/must be at least as long as the idle window/u)).toBeVisible();
+  expect(save()).toBeDisabled();
+  fireEvent.click(limit);
+  fireEvent.click(screen.getByRole("option", { name: "No total lifetime limit" }));
+  expect(screen.getByText(/While users stay active, no fixed deadline applies/u)).toBeVisible();
+  expect(screen.getByText(/ends existing activity-renewable sessions/u)).toBeVisible();
+  fireEvent.click(save());
+  await waitFor(() => {
+    expect(save()).toBeDisabled();
+  });
+  expect(writes[1]).toEqual({
+    expected_revision: 3,
+    idle_window_seconds: 3_600,
+    absolute_lifetime_seconds: null,
+    unbounded: true,
+  });
 });
 
 it("validates enabled email locally and points a disabled project to Settings and SMTP", async () => {

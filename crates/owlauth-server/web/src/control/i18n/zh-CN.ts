@@ -191,6 +191,28 @@ export const zhCN = {
   allowPasswordlessEmail: "允许无密码邮件登录",
   application: "应用",
   applicationMetadata: "应用信息",
+  sessionPolicyTab: "会话",
+  sessionPolicyTitle: "会话策略",
+  sessionPolicyHelp:
+    "设置应用会话的到期规则。应用需要报告用户活动才能续期，常规令牌刷新不会延长会话。",
+  sessionPolicyEnable: "有用户活动时续期",
+  sessionPolicyIdle: "空闲时限（秒）",
+  sessionPolicyLimit: "总有效期",
+  sessionPolicyProjectLimit: "使用项目总有效期（{duration}）",
+  sessionPolicyCustomLimit: "自定义总有效期",
+  sessionPolicyNoLimit: "不设总有效期上限",
+  sessionPolicyCustomSeconds: "自定义总有效期（秒）",
+  sessionPolicyLimitTooShort: "总有效期不能短于空闲时限。",
+  sessionPolicyUnboundedEffect:
+    "会话在用户空闲超时后结束。只要用户保持活跃，会话没有固定到期时间。",
+  sessionPolicyCappedEffect: "即使用户持续活跃，会话也会在登录后最多 {duration} 结束。",
+  sessionPolicyFixedEffect:
+    "会话从登录起最多持续 {duration}。如果浏览器会话先到期，应用会话也会提前结束。",
+  sessionPolicyNoRoom: "总有效期不长于空闲时限，因而这些会话无法续期。",
+  sessionPolicyImpact:
+    "保存策略变更会结束此应用中现有的可续期会话。固定有效期会话和共享登录不受影响。",
+  sessionPolicyConflict: "此策略在打开后已被修改。请重新加载当前设置后再保存。",
+  sessionPolicySave: "保存会话策略",
   applicationRenamed: "应用已重命名",
   name: "名称",
   saveName: "保存名称",

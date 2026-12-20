@@ -17,10 +17,14 @@ Both listeners expose `/health` and `/ready`. Auth readiness checks both Auth po
 - Public Application config and JWKS expose only public values.
 - Login start issues a hosted URL. Optional `provider_key` pins the interaction to an eligible provider; optional `ui_locale` sets a hosted language hint. Bootstrap and method-selection routes service the browser interaction.
 - Upstream callbacks, OTP verification, and magic-link confirmation prove identity. A magic-link open is not the same as proof confirmation.
-- Handoff exchange, refresh, current user, and Application logout implement the SDK boundary. Browser logout has separate prepare, bootstrap, and confirm operations; preparation accepts an optional `ui_locale`. Email challenge creation accepts optional `lang` for delivery copy.
+- Handoff exchange, refresh, explicit renewal, current user, and Application logout implement the SDK boundary. Browser logout has separate prepare, bootstrap, and confirm operations; preparation accepts an optional `ui_locale`. Email challenge creation accepts optional `lang` for delivery copy.
 - Identity mutation intents originate on Control; Runtime browser routes service the slots and confirmation described in [chapter 11](11-identity-connections-passwordless-email-and-user-sync.md).
 
 Hosted bootstraps carry [Project presentation and locale](09-hosted-web-surfaces-and-control-auth.md#hosted-presentation-and-locale). Control reads or updates the Project presentation at `GET /v1/projects/{project_id}/presentation` and `PUT /v1/projects/{project_id}/presentation`. The PUT compares the supplied `expected_revision` to `presentation_revision`, returns the updated settings and revision, and records the change in the audit log. A stale revision is a conflict. The CLI and MCP expose these Control operations.
+
+`POST /v1/projects/{project_public_id}/auth/sessions/renew` accepts the refresh request shape. It returns the same token fields as refresh. Handoff and both rotations can include `idle_renewal_available: true` when the returned grant can extend; omission means unavailable. A live refreshable grant with no room to extend returns conflict on explicit renewal without rotating its proof. See the [SDK contract](../sdks/spec/README.md) for compatibility and caller behavior.
+
+Control provides `GET` and `PUT /v1/projects/{project_id}/applications/{application_id}/session-policy` using UUIDs. The PUT compares `expected_revision` to the independent policy revision, audits the mutation, and returns the saved policy and Project lifetime. A stale revision returns conflict. The CLI and Console expose the policy subresource.
 
 ## Error and mutation contracts
 

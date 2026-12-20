@@ -183,6 +183,13 @@ operations! {
             allowed_origins: Strings, redirect_uris: Strings, projection_fields: Strings,
             expected_revision: Revision,
         } => ApplicationConfiguration;
+    "application session-policy get" GET "/v1/projects/{project_id}/applications/{application_id}/session-policy"
+        200 None false: - => ApplicationSessionPolicy;
+    "application session-policy update" PUT "/v1/projects/{project_id}/applications/{application_id}/session-policy"
+        200 None false: ApplicationSessionPolicyUpdate {
+            idle_window_seconds: OptionalSeconds, absolute_lifetime_seconds: OptionalSeconds,
+            unbounded: Bool, expected_revision: Revision,
+        } => ApplicationSessionPolicy;
     "application create" POST "/v1/projects/{project_id}/applications"
         201 None false: CreateApplication {
             name: Text, allowed_origins: Strings, redirect_uris: Strings,

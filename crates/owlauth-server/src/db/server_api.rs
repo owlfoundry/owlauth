@@ -179,9 +179,10 @@ pub(crate) async fn active_session(
            AND p.status = 'active' AND a.status = 'active' AND u.status = 'active'
            AND (s.project_revision, s.application_revision, s.user_revision)
                = (p.security_revision, a.security_revision, u.security_revision)
+           AND (s.session_policy_revision IS NULL OR s.session_policy_revision = a.session_policy_revision)
            AND (s.browser_session_id IS NULL OR
                 (s.browser_revision = b.security_revision AND b.user_id = s.user_id
-                 AND b.revoked_at IS NULL AND b.expires_at > now()
+                 AND b.revoked_at IS NULL AND (s.session_policy_revision IS NOT NULL OR b.expires_at > now())
                  AND (b.project_revision, b.user_revision) = (p.security_revision, u.security_revision)))",
     )
     .bind(project)

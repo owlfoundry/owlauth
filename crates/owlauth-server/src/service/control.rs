@@ -10,15 +10,15 @@ use owlauth_key_provider::{
     SigningProvisioningSemantics,
 };
 use owlauth_types::control::{
-    ApplicationConfigurationUpdate, CreateApplication, CreateIdentityMutationIntent, CreateProject,
-    CreateProvider, CreateServerKey, CreateWebhookEndpoint, DrainMaintenance, EgressMode,
-    EmailAssignmentUpdate, EmailPolicyUpdate, LookupUserByEmail, MutationKind, PkceMetadataPolicy,
-    ProjectPolicyUpdate, ProjectPresentationUpdate, ProviderEgressPolicy,
-    ProviderEgressPolicyUpdate, ProviderKind, ProviderPreflight, PruneMaintenance,
-    ReplaceProviderSecret, RevisionRequest, RotateSigningKey, RotateWebhookSecret,
-    SmtpConfigUpdate, SmtpConfiguration, SmtpStatus, SmtpTlsMode, TestSmtpConfiguration,
-    TokenEndpointAuthMethod, UpdateApplication, UpdateProject, UpdateProvider,
-    UpdateWebhookEndpoint,
+    ApplicationConfigurationUpdate, ApplicationSessionPolicyUpdate, CreateApplication,
+    CreateIdentityMutationIntent, CreateProject, CreateProvider, CreateServerKey,
+    CreateWebhookEndpoint, DrainMaintenance, EgressMode, EmailAssignmentUpdate, EmailPolicyUpdate,
+    LookupUserByEmail, MutationKind, PkceMetadataPolicy, ProjectPolicyUpdate,
+    ProjectPresentationUpdate, ProviderEgressPolicy, ProviderEgressPolicyUpdate, ProviderKind,
+    ProviderPreflight, PruneMaintenance, ReplaceProviderSecret, RevisionRequest, RotateSigningKey,
+    RotateWebhookSecret, SmtpConfigUpdate, SmtpConfiguration, SmtpStatus, SmtpTlsMode,
+    TestSmtpConfiguration, TokenEndpointAuthMethod, UpdateApplication, UpdateProject,
+    UpdateProvider, UpdateWebhookEndpoint,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -369,6 +369,15 @@ impl ControlService {
                 get_project_resource(conn, p, call.id("application_id")?, db::APPLICATION_CONFIG)
                     .await
             }
+            "getApplicationSessionPolicy" => {
+                get_project_resource(
+                    conn,
+                    p,
+                    call.id("application_id")?,
+                    db::APPLICATION_SESSION_POLICY,
+                )
+                .await
+            }
             "listApplicationProviders" => {
                 db::application_providers(conn, p, call.id("application_id")?).await
             }
@@ -474,6 +483,7 @@ impl ControlService {
         }
         if op.ends_with("Application")
             || op == "updateApplicationConfiguration"
+            || op == "updateApplicationSessionPolicy"
             || op == "updateEmailAssignment"
         {
             return application_mutation(conn, call, p).await;
@@ -771,6 +781,23 @@ async fn application_mutation(
             let (origins, redirects, fields) = app_configuration(&i.allowed_origins, i.redirect_uris, i.projection_fields)?;
             db::change(conn, db::APPLICATION_CONFIG, "UPDATE applications SET allowed_origins=$4,redirect_uris=$5,projection_fields=$6,security_revision=security_revision+1,updated_at=now()
                 WHERE project_id=$1 AND id=$2 AND security_revision=$3 RETURNING *", args![p,a,revision(i.expected_revision)?,origins,redirects,fields]).await
+        }
+        "updateApplicationSessionPolicy" => {
+            let i: ApplicationSessionPolicyUpdate = call.input()?;
+            let seconds = |value: Option<u32>| value.map(|value| bounded(value, 60, 31_536_000)).transpose();
+            let idle = seconds(i.idle_window_seconds)?;
+            let absolute = seconds(i.absolute_lifetime_seconds)?;
+            if (idle.is_none() && (absolute.is_some() || i.unbounded))
+                || absolute.is_some_and(|limit| i.unbounded || idle.is_some_and(|idle| limit < idle))
+            {
+                return Err(invalid("Application session lifetime"));
+            }
+            db::change(conn, db::APPLICATION_SESSION_POLICY, "UPDATE applications SET
+                session_policy_revision=CASE WHEN (session_idle_seconds,session_max_seconds,session_unbounded)
+                    IS DISTINCT FROM ($4::integer,$5::integer,$6::boolean) THEN session_policy_revision+1 ELSE session_policy_revision END,
+                session_idle_seconds=$4,session_max_seconds=$5,session_unbounded=$6,updated_at=now()
+                WHERE project_id=$1 AND id=$2 AND session_policy_revision=$3 RETURNING *",
+                args![p,a,revision(i.expected_revision)?,idle,absolute,i.unbounded]).await
         }
         "updateEmailAssignment" => {
             let i: EmailAssignmentUpdate = call.input()?;

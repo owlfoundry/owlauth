@@ -14,6 +14,8 @@ The Server API is an OpenAPI-only backend read model on Auth. It uses UUID resou
 
 `expected_application_id`, if provided for introspection, may match the Application UUID or the public `app_id`. Inactive introspection returns only `{ "active": false }`. An active result contains Project, Application, user and session IDs and issue/expiry timestamps, not the raw token or claims blob. Authentication failure is distinct from a validly authorized request checking an inactive token. Pagination lists current users, not tombstones; request the known losing ID to resolve a merge.
 
+Introspection applies the [Application session policy](03-project-auth-flows-and-security-invariants.md#application-session-policy). For an opted-in grant, natural browser expiry does not end the Application session. The browser row must still match its saved revision and remain unrevoked, and the Application policy revision and remaining session authority must be current.
+
 ## Credential lifecycle
 
 Control lists, reads, creates, and revokes keys. At most ten unrevoked keys may coexist per Project. Creation returns `owl_sk_v1_<key-id>.<secret>` once. Persist only display metadata, a versioned credential digest, and timestamps; never persist the bearer or recover it through list, read, or idempotency replay. Creation uses the active digest version; admission selects the stored version and checks the Project/key-bound digest in constant time.

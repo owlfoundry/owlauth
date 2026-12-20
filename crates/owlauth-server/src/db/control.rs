@@ -50,6 +50,10 @@ resources! {
         ARRAY(SELECT public_key FROM application_publishable_keys k WHERE k.project_id = r.project_id
           AND k.application_id = r.id AND k.revoked_at IS NULL ORDER BY k.public_key) AS publishable_keys";
     APPLICATION_CONFIG: "applications" => "allowed_origins, redirect_uris, projection_fields, security_revision AS revision";
+    APPLICATION_SESSION_POLICY: "applications" => "session_idle_seconds AS idle_window_seconds,
+        session_max_seconds AS absolute_lifetime_seconds, session_unbounded AS unbounded,
+        session_policy_revision AS revision,
+        (SELECT application_session_ttl_seconds FROM projects WHERE id = r.project_id) AS project_lifetime_seconds";
     SIGNING: "project_signing_keys" => "id, key_id, provider_id, status, created_at, activates_at, verify_until";
     PROVIDER: "provider_configurations" => "id, provider_key AS key, kind, display_name, issuer,
         client_id, scopes, status, security_revision AS revision, pkce_metadata_policy, token_endpoint_auth_method, expected_tenant_key";

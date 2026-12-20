@@ -212,6 +212,32 @@ export const copy = {
   allowPasswordlessEmail: "Permitir login por e-mail sem senha",
   application: "Aplicativo",
   applicationMetadata: "Metadados do aplicativo",
+  sessionPolicyTab: "Sessões",
+  sessionPolicyTitle: "Política de sessões",
+  sessionPolicyHelp:
+    "Defina quando as sessões do aplicativo expiram. O aplicativo precisa informar a atividade do usuário para renovar a sessão; a atualização normal do token mantém o prazo original.",
+  sessionPolicyEnable: "Renovar sessões com atividade",
+  sessionPolicyIdle: "Limite de inatividade (segundos)",
+  sessionPolicyLimit: "Duração total",
+  sessionPolicyProjectLimit: "Usar a duração do projeto ({duration})",
+  sessionPolicyCustomLimit: "Definir uma duração personalizada",
+  sessionPolicyNoLimit: "Sem limite de duração total",
+  sessionPolicyCustomSeconds: "Duração personalizada (segundos)",
+  sessionPolicyLimitTooShort:
+    "A duração total deve ser igual ou superior ao limite de inatividade.",
+  sessionPolicyUnboundedEffect:
+    "As sessões expiram por inatividade. Enquanto houver atividade, não há prazo fixo para expirar.",
+  sessionPolicyCappedEffect:
+    "As sessões terminam no máximo {duration} após o login, mesmo com atividade.",
+  sessionPolicyFixedEffect:
+    "As sessões duram até {duration} após o login e podem terminar antes se a sessão do navegador expirar.",
+  sessionPolicyNoRoom:
+    "A duração total não excede o limite de inatividade. Essas sessões não podem ser prorrogadas.",
+  sessionPolicyImpact:
+    "Salvar uma alteração na política encerra as sessões renováveis deste aplicativo. As sessões de duração fixa e o login compartilhado não mudam.",
+  sessionPolicyConflict:
+    "A política mudou depois que você abriu a página. Recarregue as configurações atuais antes de salvar.",
+  sessionPolicySave: "Salvar política de sessões",
   applicationRenamed: "Aplicativo renomeado",
   name: "Nome",
   saveName: "Salvar nome",
