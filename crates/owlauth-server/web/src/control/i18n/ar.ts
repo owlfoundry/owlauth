@@ -203,6 +203,30 @@ export const copy = {
   allowPasswordlessEmail: "السماح بتسجيل الدخول بالبريد الإلكتروني دون كلمة مرور",
   application: "التطبيق",
   applicationMetadata: "البيانات الوصفية للتطبيق",
+  sessionPolicyTab: "الجلسات",
+  sessionPolicyTitle: "سياسة الجلسات",
+  sessionPolicyHelp:
+    "حدّد متى تنتهي جلسات التطبيق. لتجديد الجلسة، يجب أن يبلّغ التطبيق عن نشاط المستخدم. تحديث رمز الوصول المعتاد لا يغيّر موعد انتهاء الجلسة.",
+  sessionPolicyEnable: "تجديد الجلسات عند النشاط",
+  sessionPolicyIdle: "مهلة الخمول (بالثواني)",
+  sessionPolicyLimit: "المدة الإجمالية",
+  sessionPolicyProjectLimit: "استخدام مدة المشروع ({duration})",
+  sessionPolicyCustomLimit: "تحديد مدة مخصّصة",
+  sessionPolicyNoLimit: "بلا حدّ للمدة الإجمالية",
+  sessionPolicyCustomSeconds: "المدة المخصّصة (بالثواني)",
+  sessionPolicyLimitTooShort: "يجب ألا تقلّ المدة الإجمالية عن مهلة الخمول.",
+  sessionPolicyUnboundedEffect:
+    "تنتهي الجلسات عند انقضاء مهلة الخمول. لا تنتهي في موعد ثابت ما دام المستخدم نشطًا.",
+  sessionPolicyCappedEffect:
+    "تنتهي الجلسات بعد {duration} كحدّ أقصى من تسجيل الدخول، حتى مع استمرار النشاط.",
+  sessionPolicyFixedEffect:
+    "تستمر الجلسات لمدة تصل إلى {duration} بعد تسجيل الدخول، وقد تنتهي قبل ذلك إذا انتهت جلسة المتصفح.",
+  sessionPolicyNoRoom: "المدة الإجمالية لا تتجاوز مهلة الخمول، لذا لا يمكن تمديد هذه الجلسات.",
+  sessionPolicyImpact:
+    "حفظ تغيير السياسة ينهي الجلسات القابلة للتجديد لهذا التطبيق. تبقى الجلسات ذات المدة الثابتة وتسجيل الدخول المشترك من دون تغيير.",
+  sessionPolicyConflict:
+    "تغيّرت السياسة منذ فتح هذه الصفحة. أعد تحميل الإعدادات الحالية قبل الحفظ.",
+  sessionPolicySave: "حفظ سياسة الجلسات",
   applicationRenamed: "تم تغيير اسم التطبيق",
   name: "الاسم",
   saveName: "حفظ الاسم",

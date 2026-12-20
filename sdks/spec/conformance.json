@@ -191,6 +191,23 @@
         "session_expires_at": "2026-10-15T12:00:00Z"
       }
     },
+    "renew": {
+      "method": "POST",
+      "path": "/v1/projects/prj_test/auth/sessions/renew",
+      "status": 200,
+      "request": {
+        "application_id": "app_test",
+        "refresh_token": "rotated-test-secret"
+      },
+      "response": {
+        "access_token": "renewed-access-test-secret",
+        "refresh_token": "renewed-refresh-test-secret",
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "session_expires_at": "2026-10-22T12:00:00Z",
+        "idle_renewal_available": true
+      }
+    },
     "current_user": {
       "method": "GET",
       "path": "/v1/projects/prj_test/auth/users/me",

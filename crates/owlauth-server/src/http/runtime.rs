@@ -55,6 +55,7 @@ use crate::{
             internal, invalid,
         },
         server_api::ServerService,
+        sessions::SessionActivity,
     },
     telemetry::Metrics,
     web_assets::{self, Plane},
@@ -89,6 +90,7 @@ pub(crate) fn full_router(
         .route("/login/start", post(start))
         .route("/handoff/exchange", post(exchange))
         .route("/sessions/refresh", post(refresh))
+        .route("/sessions/renew", post(renew))
         .route("/users/me", get(current_user))
         .route("/sessions/logout", post(logout))
         .route("/browser-logout/prepare", post(prepare_logout))
@@ -948,13 +950,25 @@ async fn refresh(
 ) -> Response {
     meta.event_reply(
         "token_refresh",
-        async {
-            runtime
-                .refresh(&project, input, meta.origin())
-                .await
-                .map(Json)
-        }
-        .await,
+        runtime
+            .rotate_session(&project, input, meta.origin(), SessionActivity::Refresh)
+            .await
+            .map(Json),
+    )
+}
+
+async fn renew(
+    State(RuntimeState(runtime)): State<RuntimeState>,
+    Path(project): Path<String>,
+    meta: Meta,
+    RuntimeJson(input): RuntimeJson<RefreshRequest>,
+) -> Response {
+    meta.event_reply(
+        "session_renewal",
+        runtime
+            .rotate_session(&project, input, meta.origin(), SessionActivity::Renew)
+            .await
+            .map(Json),
     )
 }
 
@@ -1319,6 +1333,10 @@ mod tests {
     };
     use owlauth_types::control::ProviderKind;
     use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use time::{
+        Duration as SessionDuration, OffsetDateTime, format_description::well_known::Rfc3339,
+    };
     use tower::ServiceExt;
     use url::Url;
 
@@ -1327,7 +1345,7 @@ mod tests {
         crypto::{SoftwareCustodyProvider, VersionedKeyRing},
         db::sessions::tests::{app, keys, pg},
         providers::{
-            SystemClock, UpstreamAuthRequest, UpstreamIdentity, UpstreamProof,
+            Clock, SystemClock, UpstreamAuthRequest, UpstreamIdentity, UpstreamProof,
             UpstreamProviderClient, egress::EgressPolicy,
         },
     };
@@ -1379,13 +1397,22 @@ mod tests {
     }
 
     fn runtime(pool: &PgPool, keys: VersionedKeyRing, custody: ProviderRegistrations) -> Router {
+        runtime_with_clock(pool, keys, custody, Arc::new(SystemClock))
+    }
+
+    fn runtime_with_clock(
+        pool: &PgPool,
+        keys: VersionedKeyRing,
+        custody: ProviderRegistrations,
+        clock: Arc<dyn Clock>,
+    ) -> Router {
         let origin = Url::parse("https://auth.example").unwrap();
         full_router(
             Runtime {
                 pool: pool.clone(),
                 wake: crate::workers::WorkerWake::default(),
                 keys: keys.clone(),
-                clock: Arc::new(SystemClock),
+                clock,
                 upstream: Arc::new(Upstream),
                 custody: Arc::new(custody),
                 deployment: DeploymentId::new("test").unwrap(),
@@ -1639,6 +1666,407 @@ mod tests {
         .await;
         assert_eq!(next.status(), StatusCode::OK);
         assert_ne!(body(next).await["refresh_token"], tokens["refresh_token"]);
+    }
+
+    struct SessionClock(AtomicI64);
+
+    impl SessionClock {
+        fn new() -> Arc<Self> {
+            Arc::new(Self(AtomicI64::new(
+                OffsetDateTime::now_utc().unix_timestamp(),
+            )))
+        }
+
+        fn advance(&self, duration: SessionDuration) {
+            self.0.fetch_add(duration.whole_seconds(), Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for SessionClock {
+        fn now(&self) -> OffsetDateTime {
+            OffsetDateTime::from_unix_timestamp(self.0.load(Ordering::SeqCst)).unwrap()
+        }
+    }
+
+    const AUTH: &str = "/v1/projects/prj_test/auth";
+
+    async fn login_grant(router: &Router) -> (Value, String) {
+        let (interaction, csrf, cookies) = start_and_bootstrap(router).await;
+        let launch = request(
+            router,
+            Method::POST,
+            &format!("{interaction}/provider"),
+            Some(&cookies),
+            Some(json!({"provider_key":"github","csrf":csrf})),
+        )
+        .await;
+        assert_eq!(launch.status(), StatusCode::OK);
+        let url = Url::parse(body(launch).await["url"].as_str().unwrap()).unwrap();
+        let state = url.query_pairs().find(|(key, _)| key == "state").unwrap().1;
+        let callback = request(
+            router,
+            Method::GET,
+            &format!("/projects/prj_test/auth/callback/github?state={state}&code=mock-code"),
+            Some(&cookies),
+            None,
+        )
+        .await;
+        assert_eq!(callback.status(), StatusCode::SEE_OTHER);
+        let browser_cookie = self::cookies(&callback)
+            .find(|value| value.starts_with("owl_browser=1."))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let redirect = Url::parse(callback.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        let code = redirect
+            .query_pairs()
+            .find(|(key, _)| key == "handoff_code")
+            .unwrap()
+            .1;
+        let result = request(router, Method::POST, &format!("{AUTH}/handoff/exchange"), None,
+            Some(json!({"application_id":"app_test","handoff_code":code,"pkce_verifier":"v".repeat(43)}))).await;
+        assert_eq!(result.status(), StatusCode::OK);
+        (body(result).await, browser_cookie)
+    }
+
+    async fn rotate(router: &Router, action: &str, grant: &Value, expected: StatusCode) -> Value {
+        let result = request(
+            router,
+            Method::POST,
+            &format!("{AUTH}/sessions/{action}"),
+            None,
+            Some(json!({"application_id":"app_test","refresh_token":grant["refresh_token"]})),
+        )
+        .await;
+        assert_eq!(result.status(), expected);
+        assert!(!result.headers().contains_key(header::SET_COOKIE));
+        body(result).await
+    }
+
+    fn session_id(grant: &Value) -> Uuid {
+        grant["refresh_token"]
+            .as_str()
+            .unwrap()
+            .split('.')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    fn session_expiry(grant: &Value) -> OffsetDateTime {
+        OffsetDateTime::parse(grant["session_expires_at"].as_str().unwrap(), &Rfc3339).unwrap()
+    }
+
+    async fn authenticated(
+        router: &Router,
+        method: Method,
+        path: &str,
+        grant: &Value,
+        input: Option<Value>,
+    ) -> Response {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(format!("{AUTH}{path}"))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", grant["access_token"].as_str().unwrap()),
+            );
+        let payload = if let Some(input) = input {
+            builder = builder
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ORIGIN, "https://app.example");
+            Body::from(input.to_string())
+        } else {
+            Body::empty()
+        };
+        router
+            .clone()
+            .oneshot(builder.body(payload).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn renewal_cannot_revive_a_grant_that_expires_waiting_for_its_proof_lock() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, application) = app(&pool).await;
+        let custody = add_github(&pool, project, application).await;
+        sqlx::query(
+            "UPDATE applications SET session_idle_seconds=604800, session_unbounded=true
+            WHERE project_id=$1 AND id=$2",
+        )
+        .bind(project)
+        .bind(application)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let clock = SessionClock::new();
+        let router = runtime_with_clock(&pool, keys("runtime", 1), custody, clock.clone());
+        let (grant, _) = login_grant(&router).await;
+        let id = session_id(&grant);
+        let deadline = session_expiry(&grant);
+        clock.advance(SessionDuration::days(6));
+        assert!(clock.now() < deadline);
+
+        let mut lock = pool.begin().await.unwrap();
+        let blocker: i32 = sqlx::query_scalar(
+            "SELECT pg_backend_pid() FROM refresh_token_generations
+            WHERE project_id=$1 AND session_id=$2 AND generation=1 FOR UPDATE",
+        )
+        .bind(project)
+        .bind(id)
+        .fetch_one(&mut *lock)
+        .await
+        .unwrap();
+        let release_after_deadline = async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS (
+                    SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid))
+                )")
+                    .bind(blocker).fetch_one(&pool).await.unwrap();
+                if waiting {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            clock.advance(SessionDuration::days(1));
+            assert_eq!(clock.now(), deadline);
+            lock.rollback().await.unwrap();
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(
+                rotate(&router, "renew", &grant, StatusCode::UNAUTHORIZED),
+                release_after_deadline
+            );
+        })
+        .await
+        .expect("renewal reached the locked proof before the clock advanced");
+
+        let (expires, refresh_expires, generation, consumed): (_, _, i32, bool) = sqlx::query_as(
+            "SELECT s.expires_at,s.refresh_expires_at,s.refresh_generation,g.consumed_at IS NOT NULL
+            FROM application_sessions s JOIN refresh_token_generations g
+            ON g.project_id=s.project_id AND g.session_id=s.id AND g.generation=1
+            WHERE s.project_id=$1 AND s.id=$2",
+        )
+        .bind(project)
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            (expires, refresh_expires, generation, consumed),
+            (deadline, deadline, 1, false)
+        );
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "follow the same session through day 0, day 3 and day 8"
+    )]
+    async fn explicit_renewal_slides_with_activity_and_preserves_the_expired_browser_anchor() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, application) = app(&pool).await;
+        let custody = add_github(&pool, project, application).await;
+        let clock = SessionClock::new();
+        let start = clock.now();
+        let router = runtime_with_clock(&pool, keys("runtime", 1), custody, clock.clone());
+
+        let (fixed, _) = login_grant(&router).await;
+        assert!(fixed.get("idle_renewal_available").is_none());
+        sqlx::query("UPDATE applications SET session_policy_revision=2, session_idle_seconds=604800, session_unbounded=true
+            WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(application).execute(&pool).await.unwrap();
+        rotate(&router, "renew", &fixed, StatusCode::CONFLICT).await;
+        let fixed_refresh = rotate(&router, "refresh", &fixed, StatusCode::OK).await;
+        assert_eq!(session_expiry(&fixed_refresh), session_expiry(&fixed));
+        assert!(fixed_refresh.get("idle_renewal_available").is_none());
+
+        let (first, browser_cookie) = login_grant(&router).await;
+        assert_eq!(first["idle_renewal_available"], true);
+        assert_eq!(session_expiry(&first), start + SessionDuration::days(7));
+        let original =
+            body(authenticated(&router, Method::GET, "/users/me", &first, None).await).await;
+        let id = session_id(&first);
+        let (browser, user): (Uuid, Uuid) = sqlx::query_as("SELECT browser_session_id,user_id FROM application_sessions WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(id).fetch_one(&pool).await.unwrap();
+        let expired_browser: OffsetDateTime = sqlx::query_scalar("UPDATE project_browser_sessions
+            SET expires_at=now()-interval '2 days' WHERE project_id=$1 AND id=$2 RETURNING expires_at")
+            .bind(project).bind(browser).fetch_one(&pool).await.unwrap();
+        let hosted = start_login(&router).await;
+        let bootstrap = request(
+            &router,
+            Method::GET,
+            hosted.path(),
+            Some(&browser_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(body(bootstrap).await["session_reuse_available"], false);
+
+        clock.advance(SessionDuration::days(3));
+        let refresh = rotate(&router, "refresh", &first, StatusCode::OK).await;
+        assert_eq!(session_expiry(&refresh), session_expiry(&first));
+        let renewed = rotate(&router, "renew", &refresh, StatusCode::OK).await;
+        assert_eq!(session_expiry(&renewed), start + SessionDuration::days(10));
+        assert_eq!(session_id(&renewed), id);
+        // Expiring old replay evidence must neither accept that proof nor remove the live anchor.
+        sqlx::query(
+            "UPDATE refresh_token_generations SET retain_until=now()-interval '1 second'
+            WHERE project_id=$1 AND session_id=$2 AND generation=1",
+        )
+        .bind(project)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let report = crate::maintenance::prune(
+            &pool,
+            crate::maintenance::PruneOptions::default(),
+            &Metrics::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.refresh_token_generations, 1);
+        assert_eq!(report.project_browser_sessions, 0);
+        rotate(&router, "refresh", &first, StatusCode::UNAUTHORIZED).await;
+        clock.advance(SessionDuration::days(5));
+        let day_eight = rotate(&router, "renew", &renewed, StatusCode::OK).await;
+        assert_eq!(
+            session_expiry(&day_eight),
+            start + SessionDuration::days(15)
+        );
+        let current = authenticated(&router, Method::GET, "/users/me", &day_eight, None).await;
+        assert_eq!(current.status(), StatusCode::OK);
+        assert_eq!(
+            body(current).await["authenticated_at"],
+            original["authenticated_at"]
+        );
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            crate::db::server_api::active_session(&mut conn, project, id, user, "app_test")
+                .await
+                .unwrap(),
+            Some(application)
+        );
+        drop(conn);
+        let unchanged: OffsetDateTime = sqlx::query_scalar(
+            "SELECT expires_at FROM project_browser_sessions WHERE project_id=$1 AND id=$2",
+        )
+        .bind(project)
+        .bind(browser)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(unchanged, expired_browser);
+        let hosted_logout = authenticated(
+            &router,
+            Method::POST,
+            "/browser-logout/prepare",
+            &day_eight,
+            Some(json!({"redirect_uri":"https://app.example/cb"})),
+        )
+        .await;
+        assert_eq!(hosted_logout.status(), StatusCode::UNAUTHORIZED);
+        let app_logout =
+            authenticated(&router, Method::POST, "/sessions/logout", &day_eight, None).await;
+        assert_eq!(app_logout.status(), StatusCode::NO_CONTENT);
+        rotate(&router, "renew", &day_eight, StatusCode::UNAUTHORIZED).await;
+    }
+
+    #[tokio::test]
+    async fn renewal_respects_absolute_and_idle_boundaries_and_retains_finite_replay_evidence() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, application) = app(&pool).await;
+        let custody = add_github(&pool, project, application).await;
+        let clock = SessionClock::new();
+        let start = clock.now();
+        let router = runtime_with_clock(&pool, keys("runtime", 1), custody, clock.clone());
+        sqlx::query("UPDATE applications SET session_idle_seconds=604800, session_max_seconds=864000 WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(application).execute(&pool).await.unwrap();
+        let (first, _) = login_grant(&router).await;
+        let (unattended, _) = login_grant(&router).await;
+        let (replayable, _) = login_grant(&router).await;
+        clock.advance(SessionDuration::days(4));
+        let cap = rotate(&router, "renew", &first, StatusCode::OK).await;
+        assert_eq!(session_expiry(&cap), start + SessionDuration::days(10));
+        assert!(cap.get("idle_renewal_available").is_none());
+        rotate(&router, "renew", &cap, StatusCode::CONFLICT).await;
+        let next = rotate(&router, "renew", &replayable, StatusCode::OK).await;
+        let retained: bool = sqlx::query_scalar(
+            "SELECT retain_until=consumed_at+interval '24 hours' FROM refresh_token_generations
+            WHERE project_id=$1 AND session_id=$2 AND generation=1",
+        )
+        .bind(project)
+        .bind(session_id(&next))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(retained);
+        rotate(&router, "refresh", &replayable, StatusCode::UNAUTHORIZED).await;
+        rotate(&router, "renew", &next, StatusCode::UNAUTHORIZED).await;
+        clock.advance(SessionDuration::days(3));
+        rotate(&router, "renew", &unattended, StatusCode::UNAUTHORIZED).await;
+        let refresh = rotate(&router, "refresh", &cap, StatusCode::OK).await;
+        assert_eq!(session_expiry(&refresh), start + SessionDuration::days(10));
+        clock.advance(SessionDuration::days(3));
+        rotate(&router, "refresh", &refresh, StatusCode::UNAUTHORIZED).await;
+    }
+
+    #[tokio::test]
+    async fn expired_browser_anchor_and_policy_remain_revocation_fences_in_both_auth_planes() {
+        let Some((_container, pool)) = pg().await else {
+            return;
+        };
+        let (project, application) = app(&pool).await;
+        let custody = add_github(&pool, project, application).await;
+        let router = runtime(&pool, keys("runtime", 1), custody);
+        let (fixed, _) = login_grant(&router).await;
+        sqlx::query("UPDATE applications SET session_idle_seconds=604800, session_unbounded=true, session_policy_revision=2
+            WHERE project_id=$1 AND id=$2").bind(project).bind(application).execute(&pool).await.unwrap();
+        let (revoked, _) = login_grant(&router).await;
+        let (edited, _) = login_grant(&router).await;
+        let id = session_id(&revoked);
+        let (anchor, user): (Uuid, Uuid) = sqlx::query_as("SELECT browser_session_id,user_id FROM application_sessions WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(id).fetch_one(&pool).await.unwrap();
+        sqlx::query("UPDATE project_browser_sessions SET expires_at=now()-interval '1 second' WHERE project_id=$1 AND id=$2")
+            .bind(project).bind(anchor).execute(&pool).await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            crate::db::server_api::active_session(&mut conn, project, id, user, "app_test")
+                .await
+                .unwrap(),
+            Some(application)
+        );
+        crate::db::control::revoke_session(&mut conn, project, user, anchor, true)
+            .await
+            .unwrap();
+        for entry in [&revoked, &edited] {
+            if entry == &edited {
+                sqlx::query("UPDATE applications SET session_policy_revision=3 WHERE project_id=$1 AND id=$2")
+                    .bind(project).bind(application).execute(&pool).await.unwrap();
+            }
+            let id = session_id(entry);
+            assert!(
+                crate::db::server_api::active_session(&mut conn, project, id, user, "app_test")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let runtime = authenticated(&router, Method::GET, "/users/me", entry, None).await;
+            assert_eq!(runtime.status(), StatusCode::UNAUTHORIZED);
+            rotate(&router, "renew", entry, StatusCode::UNAUTHORIZED).await;
+        }
+        rotate(&router, "refresh", &fixed, StatusCode::OK).await;
     }
 
     #[tokio::test]

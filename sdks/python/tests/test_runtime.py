@@ -147,7 +147,14 @@ def test_all_endpoint_requests_and_public_responses():
         assert asdict(tokens) == ENDPOINTS["exchange_handoff"]["response"]
         assert tokens.access_token not in repr(tokens)
         assert tokens.refresh_token not in repr(tokens)
-        assert asdict(client.refresh(tokens.refresh_token)) == ENDPOINTS["refresh"]["response"]
+        next_tokens = client.refresh(tokens.refresh_token)
+        assert asdict(next_tokens) == ENDPOINTS["refresh"]["response"]
+        renewed = client.renew(next_tokens.refresh_token)
+        assert {
+            **asdict(renewed.tokens),
+            "idle_renewal_available": renewed.idle_renewal_available,
+        } == ENDPOINTS["renew"]["response"]
+        assert renewed.tokens.refresh_token not in repr(renewed)
         assert (
             asdict(client.current_user(tokens.access_token))
             == ENDPOINTS["current_user"]["response"]

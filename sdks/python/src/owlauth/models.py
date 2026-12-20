@@ -64,6 +64,12 @@ class SessionTokens:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionGrant:
+    tokens: SessionTokens
+    idle_renewal_available: bool
+
+
+@dataclass(frozen=True, slots=True)
 class UserProjection:
     user_id: str
     revision: int

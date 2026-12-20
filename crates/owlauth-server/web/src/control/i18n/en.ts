@@ -207,6 +207,30 @@ export const en = {
   allowPasswordlessEmail: "Allow passwordless email",
   application: "Application",
   applicationMetadata: "Application metadata",
+  sessionPolicyTab: "Sessions",
+  sessionPolicyTitle: "Session policy",
+  sessionPolicyHelp:
+    "Choose when application sessions expire. Your app must report user activity to renew a session; ordinary token refresh keeps the same deadline.",
+  sessionPolicyEnable: "Renew sessions on activity",
+  sessionPolicyIdle: "Idle window (seconds)",
+  sessionPolicyLimit: "Total lifetime",
+  sessionPolicyProjectLimit: "Use Project lifetime ({duration})",
+  sessionPolicyCustomLimit: "Set a custom lifetime",
+  sessionPolicyNoLimit: "No total lifetime limit",
+  sessionPolicyCustomSeconds: "Custom lifetime (seconds)",
+  sessionPolicyLimitTooShort: "The total lifetime must be at least as long as the idle window.",
+  sessionPolicyUnboundedEffect:
+    "Sessions expire after inactivity. While users stay active, no fixed deadline applies.",
+  sessionPolicyCappedEffect: "Sessions end at most {duration} after sign-in, even with activity.",
+  sessionPolicyFixedEffect:
+    "Sessions last up to {duration} after sign-in and can end sooner when the browser session expires.",
+  sessionPolicyNoRoom:
+    "The total lifetime is no longer than the idle window. These sessions cannot extend their deadline.",
+  sessionPolicyImpact:
+    "Saving a policy change ends existing activity-renewable sessions for this app. Fixed sessions and shared sign-in are unchanged.",
+  sessionPolicyConflict:
+    "This policy changed after you opened it. Reload the current settings before saving.",
+  sessionPolicySave: "Save session policy",
   applicationRenamed: "Application renamed",
   name: "Name",
   saveName: "Save name",

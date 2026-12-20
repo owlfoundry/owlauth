@@ -55,6 +55,11 @@ export interface SessionTokens {
   readonly session_expires_at: string;
 }
 
+export interface SessionGrant {
+  readonly tokens: SessionTokens;
+  readonly idle_renewal_available: boolean;
+}
+
 export interface UserProjection {
   user_id: string;
   revision: number;

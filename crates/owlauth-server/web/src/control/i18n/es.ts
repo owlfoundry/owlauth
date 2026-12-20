@@ -221,6 +221,32 @@ export const copy = {
   allowPasswordlessEmail: "Permitir el correo sin contraseña",
   application: "Aplicación",
   applicationMetadata: "Metadatos de la aplicación",
+  sessionPolicyTab: "Sesiones",
+  sessionPolicyTitle: "Política de sesiones",
+  sessionPolicyHelp:
+    "Define cuándo caducan las sesiones de la aplicación. La aplicación debe notificar la actividad del usuario para prolongar la sesión; la actualización habitual de tokens no cambia su vencimiento.",
+  sessionPolicyEnable: "Renovar sesiones con actividad",
+  sessionPolicyIdle: "Tiempo máximo de inactividad (segundos)",
+  sessionPolicyLimit: "Duración total",
+  sessionPolicyProjectLimit: "Usar la duración del proyecto ({duration})",
+  sessionPolicyCustomLimit: "Definir una duración personalizada",
+  sessionPolicyNoLimit: "Sin límite de duración total",
+  sessionPolicyCustomSeconds: "Duración personalizada (segundos)",
+  sessionPolicyLimitTooShort:
+    "La duración total debe ser igual o superior al tiempo máximo de inactividad.",
+  sessionPolicyUnboundedEffect:
+    "Las sesiones caducan por inactividad. Mientras haya actividad, no tienen un vencimiento fijo.",
+  sessionPolicyCappedEffect:
+    "Las sesiones terminan como máximo {duration} después de iniciar sesión, incluso si hay actividad.",
+  sessionPolicyFixedEffect:
+    "Las sesiones duran hasta {duration} después de iniciar sesión y pueden terminar antes si caduca la sesión del navegador.",
+  sessionPolicyNoRoom:
+    "La duración total no supera el tiempo máximo de inactividad. Estas sesiones no pueden prolongarse.",
+  sessionPolicyImpact:
+    "Al guardar un cambio de política, se cierran las sesiones renovables de esta aplicación. Las sesiones de duración fija y el inicio de sesión compartido no cambian.",
+  sessionPolicyConflict:
+    "La política cambió después de abrirla. Vuelve a cargar la configuración actual antes de guardar.",
+  sessionPolicySave: "Guardar política de sesiones",
   applicationRenamed: "Se cambió el nombre de la aplicación",
   name: "Nombre",
   saveName: "Guardar nombre",

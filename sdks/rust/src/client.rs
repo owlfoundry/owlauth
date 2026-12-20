@@ -10,7 +10,8 @@ use url::Url;
 use crate::transport::{DefaultTransport, MAX_BODY, timeout, too_large};
 use crate::{
     CurrentUser, HostedNavigation, HttpMethod, HttpRequest, JwksDocument, OwlAuthError,
-    PendingLogin, PublicApplicationConfig, SessionTokens, Transport, ValidatedCallback,
+    PendingLogin, PublicApplicationConfig, SessionGrant, SessionTokens, Transport,
+    ValidatedCallback,
 };
 
 /// Optional Hosted UI preferences for a new login transaction.
@@ -191,6 +192,26 @@ impl Client {
         handoff_code: &str,
         pkce_verifier: &str,
     ) -> Result<SessionTokens, OwlAuthError> {
+        self.exchange(handoff_code, pkce_verifier).await
+    }
+
+    /// Exchange a handoff and read the resulting session's idle-renewal capability.
+    ///
+    /// # Errors
+    /// Returns a Runtime, transport, or response validation error.
+    pub async fn exchange_handoff_grant(
+        &self,
+        handoff_code: &str,
+        pkce_verifier: &str,
+    ) -> Result<SessionGrant, OwlAuthError> {
+        self.exchange(handoff_code, pkce_verifier).await
+    }
+
+    async fn exchange<T: DeserializeOwned>(
+        &self,
+        handoff_code: &str,
+        pkce_verifier: &str,
+    ) -> Result<T, OwlAuthError> {
         self.json(
             self.auth("handoff/exchange"),
             200,
@@ -217,13 +238,52 @@ impl Client {
             .await
     }
 
-    /// Rotate the session's tokens.
+    /// Validate and exchange a callback, including the session's idle-renewal capability.
+    ///
+    /// # Errors
+    /// Returns callback validation, Runtime, transport, or response validation errors.
+    pub async fn complete_login_grant(
+        &self,
+        callback: &str,
+        pending: &PendingLogin,
+    ) -> Result<SessionGrant, OwlAuthError> {
+        let validated = validate_callback(callback, pending)?;
+        self.exchange_handoff_grant(&validated.handoff_code, &pending.pkce_verifier)
+            .await
+    }
+
+    /// Rotate tokens without extending the session deadline.
     ///
     /// # Errors
     /// Returns a Runtime, transport, or response validation error.
     pub async fn refresh(&self, refresh_token: &str) -> Result<SessionTokens, OwlAuthError> {
+        self.rotate("sessions/refresh", refresh_token).await
+    }
+
+    /// Rotate tokens without extending the deadline, including idle-renewal capability.
+    ///
+    /// # Errors
+    /// Returns a Runtime, transport, or response validation error.
+    pub async fn refresh_grant(&self, refresh_token: &str) -> Result<SessionGrant, OwlAuthError> {
+        self.rotate("sessions/refresh", refresh_token).await
+    }
+
+    /// Rotate tokens and extend an eligible session after real Application activity.
+    /// Serialize this with refresh and replace both tokens on success.
+    ///
+    /// # Errors
+    /// Returns a Runtime, transport, or response validation error.
+    pub async fn renew(&self, refresh_token: &str) -> Result<SessionGrant, OwlAuthError> {
+        self.rotate("sessions/renew", refresh_token).await
+    }
+
+    async fn rotate<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        refresh_token: &str,
+    ) -> Result<T, OwlAuthError> {
         self.json(
-            self.auth("sessions/refresh"),
+            self.auth(path),
             200,
             Some(json!({
                 "application_id": self.config.application_id, "refresh_token": refresh_token,

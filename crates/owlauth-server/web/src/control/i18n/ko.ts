@@ -210,6 +210,30 @@ export const copy = {
   allowPasswordlessEmail: "비밀번호 없는 이메일 로그인 허용",
   application: "애플리케이션",
   applicationMetadata: "애플리케이션 메타데이터",
+  sessionPolicyTab: "세션",
+  sessionPolicyTitle: "세션 정책",
+  sessionPolicyHelp:
+    "애플리케이션 세션의 만료 시점을 설정합니다. 앱이 사용자 활동을 알릴 때만 세션이 연장되며, 일반 토큰 갱신은 만료 시점을 변경하지 않습니다.",
+  sessionPolicyEnable: "사용자 활동 시 세션 연장",
+  sessionPolicyIdle: "유휴 제한 시간(초)",
+  sessionPolicyLimit: "최대 수명",
+  sessionPolicyProjectLimit: "프로젝트 수명 사용({duration})",
+  sessionPolicyCustomLimit: "최대 수명 직접 설정",
+  sessionPolicyNoLimit: "최대 수명 제한 없음",
+  sessionPolicyCustomSeconds: "사용자 지정 최대 수명(초)",
+  sessionPolicyLimitTooShort: "최대 수명은 유휴 제한 시간보다 짧을 수 없습니다.",
+  sessionPolicyUnboundedEffect:
+    "유휴 제한 시간이 지나면 세션이 종료됩니다. 사용자가 활동을 계속하는 동안에는 고정된 종료 시점이 없습니다.",
+  sessionPolicyCappedEffect:
+    "사용자가 계속 활동해도 로그인 후 최대 {duration}이 지나면 세션이 종료됩니다.",
+  sessionPolicyFixedEffect:
+    "세션은 로그인 후 최대 {duration} 동안 유지됩니다. 브라우저 세션이 먼저 만료되면 앱 세션도 더 일찍 종료됩니다.",
+  sessionPolicyNoRoom: "최대 수명이 유휴 제한 시간보다 길지 않으므로 세션을 연장할 수 없습니다.",
+  sessionPolicyImpact:
+    "정책 변경을 저장하면 이 앱에서 연장 가능한 기존 세션이 종료됩니다. 고정 수명 세션과 공유 로그인은 그대로 유지됩니다.",
+  sessionPolicyConflict:
+    "설정을 연 후 정책이 변경되었습니다. 저장하기 전에 현재 설정을 다시 불러오세요.",
+  sessionPolicySave: "세션 정책 저장",
   applicationRenamed: "애플리케이션 이름을 변경했습니다",
   name: "이름",
   saveName: "이름 저장",

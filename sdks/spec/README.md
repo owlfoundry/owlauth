@@ -13,11 +13,20 @@ Paths beginning with `$auth` are relative to the configured Runtime base and exp
 | `POST $auth/login/start`                                  | `application_id`, `publishable_key`, `redirect_uri`, `pkce_challenge`, `state` | `201` hosted URL and expiry       |
 | `POST $auth/handoff/exchange`                             | `application_id`, `handoff_code`, `pkce_verifier`                              | `200` session tokens              |
 | `POST $auth/sessions/refresh`                             | `application_id`, `refresh_token`                                              | `200` replacement session tokens  |
+| `POST $auth/sessions/renew`                               | `application_id`, `refresh_token`                                              | `200` replacement session tokens  |
 | `GET $auth/users/me`                                      | Bearer access token                                                            | `200` current user and projection |
 | `POST $auth/sessions/logout`                              | Bearer access token                                                            | `204` with no body                |
 | `POST $auth/browser-logout/prepare`                       | Bearer access token, JSON `redirect_uri`                                       | `201` hosted URL and expiry       |
 
 Application config and current user replies must match the configured Project and Application. Bearer-only logout operations act on the supplied token, which the application must source from its own session. Timestamps are server strings. Token replies contain `access_token`, `refresh_token`, `token_type`, `expires_in`, and `session_expires_at`. Replace both tokens on successful refresh. Browser logout preparation returns a URL for the caller to navigate to; it does not itself clear a browser session.
+
+## Explicit session renewal
+
+Handoff exchange, refresh, and renewal can include `idle_renewal_available: true` in the token reply. The SDK exposes that field on a separate `SessionGrant` with nested `tokens`; absent or null maps to false for servers without this capability. Existing token-only exchange, callback completion, and refresh methods retain their previous signatures and return types. The grant variants are `exchangeHandoffGrant`, `completeLoginGrant`, and `refreshGrant` in TypeScript and their snake-case equivalents in Python and Rust. `renew` returns a `SessionGrant` in all three SDKs.
+
+Call `renew` with the current refresh token only when the grant advertises support and the Application observes user activity. Ordinary refresh does not slide the idle deadline. Serialize both operations against the same stored grant and replace the pair together on success. Use the capability from the latest reply. An unavailable renewal leaves a live, unconsumed grant usable for its remaining lifetime; the ordinary refresh path remains available. Application logout works after natural expiry of the Project browser session; hosted logout still requires the live browser session to confirm revocation.
+
+Coalesce frequent activity across tabs and replicas; background requests do not count as activity. Keep any coalescing interval short enough for the remaining grant lifetime. An HTTP 429 describes the response, not whether a request reached Runtime. Preserve the current proof for a later activity attempt only if trusted deployment infrastructure can establish that the request was not forwarded. An ambiguous outcome may already have consumed the proof; never retry it blindly. The SDK does not negotiate infrastructure-specific admission signals or schedule retries.
 
 ## Hosted login and callbacks
 

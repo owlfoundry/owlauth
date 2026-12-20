@@ -16,7 +16,7 @@ pub use client::{
 pub use error::OwlAuthError;
 pub use models::{
     CurrentUser, EmailProofMode, HostedNavigation, JwksDocument, PendingLogin, ProviderKind,
-    PublicApplicationConfig, PublicJwk, PublicProvider, SessionTokens, UserProjection,
-    ValidatedCallback,
+    PublicApplicationConfig, PublicJwk, PublicProvider, SessionGrant, SessionTokens,
+    UserProjection, ValidatedCallback,
 };
 pub use transport::{HttpMethod, HttpRequest, HttpResponse, Transport};

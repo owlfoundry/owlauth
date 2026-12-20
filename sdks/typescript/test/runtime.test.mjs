@@ -103,7 +103,11 @@ test("exact HTTP wire contract for all endpoints", async (t) => {
   assert.deepEqual(json(tokens), endpoints.exchange_handoff.response);
   assert.ok(!inspect(tokens).includes(tokens.access_token));
   assert.ok(!inspect(tokens).includes(tokens.refresh_token));
-  assert.deepEqual(json(await client.refresh(tokens.refresh_token)), endpoints.refresh.response);
+  const next = await client.refresh(tokens.refresh_token);
+  assert.deepEqual(json(next), endpoints.refresh.response);
+  const renewed = await client.renew(next.refresh_token);
+  assert.deepEqual({ ...json(renewed.tokens), idle_renewal_available: renewed.idle_renewal_available }, endpoints.renew.response);
+  assert.ok(!inspect(renewed).includes(renewed.tokens.refresh_token));
   assert.deepEqual(await client.currentUser(tokens.access_token), endpoints.current_user.response);
   assert.equal(await client.logout(access), undefined);
   const logout = await client.prepareBrowserLogout(access, callbacks.redirect_uri);

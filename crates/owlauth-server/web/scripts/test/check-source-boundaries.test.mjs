@@ -97,6 +97,12 @@ test("checks HTML, code, workers, storage and style sinks regardless of identifi
   );
 });
 
+test("distinguishes number format options from DOM styles", () => {
+  const file = "control/features/applications/ApplicationSessions.tsx";
+  assert.deepEqual(checkSource(file, 'new Intl.NumberFormat(locale, { style: "unit", unit })'), []);
+  assert.notEqual(checkSource(file, 'element.style = "unit"').length, 0);
+});
+
 test("allows only get/set of the locale preference in the Console storage module", () => {
   const file = "control/i18n/storage.ts";
   const read = 'window.localStorage.getItem("owlauth.console.locale")';

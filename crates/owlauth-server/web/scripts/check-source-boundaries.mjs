@@ -52,6 +52,21 @@ function isConsoleLocaleStorage(relative, name) {
   );
 }
 
+function isIntlNumberStyle(node) {
+  if (!ts.isPropertyAssignment(node) || !ts.isStringLiteral(node.initializer)) return false;
+  const options = node.parent;
+  const call = options.parent;
+  if (!ts.isObjectLiteralExpression(options) || !ts.isNewExpression(call)) return false;
+  const ctor = call.expression;
+  return (
+    call.arguments?.[1] === options &&
+    ts.isPropertyAccessExpression(ctor) &&
+    ts.isIdentifier(ctor.expression) &&
+    ctor.expression.text === "Intl" &&
+    ctor.name.text === "NumberFormat"
+  );
+}
+
 function isDocsAnchorUrl(relative, node) {
   if (
     relative !== "control/components/DocsLink.tsx" ||
@@ -262,7 +277,8 @@ export function checkSource(relative, source) {
         const forbidden = forbiddenNames.get(property);
         if (forbidden !== undefined && !isConsoleLocaleStorage(relative, propertyNode))
           fail(`forbidden ${forbidden} (${property})`);
-        if (property === "style") fail("forbidden inline or DOM style access");
+        if (property === "style" && !isIntlNumberStyle(node))
+          fail("forbidden inline or DOM style access");
         if (
           property === "cookie" &&
           (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))

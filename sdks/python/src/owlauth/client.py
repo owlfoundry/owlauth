@@ -21,6 +21,7 @@ from .models import (
     PublicApplicationConfig,
     PublicJwk,
     PublicProvider,
+    SessionGrant,
     SessionTokens,
     UserProjection,
     ValidatedCallback,
@@ -176,6 +177,13 @@ def _tokens(value: object) -> SessionTokens:
     return SessionTokens(access, refresh, kind, duration, until)
 
 
+def _grant(value: object) -> SessionGrant:
+    available = _object(value).get("idle_renewal_available")
+    if available is not None and not isinstance(available, bool):
+        raise ValueError
+    return SessionGrant(_tokens(value), available is True)
+
+
 def _user(value: object) -> CurrentUser:
     obj = _object(value)
     project, app, user, auth_time, until = _strings(
@@ -273,10 +281,16 @@ class Client:
         return PendingLogin(nav.hosted_url, nav.expires_at, redirect_uri, state, verifier)
 
     def exchange_handoff(self, handoff_code: str, pkce_verifier: str) -> SessionTokens:
+        return self._exchange(handoff_code, pkce_verifier, _tokens)
+
+    def exchange_handoff_grant(self, handoff_code: str, pkce_verifier: str) -> SessionGrant:
+        return self._exchange(handoff_code, pkce_verifier, _grant)
+
+    def _exchange(self, handoff_code: str, pkce_verifier: str, parse: Callable[[object], T]) -> T:
         return self._request(
             self._auth("handoff/exchange"),
             200,
-            _tokens,
+            parse,
             {
                 "application_id": self._application,
                 "handoff_code": handoff_code,
@@ -288,11 +302,26 @@ class Client:
         code = validate_callback(callback, pending).handoff_code
         return self.exchange_handoff(code, pending.pkce_verifier)
 
+    def complete_login_grant(self, callback: str, pending: PendingLogin) -> SessionGrant:
+        code = validate_callback(callback, pending).handoff_code
+        return self.exchange_handoff_grant(code, pending.pkce_verifier)
+
     def refresh(self, refresh_token: str) -> SessionTokens:
+        """Rotate tokens without extending the session deadline."""
+        return self._rotate("sessions/refresh", refresh_token, _tokens)
+
+    def refresh_grant(self, refresh_token: str) -> SessionGrant:
+        return self._rotate("sessions/refresh", refresh_token, _grant)
+
+    def renew(self, refresh_token: str) -> SessionGrant:
+        """Rotate tokens and extend an eligible session. Serialize with refresh."""
+        return self._rotate("sessions/renew", refresh_token, _grant)
+
+    def _rotate(self, path: str, refresh_token: str, parse: Callable[[object], T]) -> T:
         return self._request(
-            self._auth("sessions/refresh"),
+            self._auth(path),
             200,
-            _tokens,
+            parse,
             {
                 "application_id": self._application,
                 "refresh_token": refresh_token,

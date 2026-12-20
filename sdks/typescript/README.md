@@ -43,6 +43,8 @@ export async function handleCallback(callbackUrl: string, pending: PendingLogin)
 
 Use `getConfig()` for public sign-in configuration and `getJwks()` for signing keys. Serialize refresh requests and replace both tokens returned by `refresh(refreshToken)` together.
 
+For Applications that opt in to idle renewal, use `completeLoginGrant()`, `exchangeHandoffGrant()`, or `refreshGrant()` to read `idle_renewal_available` alongside `tokens`. On user activity, call `renew(refreshToken)` only when available. Serialize both rotations and save the new pair and capability together. `refresh()` keeps the original deadline.
+
 `logout(accessToken)` revokes the Application session. For hosted browser logout, use `prepareBrowserLogout(accessToken, redirectUri)` with a registered redirect URI while the Application session is active. Send the same browser to `hosted_url` and let the user confirm. Keep the Application session active through confirmation; confirmed browser logout invalidates its linked sessions. Clear your local session on return.
 
 Requests default to 10 seconds (`timeoutMs`) and a 1 MiB response limit. The SDK follows no redirects and sends no cookies. Set `allowInsecureHttp: true` with a loopback base such as `http://127.0.0.1:8080` for local development. Pass `fetch` to inject a transport.

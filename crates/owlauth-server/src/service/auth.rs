@@ -1097,6 +1097,7 @@ impl Runtime {
                 user_revision: browser.user_revision,
                 browser_revision: Some(browser.security_revision),
             },
+            sessions::BrowserValidity::Live,
         )
         .await?;
         let interaction = db::interaction(&mut tx, &app, id, true).await?;

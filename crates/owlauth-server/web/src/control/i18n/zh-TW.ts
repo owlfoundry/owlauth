@@ -193,6 +193,28 @@ export const copy = {
   allowPasswordlessEmail: "允許使用電子郵件免密碼登入",
   application: "應用程式",
   applicationMetadata: "應用程式資訊",
+  sessionPolicyTab: "工作階段",
+  sessionPolicyTitle: "工作階段原則",
+  sessionPolicyHelp:
+    "設定應用程式工作階段的到期規則。應用程式必須回報使用者活動才能續期，一般權杖更新不會延長工作階段。",
+  sessionPolicyEnable: "有使用者活動時續期",
+  sessionPolicyIdle: "閒置時限（秒）",
+  sessionPolicyLimit: "總有效期限",
+  sessionPolicyProjectLimit: "使用專案總有效期限（{duration}）",
+  sessionPolicyCustomLimit: "自訂總有效期限",
+  sessionPolicyNoLimit: "不設總有效期限上限",
+  sessionPolicyCustomSeconds: "自訂總有效期限（秒）",
+  sessionPolicyLimitTooShort: "總有效期限不得短於閒置時限。",
+  sessionPolicyUnboundedEffect:
+    "閒置逾時後，工作階段即結束。只要使用者保持活動，工作階段就沒有固定到期時間。",
+  sessionPolicyCappedEffect: "即使使用者持續活動，工作階段也會在登入後最多 {duration} 結束。",
+  sessionPolicyFixedEffect:
+    "工作階段自登入起最多持續 {duration}。如果瀏覽器工作階段先到期，應用程式工作階段也會提前結束。",
+  sessionPolicyNoRoom: "總有效期限不長於閒置時限，因此這些工作階段無法續期。",
+  sessionPolicyImpact:
+    "儲存原則變更會結束此應用程式現有的可續期工作階段。固定期限的工作階段和共用登入不受影響。",
+  sessionPolicyConflict: "開啟後，此原則已遭修改。請重新載入目前設定後再儲存。",
+  sessionPolicySave: "儲存工作階段原則",
   applicationRenamed: "應用程式已重新命名",
   name: "名稱",
   saveName: "儲存名稱",

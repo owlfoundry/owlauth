@@ -225,6 +225,32 @@ export const copy = {
   allowPasswordlessEmail: "Passwortlose Anmeldung per E-Mail erlauben",
   application: "Anwendung",
   applicationMetadata: "Anwendungsmetadaten",
+  sessionPolicyTab: "Sitzungen",
+  sessionPolicyTitle: "Sitzungsrichtlinie",
+  sessionPolicyHelp:
+    "Legen Sie fest, wann Anwendungssitzungen ablaufen. Die Anwendung muss Benutzeraktivität melden, um eine Sitzung zu verlängern. Eine normale Token-Erneuerung ändert die Frist nicht.",
+  sessionPolicyEnable: "Sitzungen bei Aktivität verlängern",
+  sessionPolicyIdle: "Leerlauffrist (Sekunden)",
+  sessionPolicyLimit: "Maximale Sitzungsdauer",
+  sessionPolicyProjectLimit: "Projektdauer verwenden ({duration})",
+  sessionPolicyCustomLimit: "Eigene Dauer festlegen",
+  sessionPolicyNoLimit: "Keine maximale Sitzungsdauer",
+  sessionPolicyCustomSeconds: "Eigene Höchstdauer (Sekunden)",
+  sessionPolicyLimitTooShort:
+    "Die maximale Sitzungsdauer muss mindestens der Leerlauffrist entsprechen.",
+  sessionPolicyUnboundedEffect:
+    "Sitzungen laufen bei Inaktivität ab. Solange Nutzer aktiv bleiben, gilt keine feste Frist.",
+  sessionPolicyCappedEffect:
+    "Sitzungen enden spätestens {duration} nach der Anmeldung, auch bei Aktivität.",
+  sessionPolicyFixedEffect:
+    "Sitzungen dauern nach der Anmeldung höchstens {duration} und können früher enden, wenn die Browsersitzung abläuft.",
+  sessionPolicyNoRoom:
+    "Die maximale Sitzungsdauer ist nicht länger als die Leerlauffrist. Diese Sitzungen lassen sich nicht verlängern.",
+  sessionPolicyImpact:
+    "Beim Speichern einer Richtlinienänderung enden die verlängerbaren Sitzungen dieser Anwendung. Sitzungen mit fester Dauer und die gemeinsame Anmeldung bleiben unverändert.",
+  sessionPolicyConflict:
+    "Die Richtlinie wurde seit dem Öffnen geändert. Laden Sie vor dem Speichern die aktuellen Einstellungen neu.",
+  sessionPolicySave: "Sitzungsrichtlinie speichern",
   applicationRenamed: "Anwendung umbenannt",
   name: "Name",
   saveName: "Namen speichern",

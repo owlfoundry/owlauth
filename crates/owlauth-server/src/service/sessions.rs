@@ -7,7 +7,8 @@ use owlauth_key_provider::{
     SignRequest, SigningAlgorithm, SigningInput,
 };
 use owlauth_types::runtime::{
-    CurrentUserResponse, HandoffExchangeRequest, RefreshRequest, SessionTokens, UserProjection,
+    CurrentUserResponse, HandoffExchangeRequest, RefreshRequest, SessionGrant, SessionTokens,
+    UserProjection,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -22,8 +23,8 @@ use crate::{
     db::{
         auth::project_id,
         sessions::{
-            self as store, Owner, PresentedRefresh, RefreshSession, SessionPolicy, SigningKey,
-            unauthorized,
+            self as store, IdlePolicy, Owner, PresentedRefresh, RefreshSession, Rotation,
+            SessionPolicy, SigningKey, unauthorized,
         },
     },
     error::{AppError, ErrorKind},
@@ -57,13 +58,56 @@ struct Issuance<'a> {
     expires: OffsetDateTime,
 }
 
+fn session_grant(
+    tokens: SessionTokens,
+    idle: Option<IdlePolicy>,
+    expires: OffsetDateTime,
+) -> SessionGrant {
+    SessionGrant {
+        tokens,
+        idle_renewal_available: idle
+            .is_some_and(|policy| policy.absolute_expires_at.is_none_or(|end| expires < end))
+            .then_some(true),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SessionActivity {
+    Refresh,
+    Renew,
+}
+
+fn renewal_deadline(
+    activity: SessionActivity,
+    idle: Option<IdlePolicy>,
+    expires: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<Option<OffsetDateTime>, AppError> {
+    if matches!(activity, SessionActivity::Refresh) {
+        return Ok(None);
+    }
+    let policy = idle
+        .filter(|policy| policy.absolute_expires_at.is_none_or(|end| expires < end))
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorKind::Conflict,
+                "session cannot extend its idle deadline",
+            )
+        })?;
+    Ok(Some(
+        policy
+            .cap(now + Duration::seconds(i64::from(policy.window_seconds)))
+            .max(expires),
+    ))
+}
+
 impl Runtime {
     pub(crate) async fn exchange(
         &self,
         project: &str,
         input: HandoffExchangeRequest,
         origin: Option<&str>,
-    ) -> Result<SessionTokens, AppError> {
+    ) -> Result<SessionGrant, AppError> {
         let (id, code) = parse_handle(&input.handoff_code)?;
         if !(43..=128).contains(&input.pkce_verifier.len())
             || !input
@@ -89,7 +133,22 @@ impl Runtime {
         let signing = store::signing_key(&mut tx, project_id).await?;
         let authenticated = auth_time(&mut tx, handoff.owner, now).await?;
         tx.commit().await?;
-        let expires = now + Duration::seconds(i64::from(policy.application_session_ttl_seconds));
+        let idle = application
+            .session_idle_seconds
+            .map(|window_seconds| IdlePolicy {
+                window_seconds,
+                absolute_expires_at: (!application.session_unbounded).then(|| {
+                    now + Duration::seconds(i64::from(
+                        application
+                            .session_max_seconds
+                            .unwrap_or(policy.application_session_ttl_seconds),
+                    ))
+                }),
+            });
+        let expires = idle.map_or_else(
+            || now + Duration::seconds(i64::from(policy.application_session_ttl_seconds)),
+            |idle| idle.cap(now + Duration::seconds(i64::from(idle.window_seconds))),
+        );
         let session = Uuid::new_v4();
         let credential = Zeroizing::new(secret()?);
         let rotation = self.digest(
@@ -119,19 +178,21 @@ impl Runtime {
                 session,
                 digest: rotation,
                 expires_at: expires,
+                idle,
             },
         )
         .await?;
         self.wake.webhook();
-        Ok(response)
+        Ok(session_grant(response, idle, expires))
     }
 
-    pub(crate) async fn refresh(
+    pub(crate) async fn rotate_session(
         &self,
         project: &str,
         input: RefreshRequest,
         origin: Option<&str>,
-    ) -> Result<SessionTokens, AppError> {
+        activity: SessionActivity,
+    ) -> Result<SessionGrant, AppError> {
         let token = parse_refresh(&input.refresh_token)?;
         let now = self.clock.now();
         let mut tx = store::read_snapshot(&self.pool).await?;
@@ -149,7 +210,15 @@ impl Runtime {
         .await?;
         if replay {
             tx.commit().await?;
-            store::commit_refresh(&self.pool, &self.keys, &snapshot, &token, None, now).await?;
+            store::commit_refresh(
+                &self.pool,
+                &self.keys,
+                &snapshot,
+                &token,
+                None,
+                self.clock.as_ref(),
+            )
+            .await?;
             return Err(unauthorized());
         }
         let inputs = async {
@@ -160,7 +229,9 @@ impl Runtime {
         }
         .await;
         tx.rollback().await?;
+        let idle = snapshot.idle_policy();
         let candidate = async {
+            let renewed_expiry = renewal_deadline(activity, idle, snapshot.expires_at, now)?;
             let (policy, signing, authenticated) = inputs?;
             let generation = token.generation.checked_add(1).ok_or_else(unauthorized)?;
             let credential = Zeroizing::new(secret()?);
@@ -176,15 +247,20 @@ impl Runtime {
                 app_public: &input.application_id,
                 now,
                 authenticated,
-                expires: snapshot.expires_at,
+                expires: renewed_expiry.unwrap_or(snapshot.expires_at),
             };
-            let response = self
+            let tokens = self
                 .issue(&issued, &signing, &policy, generation, &credential)
                 .await?;
-            Ok::<_, AppError>((response, signing, rotation))
+            Ok::<_, AppError>((
+                session_grant(tokens, idle, issued.expires),
+                signing,
+                rotation,
+                renewed_expiry,
+            ))
         }
         .await;
-        let (response, signing, rotation) = match candidate {
+        let (response, signing, rotation, renewed_expiry) = match candidate {
             Ok(candidate) => candidate,
             Err(error) => {
                 // Another request could have consumed this generation while custody was
@@ -195,7 +271,7 @@ impl Runtime {
                     &snapshot,
                     &token,
                     None,
-                    self.clock.now(),
+                    self.clock.as_ref(),
                 )
                 .await?;
                 return Err(error);
@@ -206,8 +282,12 @@ impl Runtime {
             &self.keys,
             &snapshot,
             &token,
-            Some((&signing, rotation)),
-            self.clock.now(),
+            Some(Rotation {
+                signing: &signing,
+                digest: rotation,
+                renewed_expiry,
+            }),
+            self.clock.as_ref(),
         )
         .await?;
         Ok(response)

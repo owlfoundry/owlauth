@@ -218,6 +218,30 @@ export const copy = {
   allowPasswordlessEmail: "パスワードレスメール認証を許可",
   application: "アプリケーション",
   applicationMetadata: "アプリケーションのメタデータ",
+  sessionPolicyTab: "セッション",
+  sessionPolicyTitle: "セッションポリシー",
+  sessionPolicyHelp:
+    "アプリのセッションがいつ切れるかを設定します。延長にはアプリからのユーザー操作の通知が必要です。通常のトークン更新では期限は変わりません。",
+  sessionPolicyEnable: "ユーザー操作でセッションを延長",
+  sessionPolicyIdle: "無操作の猶予時間（秒）",
+  sessionPolicyLimit: "最長有効期間",
+  sessionPolicyProjectLimit: "プロジェクトの有効期間を使用（{duration}）",
+  sessionPolicyCustomLimit: "最長有効期間を指定",
+  sessionPolicyNoLimit: "最長有効期間を設定しない",
+  sessionPolicyCustomSeconds: "指定する有効期間（秒）",
+  sessionPolicyLimitTooShort: "最長有効期間は無操作の猶予時間以上にしてください。",
+  sessionPolicyUnboundedEffect:
+    "無操作の猶予時間を過ぎるとセッションが終了します。ユーザーが操作を続ける限り、一律の期限はありません。",
+  sessionPolicyCappedEffect:
+    "ユーザーが操作を続けても、サインインから最長 {duration} でセッションが終了します。",
+  sessionPolicyFixedEffect:
+    "セッションはサインインから最長 {duration} 続きます。ブラウザーセッションが先に切れると、アプリのセッションも終了します。",
+  sessionPolicyNoRoom: "最長有効期間が無操作の猶予時間以下のため、セッションは延長できません。",
+  sessionPolicyImpact:
+    "ポリシーを変更して保存すると、このアプリの既存の延長可能なセッションは終了します。固定期限のセッションと共有サインインには影響しません。",
+  sessionPolicyConflict:
+    "開いた後にポリシーが変更されました。保存する前に最新の設定を読み込んでください。",
+  sessionPolicySave: "セッションポリシーを保存",
   applicationRenamed: "アプリケーション名を変更しました",
   name: "名前",
   saveName: "名前を保存",

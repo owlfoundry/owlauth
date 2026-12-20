@@ -42,6 +42,14 @@ Access tokens are signed Ed25519 JWTs. The issuer is the Auth base URL plus `/pr
 
 Refresh uses a rotating opaque credential containing a session, generation, and secret. The database validates the digest under the stored key version. A successful transaction consumes the current generation and installs its successor. A proven reuse of a retained consumed generation revokes the session even if issuance raced a signing-key rotation; a wrong credential must not trigger revocation. Callers serialize refresh and replace access and refresh tokens together. Never promise a retry after an ambiguous network result.
 
+### Application session policy
+
+Fixed expiry is the default, including existing sessions after upgrade. An Application can opt in to explicit activity renewal for new sessions by setting an idle window. Explicit idle and total durations accept 60 through 31,536,000 seconds. The total lifetime defaults to the Project Application-session TTL; an operator can specify an Application maximum of at least the idle window or explicitly choose no total maximum. The server snapshots the idle window, policy revision, and optional absolute deadline at issuance. The deadline starts at the earlier of the idle deadline and the absolute deadline, when present. If the total lifetime is no longer than the idle window, there is no room to extend the deadline.
+
+Ordinary refresh rotates proof without extending the deadline. Explicit renewal on user activity uses the same refresh credential and atomic rotation. A successful renewal sets the deadline to the earlier of the activity time plus the idle window and the absolute deadline, without moving an existing deadline backward. Renewal preserves the session ID and authentication time. Reject an expired or revoked grant; check expiry again after acquiring the live session and refresh-generation locks. An access token alone cannot renew a session.
+
+For an opted-in grant, the original browser row remains a revocation anchor after natural browser expiry. Application use and introspection still require a matching, unrevoked anchor and live Project, Application, user, and binding authority. Renewal does not extend the Project browser session or allow reuse of expired browser proof. Hosted browser logout still requires the live browser session; if it has expired, use Application logout. Changing the Application session policy invalidates previous opted-in grants for that Application; a fixed grant retains its original behavior.
+
 ## Final fences
 
 Before publishing authorization-dependent results, recheck live Project, Application, user, browser session, binding, and signing authority as required by the operation. Security revisions invalidate stale proof and issuance snapshots. Keep credentials and proof links out of logs, error bodies, and audit records.

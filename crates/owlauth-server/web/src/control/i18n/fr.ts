@@ -224,6 +224,31 @@ export const copy = {
   allowPasswordlessEmail: "Autoriser la connexion par e-mail sans mot de passe",
   application: "Application",
   applicationMetadata: "Métadonnées de l’application",
+  sessionPolicyTab: "Sessions",
+  sessionPolicyTitle: "Politique de session",
+  sessionPolicyHelp:
+    "Définissez quand les sessions de l’application expirent. L’application doit signaler l’activité de l’utilisateur pour prolonger la session. L’actualisation ordinaire du jeton ne modifie pas l’échéance.",
+  sessionPolicyEnable: "Prolonger les sessions en cas d’activité",
+  sessionPolicyIdle: "Délai d’inactivité (secondes)",
+  sessionPolicyLimit: "Durée totale",
+  sessionPolicyProjectLimit: "Utiliser la durée du projet ({duration})",
+  sessionPolicyCustomLimit: "Définir une durée personnalisée",
+  sessionPolicyNoLimit: "Aucune limite de durée totale",
+  sessionPolicyCustomSeconds: "Durée personnalisée (secondes)",
+  sessionPolicyLimitTooShort: "La durée totale doit être au moins égale au délai d’inactivité.",
+  sessionPolicyUnboundedEffect:
+    "Les sessions expirent après une période d’inactivité. Tant que l’utilisateur reste actif, aucune échéance fixe ne s’applique.",
+  sessionPolicyCappedEffect:
+    "Les sessions se terminent au plus tard {duration} après la connexion, même en cas d’activité.",
+  sessionPolicyFixedEffect:
+    "Les sessions durent jusqu’à {duration} après la connexion et peuvent se terminer plus tôt si la session du navigateur expire.",
+  sessionPolicyNoRoom:
+    "La durée totale ne dépasse pas le délai d’inactivité. Ces sessions ne peuvent pas être prolongées.",
+  sessionPolicyImpact:
+    "L’enregistrement d’une modification met fin aux sessions prolongeables de cette application. Les sessions à durée fixe et la connexion partagée restent inchangées.",
+  sessionPolicyConflict:
+    "La politique a été modifiée depuis son ouverture. Rechargez les paramètres actuels avant d’enregistrer.",
+  sessionPolicySave: "Enregistrer la politique de session",
   applicationRenamed: "Application renommée",
   name: "Nom",
   saveName: "Enregistrer le nom",

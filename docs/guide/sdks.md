@@ -145,4 +145,12 @@ Pass the full callback URL to `completeLogin` or `validateCallback` to verify it
 
 To end the shared Project browser session, call `prepareBrowserLogout` with a live access token while the Application session is active. Send the browser to the returned `hosted_url` to confirm logout. Confirmation ends the Project browser session and revokes the associated Application session. Clear local session state when the browser returns.
 
-All three clients use a 10-second timeout and a 1 MiB response cap by default. API requests reject redirects; the clients maintain no cookie jar and make no automatic retries. Start a new sign-in if a network failure leaves the result of a handoff exchange or refresh unknown: the server may have consumed the code or token. See [Security](security.md) for backend JWT verification.
+All three clients use a 10-second timeout and a 1 MiB response cap by default. API requests reject redirects; the clients maintain no cookie jar and make no automatic retries. Start a new sign-in if a network failure leaves the result of a handoff exchange, refresh, or renewal unknown: the server may have consumed the code or token. See [Security](security.md) for backend JWT verification.
+
+### Renew an active application session
+
+1. In the Control Console, open the Application’s **Sessions** tab and enable renewal. Set an idle window and keep the Project’s total lifetime or choose an Application-specific cap. A cap no longer than the idle window leaves no room to extend. Choose **No total lifetime limit** only if ongoing activity should keep a session valid indefinitely.
+2. Use `completeLoginGrant` and `refreshGrant` in TypeScript (or `complete_login_grant` and `refresh_grant` in Python and Rust) to receive `tokens` and `idle_renewal_available`. Fixed sessions and older servers report false. A policy change takes effect on new sign-ins and ends earlier renewable sessions of that Application.
+3. On genuine user activity, call `renew` with the current refresh token if the grant advertises support. Coalesce activity across tabs and replicas, and serialize renewal with ordinary refresh. Store the returned token pair and capability together. Ordinary refresh keeps the session deadline; a background timer must not call `renew` to keep idle users signed in.
+
+For example, with a seven-day idle window and no earlier total deadline, a sign-in on day 0 followed by activity and renewal on day 3 remains active on day 8. Seven days without renewal ends the session. The shared Project browser session keeps its own end time. If it has already expired, call Application `logout` to end an active Application session; do not represent this as confirmed shared-browser logout.
