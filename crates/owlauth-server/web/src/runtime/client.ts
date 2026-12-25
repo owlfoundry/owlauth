@@ -49,13 +49,16 @@ export function checkedReply<T>(reply: { data?: T; error?: unknown; response: Re
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const forbiddenSchemes = new Set(["javascript:", "data:", "blob:", "file:", "about:"]);
+// Runtime accepts a 2048-byte redirect URI and 1024-byte state. Both can percent-encode
+// to three characters per byte, plus the handoff code and query parameter names.
+const applicationReturnMaxLength = 10 * 1024;
 
 export function safeNavigationUrl(
   value: unknown,
-  { allowCustomScheme = false }: { allowCustomScheme?: boolean } = {},
+  { applicationReturn = false }: { applicationReturn?: boolean } = {},
 ): URL | null {
   if (
-    !isBoundedText(value, 4096) ||
+    !isBoundedText(value, applicationReturn ? applicationReturnMaxLength : 4096) ||
     value !== value.trim() ||
     value.includes("#") ||
     value.includes("\\") ||
@@ -76,7 +79,7 @@ export function safeNavigationUrl(
     return authority && !authority.includes("@") ? url : null;
   }
   if (
-    allowCustomScheme &&
+    applicationReturn &&
     !forbiddenSchemes.has(url.protocol) &&
     /^[a-z][a-z\d-]*(?:\.[a-z\d][a-z\d-]*)+:$/u.test(url.protocol) &&
     url.host === "" &&
@@ -93,8 +96,8 @@ export const hostedNavigation = {
   },
 };
 
-export function navigateToReply(reply: Schemas["NavigationResponse"], allowCustomScheme = false) {
-  const url = safeNavigationUrl(reply.url, { allowCustomScheme });
+export function navigateToReply(reply: Schemas["NavigationResponse"], applicationReturn = false) {
+  const url = safeNavigationUrl(reply.url, { applicationReturn });
   if (url === null) throw new Error("Invalid destination");
   hostedNavigation.replace(url);
 }

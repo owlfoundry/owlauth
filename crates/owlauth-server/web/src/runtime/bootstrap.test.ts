@@ -185,9 +185,22 @@ describe("safeNavigationUrl", () => {
     expect(safeNavigationUrl(destination)?.href).toBe(destination);
   });
 
+  test("accepts an application handoff after percent-encoding expands the URI and state", () => {
+    const prefix = "https://application.example/";
+    const path = "é".repeat(Math.floor((2048 - prefix.length) / 2));
+    const state = "🔑".repeat(256);
+    const handoff = new URL(prefix + path);
+    handoff.searchParams.append("handoff_code", "fixture-code");
+    handoff.searchParams.append("state", state);
+
+    expect(handoff.href.length).toBeGreaterThan(8192);
+    expect(safeNavigationUrl(handoff.href)).toBeNull();
+    expect(safeNavigationUrl(handoff.href, { applicationReturn: true })?.href).toBe(handoff.href);
+  });
+
   test.each([
     "",
-    "https://example.test/" + "a".repeat(4096),
+    "https://example.test/" + "a".repeat(10 * 1024),
     "http://application.example/callback",
     "http://localhost.example/callback",
     "http://127.0.0.2/callback",
@@ -210,12 +223,12 @@ describe("safeNavigationUrl", () => {
     "com.example.app://userinfo@host/callback",
     "com.example.app:///callback",
   ])("refuses invalid or out-of-policy destination: %s", (destination) => {
-    expect(safeNavigationUrl(destination, { allowCustomScheme: true })).toBeNull();
+    expect(safeNavigationUrl(destination, { applicationReturn: true })).toBeNull();
   });
 
   test("opts into hostless reverse-DNS custom schemes only for final application redirects", () => {
     const destination = "com.example.app:/callback?state=xyz";
     expect(safeNavigationUrl(destination)).toBeNull();
-    expect(safeNavigationUrl(destination, { allowCustomScheme: true })?.href).toBe(destination);
+    expect(safeNavigationUrl(destination, { applicationReturn: true })?.href).toBe(destination);
   });
 });

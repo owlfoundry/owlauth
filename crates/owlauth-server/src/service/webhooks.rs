@@ -9,6 +9,7 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use url::Url;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::mail::{SecretBinding, open_secret, retry_at};
 use crate::{
@@ -107,16 +108,19 @@ async fn send(
         owner: "webhook-endpoint",
         purpose: "webhook-secret",
     };
-    let active = open_secret(
-        registrations,
-        binding.context(
-            deployment,
-            std::mem::take(&mut data.secret_provider_id),
-            data.secret_format_version,
-        )?,
-        std::mem::take(&mut data.secret_envelope),
-    )
-    .await?;
+    let active = {
+        let encoded = open_secret(
+            registrations,
+            binding.context(
+                deployment,
+                std::mem::take(&mut data.secret_provider_id),
+                data.secret_format_version,
+            )?,
+            std::mem::take(&mut data.secret_envelope),
+        )
+        .await?;
+        decode_webhook_secret(&encoded)?
+    };
     let previous = match (
         data.previous_secret_envelope.take(),
         data.previous_secret_provider_id.take(),
@@ -131,10 +135,8 @@ async fn send(
                 ..binding
             };
             let context = binding.context(deployment, provider, format)?;
-            Some((
-                open_secret(registrations, context, envelope).await?,
-                expires,
-            ))
+            let encoded = open_secret(registrations, context, envelope).await?;
+            Some((decode_webhook_secret(&encoded)?, expires))
         }
         _ => None,
     };
@@ -179,7 +181,7 @@ async fn send(
         data.event_id,
         timestamp,
         &body,
-        &active,
+        active.as_slice(),
         previous
             .as_ref()
             .map(|(secret, expires)| (secret.as_slice(), *expires)),
@@ -192,6 +194,18 @@ async fn send(
     .await
     .unwrap_or(Ok(WebhookOutcome::Ambiguous))
     .map(Some)
+}
+
+fn decode_webhook_secret(encoded: &[u8]) -> Result<Zeroizing<[u8; 32]>, AppError> {
+    // Custody stores the base64url text revealed by Control; HMAC uses the decoded key.
+    let mut key = Zeroizing::new([0; 32]);
+    if !matches!(URL_SAFE_NO_PAD.decode_slice(encoded, key.as_mut()), Ok(32)) {
+        return Err(AppError::new(
+            ErrorKind::Invalid,
+            "decode webhook secret as 32-byte unpadded base64url key",
+        ));
+    }
+    Ok(key)
 }
 
 fn retry(claim: &Claim, status: Option<u16>) -> WebhookFinish {
@@ -265,8 +279,8 @@ mod tests {
     };
 
     const EVENT_ID: &str = "11111111-1111-4111-8111-111111111111";
-    const NEW: &[u8] = b"new secret";
-    const OLD: &[u8] = b"old secret";
+    const NEW: &[u8; 32] = &[0x9c; 32];
+    const OLD: &[u8; 32] = &[0xf6; 32];
 
     struct Receiver(Mutex<VecDeque<(bool, WebhookOutcome)>>);
 
@@ -291,16 +305,19 @@ mod tests {
             assert!(timestamp.parse::<i64>().is_ok());
             let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(value["event_id"], EVENT_ID);
-            let expected = if dual {
-                format!(
-                    "{},{}",
-                    digest(NEW, timestamp, EVENT_ID, &body),
-                    digest(OLD, timestamp, EVENT_ID, &body)
-                )
-            } else {
-                digest(NEW, timestamp, EVENT_ID, &body)
-            };
-            assert_eq!(headers["owlauth-webhook-signature"], expected);
+            let mut signatures = headers["owlauth-webhook-signature"]
+                .to_str()
+                .unwrap()
+                .split(',');
+            for key in [Some(NEW), dual.then_some(OLD)].into_iter().flatten() {
+                let encoded = signatures.next().unwrap().strip_prefix("v1=").unwrap();
+                let signature = URL_SAFE_NO_PAD.decode(encoded).unwrap();
+                let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+                mac.update(format!("{timestamp}.{EVENT_ID}.").as_bytes());
+                mac.update(&body);
+                mac.verify_slice(&signature).unwrap();
+            }
+            assert!(signatures.next().is_none());
             Ok(result)
         }
     }
@@ -326,7 +343,7 @@ mod tests {
                 context: binding
                     .context(deployment, "test-custody".into(), 1)
                     .unwrap(),
-                plaintext: SecretPlaintext::new(NEW.to_vec()).unwrap(),
+                plaintext: SecretPlaintext::new(URL_SAFE_NO_PAD.encode(NEW).into_bytes()).unwrap(),
             })
             .await
             .unwrap()
@@ -340,7 +357,7 @@ mod tests {
                 }
                 .context(deployment, "test-custody".into(), 1)
                 .unwrap(),
-                plaintext: SecretPlaintext::new(OLD.to_vec()).unwrap(),
+                plaintext: SecretPlaintext::new(URL_SAFE_NO_PAD.encode(OLD).into_bytes()).unwrap(),
             })
             .await
             .unwrap()
@@ -491,6 +508,21 @@ mod tests {
                 .unwrap();
         assert!(tested);
         assert!(receiver.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn webhook_secret_rejects_invalid_encoding_and_key_length() {
+        let canonical = URL_SAFE_NO_PAD.encode([0; 32]);
+        for encoded in [
+            format!("!{}", &canonical[1..]),
+            format!("{canonical}="),
+            format!("{}B", &canonical[..42]), // Nonzero unused bits.
+            URL_SAFE_NO_PAD.encode([0; 31]),
+            URL_SAFE_NO_PAD.encode([0; 33]),
+        ] {
+            let error = decode_webhook_secret(encoded.as_bytes()).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Invalid);
+        }
     }
 
     #[test]

@@ -1340,7 +1340,7 @@ mod tests {
         assert_eq!(merged_bob["merged_into_user_id"], alice_id);
     }
 
-    async fn activate_webhook(ctx: &E2eContext, prov: &Provisioned) -> String {
+    async fn activate_webhook(ctx: &E2eContext, prov: &Provisioned) -> [u8; 32] {
         let ctrl = [("authorization", ctx.ctrl_auth.as_str())];
         let (st, _, created_wh) = call(
             &ctx.control,
@@ -1358,7 +1358,11 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::CREATED, "{created_wh}");
         let wh_id = created_wh["endpoint"]["id"].as_str().unwrap();
-        let wh_secret = created_wh["secret"].as_str().unwrap();
+        let wh_secret: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(created_wh["secret"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
         let (st, _, test_del) = call(
             &ctx.control,
             Method::POST,
@@ -1372,7 +1376,7 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::ACCEPTED, "{test_del}");
 
-        let test_event = receive_webhook(ctx, wh_secret).await;
+        let test_event = receive_webhook(ctx, &wh_secret).await;
         assert_eq!(test_event["event_type"], "webhook.test");
 
         let (st, _, wh_after) = call(
@@ -1400,10 +1404,10 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{activated}; {wh_after}");
-        wh_secret.to_owned()
+        wh_secret
     }
 
-    async fn receive_webhook(ctx: &E2eContext, wh_secret: &str) -> Value {
+    async fn receive_webhook(ctx: &E2eContext, wh_secret: &[u8; 32]) -> Value {
         let claim = outbox::claim_webhook(&ctx.pool)
             .await
             .unwrap()
@@ -1429,7 +1433,7 @@ mod tests {
         let id = wh_headers["owlauth-webhook-id"].to_str().unwrap();
         assert_eq!(event["event_id"], id);
         let ts = wh_headers["owlauth-webhook-timestamp"].to_str().unwrap();
-        let mut mac = Hmac::<Sha256>::new_from_slice(wh_secret.as_bytes()).unwrap();
+        let mut mac = Hmac::<Sha256>::new_from_slice(wh_secret).unwrap();
         mac.update(format!("{ts}.{id}.").as_bytes());
         mac.update(&wh_body);
         let expected_sig = format!("v1={}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()));

@@ -9,7 +9,7 @@ pub(crate) mod tests {
     use std::{
         sync::{
             Arc,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         time::Duration,
     };
@@ -29,7 +29,10 @@ pub(crate) mod tests {
         ProviderRegistrations,
         config::WorkerMode,
         crypto::VersionedKeyRing,
-        db::outbox::tests::{mail_job, postgres, project, smtp},
+        db::{
+            auth,
+            outbox::tests::{mail_job, postgres, project, smtp},
+        },
         error::AppError,
         providers::{
             MailOutcome, MailTransport, SmtpTarget,
@@ -43,6 +46,7 @@ pub(crate) mod tests {
         slow_entered: Notify,
         release_slow: Notify,
         retry: AtomicBool,
+        calls: AtomicUsize,
     }
 
     #[async_trait]
@@ -53,6 +57,7 @@ pub(crate) mod tests {
             message: lettre::Message,
             _: &EgressPolicy,
         ) -> Result<MailOutcome, AppError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
             assert!(
                 String::from_utf8(message.formatted())
                     .unwrap()
@@ -79,16 +84,19 @@ pub(crate) mod tests {
         recipient: &str,
     ) -> Uuid {
         let id = Uuid::new_v4();
-        let plaintext = serde_json::to_vec(&serde_json::json!({"recipient": recipient, "message_id": "<stable@owlauth.test>", "subject": "Verification", "text_body": "proof"})).unwrap();
-        let ciphertext = keys
-            .seal(
-                b"mail-job-payload",
-                &[project.as_bytes(), id.as_bytes()],
-                &plaintext,
-            )
-            .unwrap();
+        let ciphertext = mail_payload(keys, project, id, recipient);
         mail_job(pool, project, relay, id, &ciphertext).await;
         id
+    }
+
+    fn mail_payload(keys: &VersionedKeyRing, project: Uuid, id: Uuid, recipient: &str) -> Vec<u8> {
+        let plaintext = serde_json::to_vec(&serde_json::json!({"recipient": recipient, "message_id": "<stable@owlauth.test>", "subject": "Verification", "text_body": "proof"})).unwrap();
+        keys.seal(
+            b"mail-job-payload",
+            &[project.as_bytes(), id.as_bytes()],
+            &plaintext,
+        )
+        .unwrap()
     }
 
     async fn status(pool: &PgPool, job: Uuid) -> String {
@@ -273,6 +281,161 @@ pub(crate) mod tests {
                 .is_some()
         );
         assert!(!snapshot.has_label_fragment("@example.com"));
+    }
+
+    async fn mail_interaction(pool: &PgPool, project_id: Uuid) -> Uuid {
+        let interaction = Uuid::new_v4();
+        sqlx::query(
+            "WITH app AS (
+                 INSERT INTO applications (project_id,id,public_id,name)
+                 VALUES ($1,gen_random_uuid(),'app','App') RETURNING id
+             ) INSERT INTO auth_interactions (project_id,id,application_id,redirect_uri,client_state,
+                 pkce_challenge,project_revision,application_revision,bootstrap_digest,
+                 bootstrap_digest_version,expires_at)
+             SELECT $1,$2,id,'https://app.example/callback','',decode(repeat('01',32),'hex'),
+                 1,1,decode(repeat('02',32),'hex'),1,now()+interval '10 minutes' FROM app",
+        )
+        .bind(project_id)
+        .bind(interaction)
+        .execute(pool)
+        .await
+        .unwrap();
+        interaction
+    }
+
+    async fn queue_otp(
+        pool: &PgPool,
+        keys: &VersionedKeyRing,
+        project_id: Uuid,
+        interaction: Uuid,
+        relay: &auth::Smtp,
+    ) -> (Uuid, Uuid) {
+        let mut tx = pool.begin().await.unwrap();
+        // Advance the resend cooldown without waiting in real time.
+        sqlx::query("UPDATE email_challenges SET created_at = now() - interval '31 seconds' WHERE project_id = $1 AND interaction_id = $2")
+            .bind(project_id).bind(interaction).execute(&mut *tx).await.unwrap();
+        let id = Uuid::new_v4();
+        let job_id = Uuid::new_v4();
+        auth::insert_email(
+            &mut tx,
+            project_id,
+            relay,
+            auth::NewEmail {
+                target: auth::Target::Login(interaction),
+                id,
+                method: "otp",
+                lang: owlauth_types::presentation::HostedLocale::En,
+                envelope: vec![1],
+                proof: crate::db::sessions::Digest {
+                    value: [3; 32],
+                    version: 1,
+                },
+                expires: time::OffsetDateTime::now_utc() + time::Duration::minutes(5),
+                job_id,
+                message: mail_payload(keys, project_id, job_id, "retry@example.com"),
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (id, job_id)
+    }
+
+    #[tokio::test]
+    async fn drain_cancels_invalid_email_challenges_without_contacting_smtp() {
+        let Some((_container, pool)) = postgres().await else {
+            return;
+        };
+        let project_id = project(&pool).await;
+        let relay = auth::Smtp {
+            id: smtp(&pool, project_id).await,
+            security_revision: 1,
+        };
+        let interaction = mail_interaction(&pool, project_id).await;
+        let transport = Arc::new(Relay {
+            retry: AtomicBool::new(true),
+            ..Relay::default()
+        });
+        let (drain, keys) = mail_drain(
+            &pool,
+            transport.clone(),
+            crate::telemetry::Metrics::default(),
+        );
+        let queue_email = || queue_otp(&pool, &keys, project_id, interaction, &relay);
+        let (_, original) = queue_email().await;
+        assert_eq!(
+            drain
+                .drain_once(1, ManualDrain::Control)
+                .await
+                .unwrap()
+                .mail_processed,
+            1
+        );
+        assert_eq!(status(&pool, original).await, "pending");
+        assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+
+        let (_, replacement) = queue_email().await;
+        sqlx::query(
+            "UPDATE mail_jobs SET next_attempt_at = now() WHERE project_id = $1 AND id = $2",
+        )
+        .bind(project_id)
+        .bind(original)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            drain
+                .drain_once(2, ManualDrain::Control)
+                .await
+                .unwrap()
+                .mail_processed,
+            2
+        );
+        assert_eq!(status(&pool, replacement).await, "sent");
+        assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
+        let mut cancelled = vec![original];
+
+        for invalidation in ["consumed", "exhausted", "expired"] {
+            let (challenge, job) = queue_email().await;
+            let mut tx = pool.begin().await.unwrap();
+            match invalidation {
+                "consumed" => auth::finish_email(&mut tx, project_id, challenge, true)
+                    .await
+                    .unwrap(),
+                "exhausted" => {
+                    for _ in 0..5 {
+                        auth::finish_email(&mut tx, project_id, challenge, false)
+                            .await
+                            .unwrap();
+                    }
+                }
+                _ => {
+                    sqlx::query("UPDATE email_challenges SET expires_at = now() WHERE project_id = $1 AND id = $2")
+                        .bind(project_id).bind(challenge).execute(&mut *tx).await.unwrap();
+                }
+            }
+            tx.commit().await.unwrap();
+            assert_eq!(
+                drain
+                    .drain_once(1, ManualDrain::Control)
+                    .await
+                    .unwrap()
+                    .mail_processed,
+                1
+            );
+            cancelled.push(job);
+        }
+        assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
+        let cleared: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM mail_jobs WHERE project_id = $1 AND id = ANY($2)
+             AND status = 'cancelled' AND payload_envelope IS NULL AND lease_token IS NULL",
+        )
+        .bind(project_id)
+        .bind(&cancelled)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cleared, 4);
     }
 
     #[tokio::test]
