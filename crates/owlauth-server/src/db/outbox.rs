@@ -121,6 +121,11 @@ pub(crate) async fn mail_data(pool: &PgPool, claim: &Claim) -> Result<Option<Mai
          JOIN projects p ON p.id = m.project_id
          WHERE m.project_id = $1 AND m.id = $2 AND m.lease_token = $3 AND m.status = 'sending'
            AND m.lease_until > now() AND m.expires_at > now() AND m.payload_envelope IS NOT NULL
+           AND (m.challenge_id IS NULL OR EXISTS (
+               SELECT 1 FROM email_challenges c
+               WHERE (c.project_id, c.id) = (m.project_id, m.challenge_id)
+                 AND c.consumed_at IS NULL AND c.attempts < 5 AND c.expires_at > now()
+           ))
            AND s.security_revision = m.smtp_security_revision AND s.status = 'active'
            AND (s.project_id IS NULL OR s.project_id = m.project_id) AND p.status = 'active'",
     )
