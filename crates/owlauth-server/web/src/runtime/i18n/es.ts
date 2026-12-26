@@ -11,13 +11,9 @@ export const copy = {
   emailMethodFixedMutation:
     "Para usar otro método, pide un nuevo enlace de verificación a la persona que envió esta solicitud.",
   documentTitle: "Autenticación alojada de OwlAuth",
-  unavailableTitle: "La autenticación no está disponible temporalmente",
-  unavailableHelp: "Vuelve a la aplicación e inténtalo de nuevo en unos instantes.",
   failedTitle: "No se pudo completar esta solicitud",
   failedHelp:
     "Vuelve a la aplicación para empezar de nuevo o pide otro enlace a la persona que lo envió.",
-  invalidTitle: "No se pudo abrir esta solicitud",
-  invalidHelp: "Vuelve a la aplicación o pide otro enlace a la persona que lo envió.",
   hostedTitle: "Autenticación alojada",
   hostedHelp:
     "Para continuar, abre un enlace de inicio de sesión o de verificación desde tu aplicación.",
@@ -106,6 +102,7 @@ export const copy = {
   confirmProof: "Completar la verificación",
   signInExpired: "La solicitud de inicio de sesión ha caducado",
   signInEnded: "Esta solicitud de inicio de sesión ha terminado",
+  signInEndedHelp: "Vuelve a la aplicación. Puedes cerrar esta página.",
   signInRecovery: "Si aún necesitas acceder, vuelve a la aplicación e inicia sesión de nuevo.",
   continuingSignIn: "Continuando con el inicio de sesión",
   continuingHelp: "Si no se te redirige, vuelve a la aplicación e inicia sesión de nuevo.",

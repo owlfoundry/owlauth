@@ -5,7 +5,7 @@ import { useRuntimeT } from "./i18n";
 import type { RuntimeMessageKey } from "./i18n";
 
 /** Keep the current view mounted on failure and prevent overlapping commands from it. */
-export function useSubmission() {
+export function useSubmission(canSubmit?: () => boolean) {
   const t = useRuntimeT();
   const lock = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
@@ -16,7 +16,7 @@ export function useSubmission() {
     action: () => Promise<void>,
     message: RuntimeMessageKey | ((cause: unknown) => RuntimeMessageKey),
   ) {
-    if (lock.current) return;
+    if (lock.current || canSubmit?.() === false) return;
     lock.current = true;
     setError(null);
     setPending(name);

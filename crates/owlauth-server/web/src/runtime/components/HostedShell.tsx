@@ -18,13 +18,11 @@ export function useHeadingFocus(key: string) {
 const terminalStyles = {
   success: {
     icon: CheckCircle2,
-    accent: "bg-owl-success",
     badge: "bg-owl-success-soft text-owl-success",
   },
-  neutral: { icon: Info, accent: "bg-owl-info", badge: "bg-owl-info-soft text-owl-info" },
+  neutral: { icon: Info, badge: "text-owl-muted" },
   danger: {
     icon: AlertCircle,
-    accent: "bg-owl-danger",
     badge: "bg-owl-danger-soft text-owl-danger",
   },
 } as const;
@@ -57,12 +55,13 @@ export function HostedShell({
       <div className={`w-full min-w-0 ${wide ? "max-w-[38rem]" : "max-w-[26.5rem]"}`}>
         <section
           aria-labelledby="hosted-title"
-          className="overflow-hidden rounded-xl border border-owl-border bg-owl-surface shadow-[0_20px_50px_-20px_rgb(19_32_28/0.23),0_2px_6px_rgb(19_32_28/0.06)]"
+          className={`overflow-hidden rounded-xl border border-owl-border bg-owl-surface ${
+            terminal
+              ? ""
+              : "shadow-[0_20px_50px_-20px_rgb(19_32_28/0.23),0_2px_6px_rgb(19_32_28/0.06)]"
+          }`}
         >
-          <div
-            className={`h-[3px] ${terminalStyle?.accent ?? "bg-owl-accent"}`}
-            aria-hidden="true"
-          />
+          {!terminal && <div className="h-[3px] bg-owl-accent" aria-hidden="true" />}
           <div className="p-6 sm:p-8">
             <header className="min-w-0 wrap-anywhere" aria-live={terminal ? "polite" : undefined}>
               {Icon && (

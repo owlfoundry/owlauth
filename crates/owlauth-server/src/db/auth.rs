@@ -180,9 +180,20 @@ impl Provider {
         project: Uuid,
         app: Option<Uuid>,
     ) -> Result<(), AppError> {
-        let id = self.method.id;
+        self.method.lock(tx, project, app).await
+    }
+}
+
+impl Method {
+    pub(crate) async fn lock(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        project: Uuid,
+        app: Option<Uuid>,
+    ) -> Result<(), AppError> {
+        let id = self.id;
         sqlx::query_scalar::<_, bool>("SELECT true FROM provider_configurations WHERE project_id=$1 AND id=$2 AND status='active' AND security_revision=$3 FOR SHARE")
-            .bind(project).bind(id).bind(self.method.security_revision).fetch_optional(&mut **tx).await?.ok_or_else(unauthorized)?;
+            .bind(project).bind(id).bind(self.security_revision).fetch_optional(&mut **tx).await?.ok_or_else(unauthorized)?;
         if let Some(app) = app {
             sqlx::query_scalar::<_, bool>("SELECT true FROM application_provider_assignments WHERE project_id=$1 AND application_id=$2 AND provider_id=$3 FOR SHARE")
                 .bind(project).bind(app).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(unauthorized)?;
@@ -242,6 +253,42 @@ pub(crate) async fn interaction(
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(unauthorized)
+}
+
+#[derive(FromRow)]
+pub(crate) struct TerminalInteraction {
+    #[sqlx(flatten)]
+    pub interaction: Interaction,
+    pub consumed: bool,
+}
+
+/// Terminal recognition carries no authority to prove, resume, or exchange a login.
+pub(crate) async fn terminal_interaction(
+    tx: &mut Transaction<'_, Postgres>,
+    app: &App,
+    id: Uuid,
+    lock: bool,
+) -> Result<TerminalInteraction, AppError> {
+    macro_rules! terminal_sql {
+        ($suffix:literal) => {
+            concat!("SELECT *, status='consumed' AS consumed FROM auth_interactions
+                WHERE project_id=$1 AND application_id=$2 AND id=$3 AND project_revision=$4 AND application_revision=$5
+                AND (status='consumed' OR (status='started' AND expires_at <= clock_timestamp()))", $suffix)
+        };
+    }
+    sqlx::query_as(if lock {
+        terminal_sql!(" FOR UPDATE")
+    } else {
+        terminal_sql!("")
+    })
+    .bind(app.project)
+    .bind(app.application)
+    .bind(id)
+    .bind(app.project_revision)
+    .bind(app.application_revision)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(unauthorized)
 }
 
 pub(crate) struct NewInteraction<'a> {
@@ -438,6 +485,35 @@ pub(crate) async fn callback(
 ) -> Result<Callback, AppError> {
     sqlx::query_as("SELECT * FROM provider_callback_states WHERE project_id=$1 AND id=$2 AND consumed_at IS NULL AND expires_at>now()")
         .bind(project).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(unauthorized)
+}
+
+#[derive(FromRow)]
+pub(crate) struct LoginCallbackState {
+    pub interaction_id: Uuid,
+    pub provider_id: Uuid,
+    pub provider_revision: i64,
+    pub digest_version: i32,
+    pub state_digest: Vec<u8>,
+    pub consumed: bool,
+}
+
+pub(crate) async fn login_callback_state(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    id: Uuid,
+    by_interaction: bool,
+) -> Result<Option<LoginCallbackState>, AppError> {
+    Ok(sqlx::query_as(
+        "SELECT interaction_id, provider_id, provider_revision, digest_version, state_digest,
+        consumed_at IS NOT NULL AS consumed FROM provider_callback_states
+        WHERE project_id=$1 AND interaction_id IS NOT NULL
+        AND (($3 AND interaction_id=$2) OR (NOT $3 AND id=$2))",
+    )
+    .bind(project)
+    .bind(id)
+    .bind(by_interaction)
+    .fetch_optional(&mut **tx)
+    .await?)
 }
 
 pub(crate) async fn insert_callback(

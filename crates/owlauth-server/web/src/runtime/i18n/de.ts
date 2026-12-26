@@ -12,14 +12,9 @@ export const copy = {
   emailMethodFixedMutation:
     "Bitten Sie die Person, von der diese Anfrage stammt, um einen neuen Bestätigungslink, wenn Sie eine andere Methode verwenden möchten.",
   documentTitle: "Gehostete Authentifizierung von OwlAuth",
-  unavailableTitle: "Die Authentifizierung ist vorübergehend nicht verfügbar",
-  unavailableHelp: "Kehren Sie zur App zurück und versuchen Sie es gleich noch einmal.",
   failedTitle: "Diese Anfrage konnte nicht abgeschlossen werden",
   failedHelp:
     "Kehren Sie zur App zurück, um neu zu beginnen, oder bitten Sie die Person, die Ihnen den Link geschickt hat, um einen neuen Link.",
-  invalidTitle: "Diese Anfrage konnte nicht geöffnet werden",
-  invalidHelp:
-    "Kehren Sie zur App zurück oder bitten Sie die Person, die Ihnen den Link geschickt hat, um einen neuen Link.",
   hostedTitle: "Gehostete Authentifizierung",
   hostedHelp: "Öffnen Sie einen Anmelde- oder Bestätigungslink aus Ihrer App, um fortzufahren.",
   invalidEmail: "Geben Sie eine gültige E-Mail-Adresse ein.",
@@ -109,6 +104,7 @@ export const copy = {
   confirmProof: "Verifizierung abschließen",
   signInExpired: "Anmeldeanfrage abgelaufen",
   signInEnded: "Diese Anmeldeanfrage wurde beendet",
+  signInEndedHelp: "Kehren Sie zur Anwendung zurück. Sie können diese Seite schließen.",
   signInRecovery:
     "Wenn Sie weiterhin Zugriff benötigen, kehren Sie zur App zurück und starten Sie eine neue Anmeldung.",
   continuingSignIn: "Anmeldung wird fortgesetzt",

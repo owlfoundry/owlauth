@@ -51,8 +51,9 @@ use crate::{
     error::{AppError, ErrorKind},
     service::{
         auth::{
-            BootstrapPage, BrowserCookie, BrowserProof, Completion, EmailBrowserProof,
-            PresentedEmail, ProviderCallback, Runtime, internal, invalid,
+            BootstrapPage, BrowserCookie, BrowserProof, CallbackPage, Completion,
+            EmailBrowserProof, LoginEnded, PresentedEmail, ProviderCallback, Runtime, internal,
+            invalid,
         },
         server_api::ServerService,
         sessions::SessionActivity,
@@ -604,6 +605,22 @@ fn hosted_reply_with_presentation(
     response
 }
 
+fn login_ended(runtime: &Runtime, meta: &Meta, ended: &LoginEnded) -> Result<Response, AppError> {
+    if !accepts_html(&meta.headers) {
+        return Err(unauthorized());
+    }
+    hosted_shell(
+        runtime,
+        "error",
+        &serde_json::json!({
+            "code": "ended",
+            "ui_locale": ended.ui_locale,
+            "presentation": ended.presentation,
+        }),
+        &ended.presentation,
+    )
+}
+
 fn negotiated_headers(response: &mut Response) {
     hosted_headers(response);
     response
@@ -729,16 +746,30 @@ async fn bootstrap(
                     );
                     Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response())
                 }
+                BootstrapPage::Expired(url) => {
+                    Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response())
+                }
+                BootstrapPage::Ended(ended) => login_ended(&runtime, &meta, &ended),
             };
             let mut response = hosted_reply(&runtime, &meta, result);
             browser_cookies(&mut response, &runtime, project, &browser, None);
             if let Some(binding) = boot.binding {
-                for path in [
-                    "/auth".into(),
-                    format!("/v1/projects/{project}/auth/interactions/{id}"),
-                    format!("/projects/{project}/auth/callback"),
+                for (path, max_age) in [
+                    ("/auth".into(), 1800),
+                    (
+                        format!("/v1/projects/{project}/auth/interactions/{id}"),
+                        600,
+                    ),
+                    (format!("/projects/{project}/auth/callback"), 1800),
                 ] {
-                    secure_cookie(&mut response, &runtime, INTERACTION, &binding, &path, 600);
+                    secure_cookie(
+                        &mut response,
+                        &runtime,
+                        INTERACTION,
+                        &binding,
+                        &path,
+                        max_age,
+                    );
                 }
             }
             response
@@ -927,7 +958,7 @@ async fn callback(
     }
     .await;
     match result {
-        Ok(completed) => {
+        Ok(CallbackPage::Navigation(completed)) => {
             meta.metrics.auth_event(
                 "provider_callback",
                 completed.error_kind.map_or(Ok(()), Err),
@@ -940,6 +971,14 @@ async fn callback(
                 Ok(completed.completion),
                 true,
             )
+        }
+        Ok(CallbackPage::Ended(ended)) => {
+            meta.metrics
+                .auth_event("provider_callback", Err(ErrorKind::Unauthorized));
+            let result = login_ended(&runtime, &meta, &ended);
+            let mut response = hosted_reply(&runtime, &meta, result);
+            browser_cookies(&mut response, &runtime, &project, &browser, None);
+            response
         }
         Err(error) => {
             meta.metrics
@@ -1429,7 +1468,14 @@ mod tests {
         },
     };
 
-    struct Upstream;
+    #[derive(Default)]
+    struct ProofGate {
+        entered: tokio::sync::Notify,
+        resume: tokio::sync::Notify,
+    }
+
+    #[derive(Default)]
+    struct Upstream(Option<Arc<ProofGate>>);
 
     #[async_trait]
     impl UpstreamProviderClient for Upstream {
@@ -1468,6 +1514,10 @@ mod tests {
             _: &EgressPolicy,
         ) -> Result<UpstreamIdentity, AppError> {
             assert_eq!(proof.client_secret.as_str(), "mock-secret");
+            if let Some(gate) = &self.0 {
+                gate.entered.notify_one();
+                gate.resume.notified().await;
+            }
             match proof.code.as_str() {
                 "unavailable-code" => {
                     return Err(AppError::new(
@@ -1501,6 +1551,16 @@ mod tests {
         custody: ProviderRegistrations,
         clock: Arc<dyn Clock>,
     ) -> Router {
+        runtime_with_upstream(pool, keys, custody, clock, Upstream::default())
+    }
+
+    fn runtime_with_upstream(
+        pool: &PgPool,
+        keys: VersionedKeyRing,
+        custody: ProviderRegistrations,
+        clock: Arc<dyn Clock>,
+        upstream: Upstream,
+    ) -> Router {
         let origin = Url::parse("https://auth.example").unwrap();
         full_router(
             Runtime {
@@ -1508,7 +1568,7 @@ mod tests {
                 wake: crate::workers::WorkerWake::default(),
                 keys: keys.clone(),
                 clock,
-                upstream: Arc::new(Upstream),
+                upstream: Arc::new(upstream),
                 custody: Arc::new(custody),
                 deployment: DeploymentId::new("test").unwrap(),
                 origin: origin.clone(),

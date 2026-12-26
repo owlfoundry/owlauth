@@ -1,4 +1,7 @@
 //! Runtime application flow dependencies and proof primitives.
+mod terminal;
+pub(crate) use terminal::LoginEnded;
+
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -142,10 +145,10 @@ struct SelectedProvider {
 }
 
 impl SelectedProvider {
-    fn matches(&self, provider: &Provider) -> bool {
-        self.key == provider.method.provider_key
-            && self.id == provider.method.id.to_string()
-            && self.revision == provider.method.security_revision
+    fn matches(&self, method: &Method) -> bool {
+        self.key == method.provider_key
+            && self.id == method.id.to_string()
+            && self.revision == method.security_revision
     }
 }
 
@@ -165,6 +168,8 @@ pub(crate) struct Bootstrap {
 pub(crate) enum BootstrapPage {
     Interaction(Box<InteractionBootstrap>),
     Redirect { url: String, unavailable: bool },
+    Expired(String),
+    Ended(LoginEnded),
 }
 
 #[derive(Clone, Copy)]
@@ -177,6 +182,11 @@ struct BootstrapProof<'a> {
 pub(crate) enum ProviderCallback<'a> {
     Code(&'a str),
     Error(&'a str),
+}
+
+pub(crate) enum CallbackPage {
+    Navigation(CallbackCompletion),
+    Ended(LoginEnded),
 }
 
 pub(crate) struct CallbackCompletion {
@@ -389,6 +399,24 @@ impl Runtime {
     ) -> Result<Bootstrap, AppError> {
         let (id, secret) = parse_handle(handle)?;
         let proof = BootstrapProof { id, secret, cookie };
+        let result = self.bootstrap_live(proof, browser, navigate).await;
+        match result {
+            Err(error)
+                if error.kind() == ErrorKind::Unauthorized && navigate && cookie.is_some() =>
+            {
+                self.terminal_bootstrap(proof).await
+            }
+            result => result,
+        }
+    }
+
+    async fn bootstrap_live(
+        &self,
+        proof: BootstrapProof<'_>,
+        browser: &BrowserCookie,
+        navigate: bool,
+    ) -> Result<Bootstrap, AppError> {
+        let id = proof.id;
         let mut tx = self.pool.begin().await?;
         let app = db::interaction_app(&mut tx, id).await?;
         app.lock(&mut tx).await?;
@@ -405,7 +433,7 @@ impl Runtime {
             )
             .await
             {
-                Ok(provider) if selected.matches(&provider) => {
+                Ok(provider) if selected.matches(&provider.method) => {
                     let policy = db::egress_policy(&mut tx, app.project).await?;
                     Some((provider, policy))
                 }
@@ -418,7 +446,10 @@ impl Runtime {
         }
         let context: &[&[u8]] = &[app.project.as_bytes(), id.as_bytes()];
         let (version, binding) = self.bind_bootstrap(&mut tx, &app, &interaction).await?;
-        let csrf_secret = binding.as_deref().or(cookie).ok_or_else(unauthorized)?;
+        let csrf_secret = binding
+            .as_deref()
+            .or(proof.cookie)
+            .ok_or_else(unauthorized)?;
         let csrf = self.csrf(b"interaction-csrf", context, version, csrf_secret)?;
         let mut methods = db::methods(&mut tx, app.project, Some(app.application)).await?;
         methods.retain(|method| {
@@ -471,6 +502,15 @@ impl Runtime {
                 .login_binding(app, interaction, proof.cookie.ok_or_else(unauthorized)?)
                 .map(|_| ());
         }
+        self.check_bootstrap_handle(app, interaction, proof)
+    }
+
+    fn check_bootstrap_handle(
+        &self,
+        app: &App,
+        interaction: &Interaction,
+        proof: BootstrapProof<'_>,
+    ) -> Result<(), AppError> {
         let context: &[&[u8]] = &[app.project.as_bytes(), proof.id.as_bytes()];
         if !check_digest(
             &self.keys,
@@ -592,7 +632,7 @@ impl Runtime {
             provider.method.security_revision,
         )) || memo
             .selected
-            .is_some_and(|selected| !selected.matches(&provider))
+            .is_some_and(|selected| !selected.matches(&provider.method))
         {
             return Err(unauthorized());
         }
@@ -694,11 +734,33 @@ impl Runtime {
         input: ProviderCallback<'_>,
         browser: Option<&str>,
         mutation: Option<&str>,
-    ) -> Result<CallbackCompletion, AppError> {
+    ) -> Result<CallbackPage, AppError> {
         if matches!(input, ProviderCallback::Code(code) if code.is_empty() || code.len() > 4096) {
             return Err(unauthorized());
         }
-        let (state_id, state) = parse_handle(state)?;
+        let parsed = parse_handle(state)?;
+        match self
+            .callback_live(project, provider_key, parsed, input, browser, mutation)
+            .await
+        {
+            Ok(completion) => Ok(CallbackPage::Navigation(completion)),
+            Err(error) if error.kind() == ErrorKind::Unauthorized && browser.is_some() => {
+                self.terminal_callback(project, provider_key, state, browser)
+                    .await
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn callback_live(
+        &self,
+        project: &str,
+        provider_key: &str,
+        (state_id, state): (Uuid, &str),
+        input: ProviderCallback<'_>,
+        browser: Option<&str>,
+        mutation: Option<&str>,
+    ) -> Result<CallbackCompletion, AppError> {
         let mut tx = self.pool.begin().await?;
         let project_id = db::project_id(&mut tx, project).await?;
         let callback = self
@@ -747,7 +809,8 @@ impl Runtime {
             identities::lock_intent(&mut tx, intent).await?;
         }
         let login = if let (Target::Login(id), Some(app)) = (target, &app) {
-            Some(self.login_return(&mut tx, app, id, browser).await?)
+            let destination = self.login_return(&mut tx, app, id, browser).await?;
+            Some((id, destination))
         } else {
             None
         };
@@ -755,7 +818,8 @@ impl Runtime {
         let code = match input {
             ProviderCallback::Code(code) => code,
             ProviderCallback::Error(error) => {
-                let login = login.ok_or_else(unauthorized)?;
+                let (id, login) = login.ok_or_else(unauthorized)?;
+                db::cancel_interaction(&mut tx, project_id, id).await?;
                 tx.commit().await?;
                 return Ok(login.provider_denial(error));
             }
@@ -824,33 +888,54 @@ impl Runtime {
         browser: Option<&str>,
         proof: Result<IdentityProof, AppError>,
     ) -> Result<CallbackCompletion, AppError> {
-        let error = match proof {
-            Ok(proof) => {
-                return Ok(CallbackCompletion {
-                    completion: self
-                        .complete_login(app, id, Some(provider), None, &proof)
-                        .await?,
-                    error_kind: None,
-                });
+        let failure = match proof {
+            Ok(proof) => match self
+                .complete_login(app, id, Some(provider), None, &proof)
+                .await
+            {
+                Ok(completion) => {
+                    return Ok(CallbackCompletion {
+                        completion,
+                        error_kind: None,
+                    });
+                }
+                Err(error) if error.kind() == ErrorKind::Unauthorized => None,
+                Err(error) => return Err(error),
+            },
+            Err(error) => {
+                error.log();
+                Some(error.kind())
             }
-            Err(error) => error,
         };
-        error.log();
-        // Recheck the original authority after network I/O, just as completion does.
+        // Only this request owns the state it consumed before the upstream I/O.
         let mut tx = self.pool.begin().await?;
         app.lock(&mut tx).await?;
         provider
             .lock(&mut tx, app.project, Some(app.application))
             .await?;
-        let login = self.login_return(&mut tx, app, id, browser).await?;
+        if let Some(kind) = failure {
+            match self.login_return(&mut tx, app, id, browser).await {
+                Ok(login) => {
+                    db::cancel_interaction(&mut tx, app.project, id).await?;
+                    tx.commit().await?;
+                    let code = if kind == ErrorKind::Unavailable {
+                        "provider_unavailable"
+                    } else {
+                        "provider_error"
+                    };
+                    return Ok(login.callback_failure(code, kind));
+                }
+                Err(error) if error.kind() == ErrorKind::Unauthorized => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let terminal = db::terminal_interaction(&mut tx, app, id, true).await?;
+        if terminal.consumed {
+            return Err(unauthorized());
+        }
+        let (login, _) = self.verify_terminal(app, &terminal, browser)?;
         tx.commit().await?;
-        let kind = error.kind();
-        let code = if kind == ErrorKind::Unavailable {
-            "provider_unavailable"
-        } else {
-            "provider_error"
-        };
-        Ok(login.callback_failure(code, kind))
+        Ok(login.callback_failure("expired", ErrorKind::Unauthorized))
     }
 
     async fn login_return(
@@ -1319,6 +1404,9 @@ impl Runtime {
             )
             .await?;
             let interaction = db::interaction(&mut tx, app, id, true).await?;
+            if provider.is_some() && interaction.expires_at <= self.clock.now() {
+                return Err(unauthorized());
+            }
             if let Some((email, browser)) = email {
                 let latest = db::email(
                     &mut tx,

@@ -12,13 +12,9 @@ export const copy = {
   emailMethodFixedMutation:
     "Pour utiliser une autre méthode, demandez un nouveau lien de vérification à la personne qui a envoyé cette demande.",
   documentTitle: "Authentification hébergée par OwlAuth",
-  unavailableTitle: "L’authentification est temporairement indisponible",
-  unavailableHelp: "Revenez à l’application et réessayez dans quelques instants.",
   failedTitle: "Impossible de traiter cette demande",
   failedHelp:
     "Revenez à l’application pour recommencer ou demandez un nouveau lien à la personne qui l’a envoyé.",
-  invalidTitle: "Impossible d’ouvrir cette demande",
-  invalidHelp: "Revenez à l’application ou demandez un nouveau lien à la personne qui l’a envoyé.",
   hostedTitle: "Authentification hébergée",
   hostedHelp:
     "Pour continuer, ouvrez un lien de connexion ou de vérification depuis votre application.",
@@ -110,6 +106,7 @@ export const copy = {
   confirmProof: "Terminer la vérification",
   signInExpired: "Demande de connexion expirée",
   signInEnded: "Cette demande de connexion a pris fin",
+  signInEndedHelp: "Revenez à l’application. Vous pouvez fermer cette page.",
   signInRecovery:
     "Si vous avez toujours besoin d’un accès, revenez à l’application et lancez une nouvelle connexion.",
   continuingSignIn: "Connexion en cours",

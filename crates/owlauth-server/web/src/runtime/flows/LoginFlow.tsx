@@ -1,8 +1,9 @@
 import { useNameIsolation, useRuntimeT } from "../i18n";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 import { providerBrandIcon } from "../../shared/brand/ProviderIcon";
 import { Button, InlineAlert } from "../../shared/ui";
+import { scrubTerminalLocation } from "../bootstrap";
 import type { InteractionBootstrap } from "../bootstrap";
 import { checkedReply, navigateToReply, runtimeClient } from "../client";
 import { EmailProof } from "../components/EmailProof";
@@ -27,20 +28,41 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
   } = data;
   const emailHint = last_used_method?.kind === "email" ? last_used_method : undefined;
   const [leaving, setLeaving] = useState(false);
-  const [expired] = useState(() => Date.parse(data.expires_at) <= Date.now());
-  const submission = useSubmission();
+  const deadline = Date.parse(data.expires_at);
+  const [expired, setExpired] = useState(() => deadline <= Date.now());
+  const ended = expired || data.status !== "started";
+  useLayoutEffect(() => {
+    if (ended) scrubTerminalLocation();
+  }, [ended]);
+  useEffect(() => {
+    const check = () => {
+      setExpired(deadline <= Date.now());
+    };
+    const timer = window.setTimeout(check, Math.max(0, deadline - Date.now()));
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [deadline]);
+  const submission = useSubmission(() => {
+    const elapsed = deadline <= Date.now();
+    if (elapsed) setExpired(true);
+    return !elapsed;
+  });
   const params = { path: { project_public_id, interaction: interaction_id } };
   const busy = submission.pending !== null;
   const hasEmail = email_proof_modes.length > 0;
   const hasMethods = hasEmail || providers.length > 0;
 
-  if (expired || data.status !== "started") {
+  if (ended) {
     return (
       <TerminalView
         projectName={project_name}
-        tone={expired ? "danger" : "neutral"}
         title={expired ? t("signInExpired") : t("signInEnded")}
-        message={t("signInRecovery")}
+        message={t(expired ? "signInRecovery" : "signInEndedHelp")}
       />
     );
   }

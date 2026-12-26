@@ -13,9 +13,13 @@ async fn allow_query_redirect(pool: &PgPool, project: Uuid) {
 }
 
 async fn start_pinned(router: &Router, provider: &str) -> Url {
+    start_login(router, Some(provider)).await
+}
+
+async fn start_login(router: &Router, provider: Option<&str>) -> Url {
     let response = request(router, Method::POST, "/v1/projects/prj_test/auth/login/start", None,
         Some(json!({"application_id":"app_test","publishable_key":"pk_test","redirect_uri":APP_REDIRECT,
-            "pkce_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest("v".repeat(43))),"state":APP_STATE,"provider_key":provider}))).await;
+            "pkce_challenge":URL_SAFE_NO_PAD.encode(Sha256::digest("v".repeat(43))),"state":APP_STATE,"ui_locale":"ja","provider_key":provider}))).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     Url::parse(body(response).await["hosted_url"].as_str().unwrap()).unwrap()
 }
@@ -134,15 +138,18 @@ async fn html_pin_rejects_prefetch_then_redirects_with_binding_and_completes_han
         .split('.')
         .next()
         .unwrap();
-    for path in [
-        "/auth".into(),
-        format!("/v1/projects/prj_test/auth/interactions/{interaction}"),
-        "/projects/prj_test/auth/callback".into(),
+    for (path, age) in [
+        ("/auth".into(), 1800),
+        (
+            format!("/v1/projects/prj_test/auth/interactions/{interaction}"),
+            600,
+        ),
+        ("/projects/prj_test/auth/callback".into(), 1800),
     ] {
         assert!(
             cookies(&launch).any(|value| value.starts_with(&format!("{cookie};"))
                 && value.contains(&format!(
-                    "Path={path}; HttpOnly; SameSite=Lax; Max-Age=600; Secure"
+                    "Path={path}; HttpOnly; SameSite=Lax; Max-Age={age}; Secure"
                 )))
         );
     }
@@ -160,6 +167,10 @@ async fn html_pin_rejects_prefetch_then_redirects_with_binding_and_completes_han
     let params: std::collections::BTreeMap<_, _> = completed.query_pairs().collect();
     assert_eq!(params["state"], APP_STATE);
     assert!(!params.contains_key("code"));
+    assert_hosted_error_headers(
+        &document(&router, &callback, &cookie).await,
+        StatusCode::UNAUTHORIZED,
+    );
     let exchanged = request(&router, Method::POST, "/v1/projects/prj_test/auth/handoff/exchange", None,
         Some(json!({"application_id":"app_test","handoff_code":params["handoff_code"], "pkce_verifier":"v".repeat(43)}))).await;
     assert_eq!(
@@ -168,6 +179,7 @@ async fn html_pin_rejects_prefetch_then_redirects_with_binding_and_completes_han
         "{}",
         body(exchanged).await
     );
+    assert_completed_revisits(&router, &pool, project, hosted.path(), &callback, &cookie).await;
     let metrics = capture.finish().await;
     for (outcome, count) in [("success", Some(1.0)), ("invalid", None)] {
         assert_eq!(
@@ -263,10 +275,7 @@ async fn check_denied(provider: &str) {
         );
         let denied = document(&router, &callback, &cookie).await;
         assert_error_return(&denied, expected);
-        assert_hosted_error_headers(
-            &document(&router, &callback, &cookie).await,
-            StatusCode::UNAUTHORIZED,
-        );
+        assert_cancelled(&router, &pool, project, hosted.path(), &callback, &cookie).await;
     }
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM project_users WHERE project_id=$1")
         .bind(project)
@@ -297,10 +306,7 @@ async fn provider_failures_return_only_to_the_live_registered_callback() {
         let cookie = first_cookie_pair(&launch);
         let callback = callback_path(&location(&launch), "github", query);
         assert_error_return(&document(&router, &callback, &cookie).await, expected);
-        assert_hosted_error_headers(
-            &document(&router, &callback, &cookie).await,
-            StatusCode::UNAUTHORIZED,
-        );
+        assert_cancelled(&router, &pool, project, hosted.path(), &callback, &cookie).await;
     }
     let hosted = start_pinned(&router, "github").await;
     let launched = document(&router, hosted.path(), "").await;
@@ -404,4 +410,248 @@ async fn callback_html_errors_use_only_active_project_presentation() {
         parse_hosted_meta(document(&router, path, "").await, "error").await,
         json!({"code":"invalid"})
     );
+}
+
+fn interaction_id(hosted_path: &str) -> Uuid {
+    hosted_path
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .split('.')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+async fn assert_cancelled(
+    router: &Router,
+    pool: &PgPool,
+    project: Uuid,
+    hosted: &str,
+    callback: &str,
+    cookie: &str,
+) {
+    for path in [callback, hosted] {
+        assert_hosted_error_headers(
+            &document(router, path, cookie).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+    let id = interaction_id(hosted);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM auth_interactions WHERE project_id=$1 AND id=$2")
+            .bind(project)
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "cancelled");
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM provider_callback_states WHERE project_id=$1 AND interaction_id=$2",
+    )
+    .bind(project)
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
+async fn assert_completed_revisits(
+    router: &Router,
+    pool: &PgPool,
+    project: Uuid,
+    hosted: &str,
+    callback: &str,
+    cookie: &str,
+) {
+    sqlx::query("UPDATE projects SET accent_theme='amber',surface_style='plain',show_powered_by=false WHERE id=$1")
+        .bind(project).execute(pool).await.unwrap();
+    for path in [callback, hosted] {
+        let page = document(router, path, cookie).await;
+        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(page.headers()[header::VARY], "Accept");
+        assert!(page.headers().get(header::LOCATION).is_none());
+        assert_eq!(cookies(&page).count(), 0);
+        assert_eq!(
+            parse_hosted_meta(page, "error").await,
+            json!({"code":"ended", "ui_locale":"ja", "presentation": {
+                "accent_theme":"amber", "surface_style":"plain", "show_powered_by":false, "color_scheme":"system", "default_locale":"en"
+            }})
+        );
+        assert_hosted_error_headers(&document(router, path, "").await, StatusCode::UNAUTHORIZED);
+    }
+    let effect: (String, i64) = sqlx::query_as("SELECT status,(SELECT count(*) FROM provider_callback_states WHERE project_id=$1 AND interaction_id=$2) FROM auth_interactions WHERE project_id=$1 AND id=$2")
+        .bind(project).bind(interaction_id(hosted)).fetch_one(pool).await.unwrap();
+    assert_eq!(effect, ("consumed".into(), 1));
+}
+
+async fn age_login(pool: &PgPool, project: Uuid, hosted: &str, expired_seconds: i32) {
+    let id = interaction_id(hosted);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE auth_interactions SET expires_at=clock_timestamp() - make_interval(secs => $3::int) WHERE project_id=$1 AND id=$2")
+        .bind(project).bind(id).bind(expired_seconds).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE provider_callback_states SET expires_at=(SELECT expires_at FROM auth_interactions WHERE project_id=$1 AND id=$2) WHERE project_id=$1 AND interaction_id=$2")
+        .bind(project).bind(id).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn late_login_navigation_is_read_only_and_requires_both_proofs_inside_the_window() {
+    let Some((_container, pool)) = pg().await else {
+        return;
+    };
+    let (project, application) = app(&pool).await;
+    allow_query_redirect(&pool, project).await;
+    let router = runtime(
+        &pool,
+        keys("runtime", 1),
+        add_github(&pool, project, application).await,
+    );
+    let hosted = start_pinned(&router, "github").await;
+    let launch = document(&router, hosted.path(), "").await;
+    let callback = callback_path(&location(&launch), "github", "code=never-verified");
+    let cookie = first_cookie_pair(&launch);
+    age_login(&pool, project, hosted.path(), 300).await;
+    for path in [hosted.path(), &callback] {
+        assert_hosted_error_headers(&document(&router, path, "").await, StatusCode::UNAUTHORIZED);
+        let response = document(&router, path, &cookie).await;
+        assert_error_return(&response, "expired");
+        assert_eq!(cookies(&response).count(), 0);
+    }
+    let wrong_handle = format!(
+        "{}.{}",
+        hosted.path().split('.').next().unwrap(),
+        "X".repeat(43)
+    );
+    for path in [&wrong_handle, &callback.replace("state=", "state=X")] {
+        assert_hosted_error_headers(
+            &document(&router, path, &cookie).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+    let effect: (String, bool) = sqlx::query_as("SELECT i.status, c.consumed_at IS NULL FROM auth_interactions i JOIN provider_callback_states c ON (i.project_id,i.id)=(c.project_id,c.interaction_id) WHERE i.project_id=$1")
+        .bind(project).fetch_one(&pool).await.unwrap();
+    assert_eq!(effect, ("started".into(), true));
+    age_login(&pool, project, hosted.path(), 1201).await;
+    for path in [hosted.path(), &callback] {
+        assert_hosted_error_headers(
+            &document(&router, path, &cookie).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+    age_login(&pool, project, hosted.path(), 300).await;
+    sqlx::query("UPDATE provider_configurations SET security_revision=security_revision+1 WHERE project_id=$1")
+        .bind(project).execute(&pool).await.unwrap();
+    for path in [hosted.path(), &callback] {
+        assert_hosted_error_headers(
+            &document(&router, path, &cookie).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+}
+
+#[tokio::test]
+async fn late_picker_login_rejects_a_deleted_provider_after_its_callback_is_removed() {
+    let Some((_container, pool)) = pg().await else {
+        return;
+    };
+    let (project, application) = app(&pool).await;
+    allow_query_redirect(&pool, project).await;
+    let router = runtime(
+        &pool,
+        keys("runtime", 1),
+        add_github(&pool, project, application).await,
+    );
+    let hosted = start_login(&router, None).await;
+    let boot = request(&router, Method::GET, hosted.path(), None, None).await;
+    assert_eq!(boot.status(), StatusCode::OK);
+    let cookie = first_cookie_pair(&boot);
+    let boot = body(boot).await;
+    let launch = request(
+        &router,
+        Method::POST,
+        &format!(
+            "{AUTH}/interactions/{}/provider",
+            boot["interaction_id"].as_str().unwrap()
+        ),
+        Some(&cookie),
+        Some(json!({"provider_key":"github","csrf":boot["csrf"]})),
+    )
+    .await;
+    assert_eq!(launch.status(), StatusCode::OK);
+    let authorization = Url::parse(body(launch).await["url"].as_str().unwrap()).unwrap();
+    let callback = callback_path(&authorization, "github", "error=access_denied");
+    age_login(&pool, project, hosted.path(), 300).await;
+    assert_error_return(&document(&router, hosted.path(), &cookie).await, "expired");
+
+    sqlx::query(
+        "DELETE FROM provider_configurations WHERE project_id=$1 AND provider_key='github'",
+    )
+    .bind(project)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM provider_callback_states WHERE project_id=$1")
+            .bind(project)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, 0);
+    for path in [hosted.path(), &callback] {
+        assert_hosted_error_headers(
+            &document(&router, path, &cookie).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_the_callback_which_claimed_state_can_report_expiry_after_provider_io() {
+    let Some((_container, pool)) = pg().await else {
+        return;
+    };
+    let (project, application) = app(&pool).await;
+    allow_query_redirect(&pool, project).await;
+    let gate = Arc::new(ProofGate::default());
+    let router = runtime_with_upstream(
+        &pool,
+        keys("runtime", 1),
+        add_github(&pool, project, application).await,
+        Arc::new(SystemClock),
+        Upstream(Some(gate.clone())),
+    );
+    let hosted = start_pinned(&router, "github").await;
+    let launch = document(&router, hosted.path(), "").await;
+    let callback = callback_path(&location(&launch), "github", "code=mock-code");
+    let cookie = first_cookie_pair(&launch);
+    let original = tokio::spawn({
+        let (router, callback, cookie) = (router.clone(), callback.clone(), cookie.clone());
+        async move { document(&router, &callback, &cookie).await }
+    });
+    tokio::time::timeout(Duration::from_secs(3), gate.entered.notified())
+        .await
+        .unwrap();
+    age_login(&pool, project, hosted.path(), 1).await;
+    assert_hosted_error_headers(
+        &document(&router, &callback, &cookie).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    gate.resume.notify_one();
+    assert_error_return(&original.await.unwrap(), "expired");
+    assert_hosted_error_headers(
+        &document(&router, &callback, &cookie).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    let stored: (String, bool) = sqlx::query_as(
+        "SELECT status, handoff_digest IS NULL FROM auth_interactions WHERE project_id=$1",
+    )
+    .bind(project)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, ("started".into(), true));
 }
