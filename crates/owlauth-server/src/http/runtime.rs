@@ -931,6 +931,13 @@ async fn callback(
     meta: Meta,
     input: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
+    if is_prefetch(&meta.headers) {
+        return hosted_reply(
+            &runtime,
+            &meta,
+            Err(invalid("speculative navigation is unsupported")),
+        );
+    }
     let Ok(Path((project, provider))) = path else {
         let result = Err(invalid("invalid callback path"));
         meta.event("provider_callback", &result);

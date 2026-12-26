@@ -231,6 +231,60 @@ async fn json_pin_bootstrap_preserves_binding_and_html_requires_its_cookie() {
 }
 
 #[tokio::test]
+async fn callback_prefetch_does_not_consume_state_or_close_login() {
+    let Some((_container, pool)) = pg().await else {
+        return;
+    };
+    let (project, application) = app(&pool).await;
+    allow_query_redirect(&pool, project).await;
+    let router = runtime(
+        &pool,
+        keys("runtime", 1),
+        add_github(&pool, project, application).await,
+    );
+    let hosted = start_pinned(&router, "github").await;
+    let launch = document(&router, hosted.path(), "").await;
+    let callback = callback_path(&location(&launch), "github", "error=access_denied");
+    let cookie = first_cookie_pair(&launch);
+    for (name, value) in [
+        ("Sec-Purpose", "prefetch;prerender"),
+        ("Purpose", "PreFetch"),
+    ] {
+        let prefetched = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&callback)
+                    .header(header::ACCEPT, "text/html")
+                    .header(header::COOKIE, &cookie)
+                    .header(name, value)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_hosted_error_headers(&prefetched, StatusCode::BAD_REQUEST);
+        assert_eq!(cookies(&prefetched).count(), 0);
+        let stored: (String, bool) = sqlx::query_as(
+            "SELECT i.status, c.consumed_at IS NULL FROM auth_interactions i
+             JOIN provider_callback_states c ON (i.project_id,i.id)=(c.project_id,c.interaction_id)
+             WHERE i.project_id=$1 AND i.id=$2",
+        )
+        .bind(project)
+        .bind(interaction_id(hosted.path()))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, ("started".into(), true));
+    }
+    assert_error_return(
+        &document(&router, &callback, &cookie).await,
+        "access_denied",
+    );
+    assert_cancelled(&router, &pool, project, hosted.path(), &callback, &cookie).await;
+}
+
+#[tokio::test]
 async fn github_cancellation_requires_valid_state_and_browser_binding() {
     check_denied("github").await;
 }
@@ -636,16 +690,20 @@ async fn only_the_callback_which_claimed_state_can_report_expiry_after_provider_
         .await
         .unwrap();
     age_login(&pool, project, hosted.path(), 1).await;
-    assert_hosted_error_headers(
-        &document(&router, &callback, &cookie).await,
-        StatusCode::UNAUTHORIZED,
-    );
+    for path in [callback.as_str(), hosted.path()] {
+        assert_hosted_error_headers(
+            &document(&router, path, &cookie).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
     gate.resume.notify_one();
     assert_error_return(&original.await.unwrap(), "expired");
-    assert_hosted_error_headers(
-        &document(&router, &callback, &cookie).await,
-        StatusCode::UNAUTHORIZED,
-    );
+    for path in [callback.as_str(), hosted.path()] {
+        assert_hosted_error_headers(
+            &document(&router, path, &cookie).await,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
     let stored: (String, bool) = sqlx::query_as(
         "SELECT status, handoff_digest IS NULL FROM auth_interactions WHERE project_id=$1",
     )

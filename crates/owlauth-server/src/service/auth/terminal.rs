@@ -54,6 +54,14 @@ impl Runtime {
         let page = if terminal.consumed {
             BootstrapPage::Ended(Self::login_ended(&mut tx, &app, &memo).await?)
         } else {
+            // Re-read under the interaction lock: only the live callback that
+            // consumed its state can redirect if provider I/O ran past expiry.
+            if db::login_callback_state(&mut tx, app.project, proof.id, true)
+                .await?
+                .is_some_and(|callback| callback.consumed)
+            {
+                return Err(unauthorized());
+            }
             BootstrapPage::Expired(destination.failure("expired"))
         };
         tx.commit().await?;
