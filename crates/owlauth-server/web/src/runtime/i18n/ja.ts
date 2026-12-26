@@ -125,8 +125,4 @@ export const copy = {
   requestNotFound: "このリクエストは利用できなくなりました。アプリに戻ってやり直してください。",
   requestConflict: "リクエストの内容が変更されました。アプリに戻ってやり直してください。",
   requestUnavailable: "サービスは一時的に利用できません。しばらくしてからもう一度お試しください。",
-  providerContinuing: "{provider} に移動しています…",
-  providerUnavailable: "このログイン方法は利用できなくなりました。",
-  providerRestart: "アプリに戻ってログインをやり直してください。",
-  providerContinuationFailed: "{provider} に移動できませんでした。",
 } satisfies Record<keyof typeof en, string>;

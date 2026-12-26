@@ -117,8 +117,4 @@ export const copy = {
   requestNotFound: "이 요청은 더 이상 사용할 수 없습니다. 앱으로 돌아가 다시 시작하세요.",
   requestConflict: "요청이 변경되었습니다. 앱으로 돌아가 다시 시작하세요.",
   requestUnavailable: "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
-  providerContinuing: "{provider} 페이지로 이동하는 중…",
-  providerUnavailable: "이 로그인 방법은 더 이상 사용할 수 없습니다.",
-  providerRestart: "앱으로 돌아가 로그인을 다시 시작하세요.",
-  providerContinuationFailed: "{provider} 페이지로 이동하지 못했습니다.",
 } satisfies Record<keyof typeof en, string>;

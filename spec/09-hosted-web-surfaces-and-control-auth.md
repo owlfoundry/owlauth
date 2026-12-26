@@ -28,7 +28,7 @@ Both browser surfaces support `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `pt-BR`,
 - **Control Console:** Resolve the first supported locale from `?lang`, the saved preference, browser language preferences, then `en`. A supported URL hint is saved and only `lang` is removed from the URL. Switching language updates the preference and document without adding a query parameter. The dedicated Control locale module can read and write only the non-secret `owlauth.console.locale` key in `localStorage`; no credentials or session state are stored there. Restricted storage does not block language selection.
 - **Hosted Runtime:** Resolve the first supported locale from `?lang`, the bootstrap `ui_locale` hint, browser language preferences, Project default, then `en`. The switcher updates only `lang` without navigation or reintroducing a consumed proof fragment. Runtime never reads or writes browser storage.
 
-Runtime sets the typed theme, color scheme, and surface on the document before styles load. Pages without verified Project context use the safe defaults. Hosted assets, including the Arabic font, are same-origin and require no inline script, inline style allowance, or additional CSP origins.
+Runtime sets the typed theme, color scheme, and surface on the document before styles load. A fallback HTML error on the upstream callback uses the active Project’s public presentation, including its attribution setting. Unknown or inactive Projects and pages without Project context use the safe defaults. Hosted assets, including the Arabic font, are same-origin and require no inline script, inline style allowance, or additional CSP origins.
 
 ## Last used sign-in method
 

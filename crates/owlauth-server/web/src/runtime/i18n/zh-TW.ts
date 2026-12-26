@@ -107,8 +107,4 @@ export const copy = {
   requestNotFound: "此要求已無法使用。請回到應用程式重新開始。",
   requestConflict: "此要求已變更。請回到應用程式重新開始。",
   requestUnavailable: "服務暫時無法使用。請稍後再試。",
-  providerContinuing: "正在前往 {provider}…",
-  providerUnavailable: "此登入方式已無法使用。",
-  providerRestart: "請回到應用程式並重新登入。",
-  providerContinuationFailed: "無法前往 {provider}。",
 } satisfies Record<keyof typeof en, string>;

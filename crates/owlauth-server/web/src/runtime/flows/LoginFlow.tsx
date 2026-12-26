@@ -1,5 +1,5 @@
 import { useNameIsolation, useRuntimeT } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { providerBrandIcon } from "../../shared/brand/ProviderIcon";
 import { Button, InlineAlert } from "../../shared/ui";
@@ -44,7 +44,6 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
       />
     );
   }
-  if (data.selected_provider_key) return <ProviderContinuation data={data} />;
   if (leaving) {
     return (
       <TerminalView
@@ -186,60 +185,5 @@ export function LoginFlow({ data }: { readonly data: InteractionBootstrap }) {
         </div>
       )}
     </HostedShell>
-  );
-}
-
-function ProviderContinuation({ data }: { readonly data: InteractionBootstrap }) {
-  const t = useRuntimeT();
-  const isolate = useNameIsolation();
-  const selected = data.providers.find((provider) => provider.key === data.selected_provider_key);
-  const [failed, setFailed] = useState(false);
-  const attempted = useRef(false);
-  useEffect(() => {
-    if (attempted.current || !selected) return;
-    attempted.current = true;
-    void (async () => {
-      try {
-        const reply = checkedReply(
-          await runtimeClient().POST(
-            "/v1/projects/{project_public_id}/auth/interactions/{interaction}/provider",
-            {
-              params: {
-                path: {
-                  project_public_id: data.project_public_id,
-                  interaction: data.interaction_id,
-                },
-              },
-              body: { csrf: data.csrf, provider_key: selected.key },
-            },
-          ),
-        );
-        navigateToReply(reply);
-      } catch {
-        setFailed(true);
-      }
-    })();
-  }, [data, selected]);
-
-  if (!selected || failed) {
-    return (
-      <TerminalView
-        projectName={data.project_name}
-        tone="danger"
-        title={
-          selected
-            ? t("providerContinuationFailed", { provider: isolate(selected.display_name) })
-            : t("providerUnavailable")
-        }
-        message={t("providerRestart")}
-      />
-    );
-  }
-  return (
-    <TerminalView
-      projectName={data.project_name}
-      title={t("providerContinuing", { provider: isolate(selected.display_name) })}
-      message={t("continuingHelp")}
-    />
   );
 }

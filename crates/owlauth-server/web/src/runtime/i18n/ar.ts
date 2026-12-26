@@ -113,8 +113,4 @@ export const copy = {
   requestNotFound: "لم يعد هذا الطلب متاحًا. عُد إلى التطبيق للبدء من جديد.",
   requestConflict: "تغيّر هذا الطلب. عُد إلى التطبيق للبدء من جديد.",
   requestUnavailable: "الخدمة غير متاحة مؤقتًا. حاوِل مجددًا بعد قليل.",
-  providerContinuing: "جارٍ الانتقال إلى {provider}…",
-  providerUnavailable: "لم تعد طريقة تسجيل الدخول هذه متاحة.",
-  providerRestart: "عُد إلى التطبيق وابدأ تسجيل الدخول من جديد.",
-  providerContinuationFailed: "تعذّرت المتابعة إلى {provider}.",
 } satisfies Record<keyof typeof en, string>;

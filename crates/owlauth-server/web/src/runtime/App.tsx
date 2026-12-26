@@ -10,17 +10,21 @@ import { EmailMagicFlow } from "./flows/EmailMagicFlow";
 import { IdentityMutationFlow } from "./flows/IdentityMutationFlow";
 import { LoginFlow } from "./flows/LoginFlow";
 
+function bootstrapPresentation(bootstrap: RuntimeBootstrap): HostedPresentation {
+  if ("data" in bootstrap) return bootstrap.data.presentation;
+  return bootstrap.flow === "error" ? bootstrap.presentation : defaultPresentation;
+}
+
 export function bootstrapLocale(bootstrap: RuntimeBootstrap) {
   const data = "data" in bootstrap ? bootstrap.data : undefined;
   return resolveHostedLocale(
     data && "ui_locale" in data ? data.ui_locale : undefined,
-    data?.presentation.default_locale,
+    bootstrapPresentation(bootstrap).default_locale,
   );
 }
 
 export function App({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
-  const presentation: HostedPresentation =
-    "data" in bootstrap ? bootstrap.data.presentation : defaultPresentation;
+  const presentation = bootstrapPresentation(bootstrap);
   const initial = bootstrapLocale(bootstrap);
   return (
     <LocaleProvider initial={initial} onChange={rememberHostedLocale}>

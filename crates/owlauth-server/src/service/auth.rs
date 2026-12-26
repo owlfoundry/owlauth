@@ -141,6 +141,14 @@ struct SelectedProvider {
     revision: i64,
 }
 
+impl SelectedProvider {
+    fn matches(&self, provider: &Provider) -> bool {
+        self.key == provider.method.provider_key
+            && self.id == provider.method.id.to_string()
+            && self.revision == provider.method.security_revision
+    }
+}
+
 pub(crate) enum BrowserCookie {
     None,
     Retired,
@@ -148,8 +156,76 @@ pub(crate) enum BrowserCookie {
 }
 
 pub(crate) struct Bootstrap {
-    pub dto: InteractionBootstrap,
+    pub project: String,
+    pub id: Uuid,
+    pub page: BootstrapPage,
     pub binding: Option<String>,
+}
+
+pub(crate) enum BootstrapPage {
+    Interaction(Box<InteractionBootstrap>),
+    Redirect { url: String, unavailable: bool },
+}
+
+#[derive(Clone, Copy)]
+struct BootstrapProof<'a> {
+    id: Uuid,
+    secret: &'a str,
+    cookie: Option<&'a str>,
+}
+
+pub(crate) enum ProviderCallback<'a> {
+    Code(&'a str),
+    Error(&'a str),
+}
+
+pub(crate) struct CallbackCompletion {
+    pub completion: Completion,
+    pub error_kind: Option<ErrorKind>,
+}
+
+struct LoginReturn {
+    url: Url,
+    state: String,
+}
+
+impl LoginReturn {
+    fn failure(mut self, code: &'static str) -> String {
+        if self.url.query_pairs().any(|(key, _)| key == "error") {
+            let query: Vec<_> = self
+                .url
+                .query_pairs()
+                .filter(|(key, _)| key != "error")
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+            self.url.query_pairs_mut().clear().extend_pairs(query);
+        }
+        self.url
+            .query_pairs_mut()
+            .append_pair("error", code)
+            .append_pair("state", &self.state);
+        self.url.into()
+    }
+
+    fn provider_denial(self, error: &str) -> CallbackCompletion {
+        let code = if error == "access_denied" {
+            "access_denied"
+        } else {
+            "provider_error"
+        };
+        self.callback_failure(code, ErrorKind::Unauthorized)
+    }
+
+    fn callback_failure(self, code: &'static str, kind: ErrorKind) -> CallbackCompletion {
+        CallbackCompletion {
+            completion: Completion {
+                url: self.failure(code),
+                browser_cookie: None,
+                last_used: None,
+            },
+            error_kind: Some(kind),
+        }
+    }
 }
 
 pub(crate) struct Completion {
@@ -309,36 +385,41 @@ impl Runtime {
         handle: &str,
         cookie: Option<&str>,
         browser: &BrowserCookie,
+        navigate: bool,
     ) -> Result<Bootstrap, AppError> {
-        let (id, bootstrap) = parse_handle(handle)?;
+        let (id, secret) = parse_handle(handle)?;
+        let proof = BootstrapProof { id, secret, cookie };
         let mut tx = self.pool.begin().await?;
         let app = db::interaction_app(&mut tx, id).await?;
         app.lock(&mut tx).await?;
         let interaction = db::interaction(&mut tx, &app, id, true).await?;
-        let context: &[&[u8]] = &[app.project.as_bytes(), id.as_bytes()];
-        let (version, csrf_secret, binding) =
-            if let Some(version) = interaction.browser_binding_version {
-                let cookie = cookie.ok_or_else(unauthorized)?;
-                self.login_binding(&app, &interaction, cookie)?;
-                (version, cookie.to_owned(), None)
-            } else {
-                if !check_digest(
-                    &self.keys,
-                    b"interaction-bootstrap",
-                    context,
-                    interaction.bootstrap_digest_version,
-                    bootstrap.as_bytes(),
-                    &interaction.bootstrap_digest,
-                )? {
-                    return Err(unauthorized());
-                }
-                let value = secret()?;
-                let digest = self.digest(b"interaction-binding", context, value.as_bytes())?;
-                db::bind_interaction(&mut tx, app.project, id, digest).await?;
-                (digest.version, value.clone(), Some(value))
-            };
-        let csrf = self.csrf(b"interaction-csrf", context, version, &csrf_secret)?;
+        self.bootstrap_proof(&app, &interaction, proof)?;
         let memo = self.memo(app.project, &interaction)?;
+        if navigate && let Some(selected) = &memo.selected {
+            self.interaction_redirect(&app, &interaction)?;
+            let provider = match db::provider(
+                &mut tx,
+                app.project,
+                Some(app.application),
+                &selected.key,
+            )
+            .await
+            {
+                Ok(provider) if selected.matches(&provider) => {
+                    let policy = db::egress_policy(&mut tx, app.project).await?;
+                    Some((provider, policy))
+                }
+                Ok(_) => None,
+                Err(error) if error.kind() == ErrorKind::Unauthorized => None,
+                Err(error) => return Err(error),
+            };
+            tx.commit().await?;
+            return self.launch_pinned(app, proof, memo.state, provider).await;
+        }
+        let context: &[&[u8]] = &[app.project.as_bytes(), id.as_bytes()];
+        let (version, binding) = self.bind_bootstrap(&mut tx, &app, &interaction).await?;
+        let csrf_secret = binding.as_deref().or(cookie).ok_or_else(unauthorized)?;
+        let csrf = self.csrf(b"interaction-csrf", context, version, csrf_secret)?;
         let mut methods = db::methods(&mut tx, app.project, Some(app.application)).await?;
         methods.retain(|method| {
             memo.methods
@@ -347,7 +428,7 @@ impl Runtime {
         let reused =
             memo.selected.is_none() && self.browser(&mut tx, app.project, browser).await?.is_some();
         let dto = InteractionBootstrap {
-            project_public_id: app.project_public,
+            project_public_id: app.project_public.clone(),
             project_name: app.project_name,
             interaction_id: id.to_string(),
             application_id: app.application_public,
@@ -368,7 +449,128 @@ impl Runtime {
             expires_at: timestamp(interaction.expires_at)?,
         };
         tx.commit().await?;
-        Ok(Bootstrap { dto, binding })
+        Ok(Bootstrap {
+            project: app.project_public,
+            id,
+            page: BootstrapPage::Interaction(Box::new(dto)),
+            binding,
+        })
+    }
+
+    fn bootstrap_proof(
+        &self,
+        app: &App,
+        interaction: &Interaction,
+        proof: BootstrapProof<'_>,
+    ) -> Result<(), AppError> {
+        if interaction.expires_at <= self.clock.now() {
+            return Err(unauthorized());
+        }
+        if interaction.browser_binding_version.is_some() {
+            return self
+                .login_binding(app, interaction, proof.cookie.ok_or_else(unauthorized)?)
+                .map(|_| ());
+        }
+        let context: &[&[u8]] = &[app.project.as_bytes(), proof.id.as_bytes()];
+        if !check_digest(
+            &self.keys,
+            b"interaction-bootstrap",
+            context,
+            interaction.bootstrap_digest_version,
+            proof.secret.as_bytes(),
+            &interaction.bootstrap_digest,
+        )? {
+            return Err(unauthorized());
+        }
+        Ok(())
+    }
+
+    async fn bind_bootstrap(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        app: &App,
+        interaction: &Interaction,
+    ) -> Result<(i32, Option<String>), AppError> {
+        if let Some(version) = interaction.browser_binding_version {
+            return Ok((version, None));
+        }
+        let value = secret()?;
+        let context: &[&[u8]] = &[app.project.as_bytes(), interaction.id.as_bytes()];
+        let digest = self.digest(b"interaction-binding", context, value.as_bytes())?;
+        db::bind_interaction(tx, app.project, interaction.id, digest).await?;
+        Ok((digest.version, Some(value)))
+    }
+
+    async fn launch_pinned(
+        &self,
+        app: App,
+        proof: BootstrapProof<'_>,
+        state: String,
+        provider: Option<(Provider, EgressPolicy)>,
+    ) -> Result<Bootstrap, AppError> {
+        let target = Target::Login(proof.id);
+        // Provider discovery may do network I/O; hold no database locks across it.
+        let authorization = if let Some((provider, policy)) = provider {
+            match self
+                .provider_authorization(
+                    &app.project_public,
+                    app.project,
+                    target,
+                    &provider,
+                    &policy,
+                )
+                .await
+            {
+                Ok((url, callback)) => Some((provider, url, callback)),
+                Err(error) => {
+                    error.log();
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let mut tx = self.pool.begin().await?;
+        app.lock(&mut tx).await?;
+        let authorization = if let Some((provider, url, callback)) = authorization {
+            match provider
+                .lock(&mut tx, app.project, Some(app.application))
+                .await
+            {
+                Ok(()) => Some((url, callback)),
+                Err(error) if error.kind() == ErrorKind::Unauthorized => None,
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        let interaction = db::interaction(&mut tx, &app, proof.id, true).await?;
+        self.bootstrap_proof(&app, &interaction, proof)?;
+        let url = self.interaction_redirect(&app, &interaction)?;
+        let unavailable = authorization.is_none();
+        let (url, binding) = if let Some((url, callback)) = authorization {
+            let (_, binding) = self.bind_bootstrap(&mut tx, &app, &interaction).await?;
+            db::insert_callback(&mut tx, app.project, callback, interaction.expires_at).await?;
+            (url, binding)
+        } else {
+            if db::method_selected(&mut tx, app.project, target, true).await?
+                || db::method_selected(&mut tx, app.project, target, false).await?
+            {
+                return Err(unauthorized());
+            }
+            db::cancel_interaction(&mut tx, app.project, proof.id).await?;
+            (
+                LoginReturn { url, state }.failure("provider_unavailable"),
+                None,
+            )
+        };
+        tx.commit().await?;
+        Ok(Bootstrap {
+            project: app.project_public,
+            id: proof.id,
+            page: BootstrapPage::Redirect { url, unavailable },
+            binding,
+        })
     }
 
     pub(crate) async fn select_provider(
@@ -388,11 +590,10 @@ impl Runtime {
         if !memo.methods.contains(&(
             provider.method.id.to_string(),
             provider.method.security_revision,
-        )) || memo.selected.is_some_and(|selected| {
-            selected.key != provider_key
-                || selected.id != provider.method.id.to_string()
-                || selected.revision != provider.method.security_revision
-        }) {
+        )) || memo
+            .selected
+            .is_some_and(|selected| !selected.matches(&provider))
+        {
             return Err(unauthorized());
         }
         let policy = db::egress_policy(&mut tx, app.project).await?;
@@ -490,28 +691,26 @@ impl Runtime {
         project: &str,
         provider_key: &str,
         state: &str,
-        code: &str,
+        input: ProviderCallback<'_>,
         browser: Option<&str>,
         mutation: Option<&str>,
-    ) -> Result<Completion, AppError> {
-        if code.is_empty() || code.len() > 4096 {
+    ) -> Result<CallbackCompletion, AppError> {
+        if matches!(input, ProviderCallback::Code(code) if code.is_empty() || code.len() > 4096) {
             return Err(unauthorized());
         }
         let (state_id, state) = parse_handle(state)?;
         let mut tx = self.pool.begin().await?;
         let project_id = db::project_id(&mut tx, project).await?;
-        let callback = db::callback(&mut tx, project_id, state_id).await?;
-        if !check_digest(
-            &self.keys,
-            b"oauth-state",
-            &[project_id.as_bytes()],
-            callback.digest_version,
-            state.as_bytes(),
-            &callback.state_digest,
-        )? {
+        let callback = self
+            .callback_state(&mut tx, project_id, state_id, state)
+            .await?;
+        let target = callback.target()?;
+        if matches!(
+            (target, &input),
+            (Target::Mutation(_), ProviderCallback::Error(_))
+        ) {
             return Err(unauthorized());
         }
-        let target = callback.target()?;
         let (app, intent) = match target {
             Target::Login(id) => (
                 Some(self.interaction_project(&mut tx, project, id).await?),
@@ -547,12 +746,21 @@ impl Runtime {
         if let Some(intent) = &intent {
             identities::lock_intent(&mut tx, intent).await?;
         }
-        if let (Target::Login(id), Some(app)) = (target, &app) {
-            let interaction = db::interaction(&mut tx, app, id, true).await?;
-            self.login_binding(app, &interaction, browser.ok_or_else(unauthorized)?)?;
-        }
-        let policy = db::egress_policy(&mut tx, project_id).await?;
+        let login = if let (Target::Login(id), Some(app)) = (target, &app) {
+            Some(self.login_return(&mut tx, app, id, browser).await?)
+        } else {
+            None
+        };
         db::consume_callback(&mut tx, project_id, state_id).await?;
+        let code = match input {
+            ProviderCallback::Code(code) => code,
+            ProviderCallback::Error(error) => {
+                let login = login.ok_or_else(unauthorized)?;
+                tx.commit().await?;
+                return Ok(login.provider_denial(error));
+            }
+        };
+        let policy = db::egress_policy(&mut tx, project_id).await?;
         tx.commit().await?;
         let proof = self
             .provider_proof(
@@ -563,23 +771,103 @@ impl Runtime {
                 code,
                 &policy,
             )
-            .await?;
-        match (target, app, intent) {
+            .await;
+        let completion = match (target, app, intent) {
             (Target::Login(id), Some(app), None) => {
-                self.complete_login(&app, id, Some(&provider), None, &proof)
-                    .await
+                return self
+                    .finish_login_callback(&app, id, &provider, browser, proof)
+                    .await;
             }
             (Target::Mutation(slot), None, Some(intent)) => {
-                self.complete_slot(&intent, slot, Some(&provider), None, &proof)
+                self.complete_slot(&intent, slot, Some(&provider), None, &proof?)
                     .await?;
-                Ok(Completion {
+                Completion {
                     url: self.hosted(&format!("/auth/identity-mutations/{}", intent.id)),
                     browser_cookie: None,
                     last_used: None,
-                })
+                }
             }
-            _ => Err(unauthorized()),
+            _ => return Err(unauthorized()),
+        };
+        Ok(CallbackCompletion {
+            completion,
+            error_kind: None,
+        })
+    }
+
+    async fn callback_state(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        project: Uuid,
+        id: Uuid,
+        state: &str,
+    ) -> Result<Callback, AppError> {
+        let callback = db::callback(tx, project, id).await?;
+        if !check_digest(
+            &self.keys,
+            b"oauth-state",
+            &[project.as_bytes()],
+            callback.digest_version,
+            state.as_bytes(),
+            &callback.state_digest,
+        )? {
+            return Err(unauthorized());
         }
+        Ok(callback)
+    }
+
+    async fn finish_login_callback(
+        &self,
+        app: &App,
+        id: Uuid,
+        provider: &Provider,
+        browser: Option<&str>,
+        proof: Result<IdentityProof, AppError>,
+    ) -> Result<CallbackCompletion, AppError> {
+        let error = match proof {
+            Ok(proof) => {
+                return Ok(CallbackCompletion {
+                    completion: self
+                        .complete_login(app, id, Some(provider), None, &proof)
+                        .await?,
+                    error_kind: None,
+                });
+            }
+            Err(error) => error,
+        };
+        error.log();
+        // Recheck the original authority after network I/O, just as completion does.
+        let mut tx = self.pool.begin().await?;
+        app.lock(&mut tx).await?;
+        provider
+            .lock(&mut tx, app.project, Some(app.application))
+            .await?;
+        let login = self.login_return(&mut tx, app, id, browser).await?;
+        tx.commit().await?;
+        let kind = error.kind();
+        let code = if kind == ErrorKind::Unavailable {
+            "provider_unavailable"
+        } else {
+            "provider_error"
+        };
+        Ok(login.callback_failure(code, kind))
+    }
+
+    async fn login_return(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        app: &App,
+        id: Uuid,
+        browser: Option<&str>,
+    ) -> Result<LoginReturn, AppError> {
+        let interaction = db::interaction(tx, app, id, true).await?;
+        if interaction.expires_at <= self.clock.now() {
+            return Err(unauthorized());
+        }
+        self.login_binding(app, &interaction, browser.ok_or_else(unauthorized)?)?;
+        let url = self.interaction_redirect(app, &interaction)?;
+        let state = self.memo(app.project, &interaction)?.state;
+        Ok(LoginReturn { url, state })
     }
 
     async fn provider_proof(
@@ -1141,10 +1429,7 @@ impl Runtime {
     ) -> Result<String, AppError> {
         let id = interaction.id;
         let memo = self.memo(app.project, interaction)?;
-        if !app.redirect_uris.contains(&interaction.redirect_uri) {
-            return Err(unauthorized());
-        }
-        let mut url = self.redirect(&interaction.redirect_uri)?;
+        let mut url = self.interaction_redirect(app, interaction)?;
         let code = secret()?;
         let digest = self.digest(
             b"handoff-code",
@@ -1329,6 +1614,22 @@ impl Runtime {
             version,
             state,
         )
+    }
+
+    fn interaction_redirect(&self, app: &App, interaction: &Interaction) -> Result<Url, AppError> {
+        if !app.redirect_uris.contains(&interaction.redirect_uri) {
+            return Err(unauthorized());
+        }
+        self.redirect(&interaction.redirect_uri)
+    }
+
+    pub(crate) async fn active_presentation(
+        &self,
+        project: &str,
+    ) -> Result<HostedPresentation, AppError> {
+        let mut tx = sessions::read_snapshot(&self.pool).await?;
+        let id = db::project_id(&mut tx, project).await?;
+        db::presentation(&mut tx, id).await
     }
 
     pub(crate) fn redirect(&self, value: &str) -> Result<Url, AppError> {

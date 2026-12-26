@@ -63,7 +63,7 @@ test.each(["invalid", "unavailable"] as const)(
     const state = { from: "app" };
     window.history.replaceState(state, "", `/auth/email/confirm/${id}?keep=1#${token}`);
     const tags = bootstrapMeta("error", { code, project_name: "Private", transferToken: token });
-    expect(consumeBootstrap()).toEqual({ flow: "error", code });
+    expect(consumeBootstrap()).toEqual({ flow: "error", code, presentation: defaultPresentation });
     expect(window.location.hash).toBe("");
     expect(window.location.pathname).toBe(`/auth/email/confirm/${id}`);
     expect(window.location.search).toBe("?keep=1");
@@ -71,6 +71,17 @@ test.each(["invalid", "unavailable"] as const)(
     for (const tag of tags) expect(tag.isConnected).toBe(false);
   },
 );
+
+test("keeps typed project presentation on a hosted error", () => {
+  const presentation = {
+    ...defaultPresentation,
+    accent_theme: "amber",
+    surface_style: "plain",
+    show_powered_by: false,
+  };
+  bootstrapMeta("error", { code: "invalid", presentation, project_name: "Private" });
+  expect(consumeBootstrap()).toEqual({ flow: "error", code: "invalid", presentation });
+});
 
 test("an unrecognized hosted error category still wipes the fragment", () => {
   window.history.replaceState(null, "", `/auth/#${token}`);

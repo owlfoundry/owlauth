@@ -189,12 +189,32 @@ test.each([
   ["invalid", "This request couldn’t be completed"],
   ["unavailable", "Authentication is temporarily unavailable"],
 ] as const)("shows a fixed %s terminal without retrying or navigating", (code, title) => {
-  render(<App bootstrap={{ flow: "error", code }} />);
+  render(<App bootstrap={{ flow: "error", code, presentation: defaultPresentation }} />);
   expect(screen.getByRole("heading", { name: title })).toHaveFocus();
   expect(within(screen.getByRole("region")).queryByRole("button")).not.toBeInTheDocument();
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
   expect(fetchMock).not.toHaveBeenCalled();
   expect(replace).not.toHaveBeenCalled();
+});
+
+test("the error terminal honors project presentation after hydration", () => {
+  render(
+    <App
+      bootstrap={{
+        flow: "error",
+        code: "invalid",
+        presentation: {
+          ...defaultPresentation,
+          accent_theme: "amber",
+          surface_style: "plain",
+          show_powered_by: false,
+        },
+      }}
+    />,
+  );
+  expect(screen.getByRole("heading", { name: "This request couldn’t be completed" })).toBeVisible();
+  expect(screen.queryByText("Secured by OwlAuth")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox")).toBeVisible();
 });
 
 test("inline email validates, and preserves the address after a non-JSON error", async () => {
@@ -567,37 +587,6 @@ test("shows and starts the Lark branded provider", async () => {
     );
   });
   await request(0, `${interactionRoot}/provider`, { csrf: project.csrf, provider_key: "lark" });
-});
-
-test("the selected Provider continues once under StrictMode and never shows alternate methods", async () => {
-  json({ url: "https://provider.example/authorize" });
-  render(
-    <StrictMode>
-      <App
-        bootstrap={{ flow: "interaction", data: interaction({ selected_provider_key: "work" }) }}
-      />
-    </StrictMode>,
-  );
-  expect(screen.getByRole("heading", { name: "Continuing to Work Account…" })).toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: /GitHub|existing session/iu }),
-  ).not.toBeInTheDocument();
-  await waitFor(() => {
-    expect(replace).toHaveBeenCalledExactlyOnceWith(new URL("https://provider.example/authorize"));
-  });
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-  await request(0, `${interactionRoot}/provider`, { csrf: project.csrf, provider_key: "work" });
-});
-
-test("a stale selected Provider shows recovery without choosing another method", () => {
-  showLogin({ selected_provider_key: "removed" });
-  expect(
-    screen.getByRole("heading", { name: "This sign-in method is no longer available." }),
-  ).toBeInTheDocument();
-  expect(fetchMock).not.toHaveBeenCalled();
-  expect(
-    screen.queryByRole("button", { name: /GitHub|existing session/iu }),
-  ).not.toBeInTheDocument();
 });
 
 test("uses a verified Arabic hint, sets RTL, localizes submitted email, and keeps the language switch when attribution is hidden", async () => {

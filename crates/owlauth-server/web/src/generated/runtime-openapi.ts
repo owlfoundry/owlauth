@@ -1037,6 +1037,14 @@ export interface operations {
                     "text/html": string;
                 };
             };
+            /** @description A pinned browser login continues to its provider or registered Application callback */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Invalid request */
             400: {
                 headers: {

@@ -279,6 +279,16 @@ pub(crate) async fn bind_interaction(
     Ok(())
 }
 
+pub(crate) async fn cancel_interaction(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    id: Uuid,
+) -> Result<(), AppError> {
+    sqlx::query("UPDATE auth_interactions SET status='cancelled' WHERE project_id=$1 AND id=$2 AND status='started'")
+        .bind(project).bind(id).execute(&mut **tx).await?;
+    Ok(())
+}
+
 pub(crate) async fn allowed_origin(
     pool: &PgPool,
     project: &str,

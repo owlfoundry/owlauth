@@ -251,6 +251,21 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         Post "/v1/projects/{project_public_id}/auth/identity-mutations/{intent}/confirm", "confirmIdentityMutation", proof, "200", BrowserAction => MutationResult;
     );
     let mut document = api.finish("OwlAuth Runtime API");
+    if let Some(bootstrap) = document
+        .paths
+        .paths
+        .get_mut("/auth/interactions/{interaction}")
+        .and_then(|item| item.get.as_mut())
+    {
+        use utoipa::{
+            PartialSchema,
+            openapi::{ResponseBuilder, header::Header},
+        };
+        bootstrap.responses.responses.insert("303".into(), ResponseBuilder::new()
+            .description("A pinned browser login continues to its provider or registered Application callback")
+            .header("Location", Header::new(String::schema()))
+            .build().into());
+    }
     for path in [
         "/auth/interactions/{interaction}",
         "/auth/browser-logout/{preparation}",

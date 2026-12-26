@@ -138,8 +138,4 @@ export const copy = {
     "Diese Anfrage hat sich geändert. Kehren Sie zur App zurück, um neu zu beginnen.",
   requestUnavailable:
     "Der Dienst ist vorübergehend nicht verfügbar. Versuchen Sie es gleich noch einmal.",
-  providerContinuing: "Weiterleitung zu {provider} …",
-  providerUnavailable: "Diese Anmeldemethode ist nicht mehr verfügbar.",
-  providerRestart: "Kehren Sie zur App zurück und starten Sie eine neue Anmeldung.",
-  providerContinuationFailed: "Die Weiterleitung zu {provider} ist fehlgeschlagen.",
 } satisfies Record<keyof typeof en, string>;

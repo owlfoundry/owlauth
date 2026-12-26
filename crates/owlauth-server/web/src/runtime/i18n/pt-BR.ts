@@ -125,8 +125,4 @@ export const copy = {
   requestNotFound: "Esta solicitação não está mais disponível. Volte ao aplicativo para recomeçar.",
   requestConflict: "Esta solicitação mudou. Volte ao aplicativo para recomeçar.",
   requestUnavailable: "O serviço está temporariamente indisponível. Tente novamente em instantes.",
-  providerContinuing: "Redirecionando para {provider}…",
-  providerUnavailable: "Este método de acesso não está mais disponível.",
-  providerRestart: "Volte ao aplicativo e inicie uma nova sessão.",
-  providerContinuationFailed: "Não foi possível redirecionar você para {provider}.",
 } satisfies Record<keyof typeof en, string>;

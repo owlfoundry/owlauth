@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "plane": "runtime",
-  "entry": "assets/runtime-CUyaSXdT.js",
+  "entry": "assets/runtime-BAYqtgcf.js",
   "scripts": [
-    "assets/runtime-CUyaSXdT.js"
+    "assets/runtime-BAYqtgcf.js"
   ],
   "stylesheets": [
     "assets/runtime-DaEWoguY.css"
   ],
-  "assetSetSha256": "d328eead8e8a67dc14e4db9232136bbf4434bd90a73fca607a484d3d7bee14e6",
+  "assetSetSha256": "4330025c8d58406ac3b4f0f64b17b3ba212c14770a07112addc19eca356a1fa4",
   "files": [
     {
       "path": "assets/runtime-B9CIFXIH.woff2",
@@ -17,16 +17,16 @@
       "sha256": "18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e"
     },
     {
+      "path": "assets/runtime-BAYqtgcf.js",
+      "mime": "text/javascript; charset=utf-8",
+      "bytes": 322481,
+      "sha256": "39fca1014d1f57f55b25e4cebea1895dd3d4ee44f7c148a89ae25ba057b0b8bb"
+    },
+    {
       "path": "assets/runtime-BhzieyvS.woff2",
       "mime": "font/woff2",
       "bytes": 165960,
       "sha256": "ce85091f020920b65762b387b194ef59457ea5b25b760f2dcc35240a94bb8669"
-    },
-    {
-      "path": "assets/runtime-CUyaSXdT.js",
-      "mime": "text/javascript; charset=utf-8",
-      "bytes": 325948,
-      "sha256": "8f2f6b692fe4b6315f1214873a46d04dbd3f03a42aa71426329e471725743b5a"
     },
     {
       "path": "assets/runtime-DaEWoguY.css",

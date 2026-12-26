@@ -130,8 +130,4 @@ export const copy = {
   requestConflict: "Esta solicitud ha cambiado. Vuelve a la aplicación para empezar de nuevo.",
   requestUnavailable:
     "El servicio no está disponible temporalmente. Inténtalo de nuevo en unos instantes.",
-  providerContinuing: "Redirigiendo a {provider}…",
-  providerUnavailable: "Este método de inicio de sesión ya no está disponible.",
-  providerRestart: "Vuelve a la aplicación e inicia sesión de nuevo.",
-  providerContinuationFailed: "No pudimos redirigirte a {provider}.",
 } satisfies Record<keyof typeof en, string>;

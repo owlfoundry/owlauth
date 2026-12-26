@@ -106,8 +106,4 @@ export const zhCN = {
   requestNotFound: "此请求已不可用，请返回应用重新发起请求。",
   requestConflict: "请求状态已更新，请返回应用重新发起请求。",
   requestUnavailable: "服务暂时不可用，请稍后重试。",
-  providerContinuing: "正在前往 {provider}…",
-  providerUnavailable: "此登录方式已不可用。",
-  providerRestart: "请返回应用并重新登录。",
-  providerContinuationFailed: "无法前往 {provider}。",
 } satisfies Record<keyof typeof en, string>;

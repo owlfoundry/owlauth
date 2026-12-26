@@ -118,8 +118,4 @@ export const en = {
   requestNotFound: "This request is no longer available. Return to the app to start again.",
   requestConflict: "This request has changed. Return to the app to start again.",
   requestUnavailable: "The service is temporarily unavailable. Try again in a moment.",
-  providerContinuing: "Continuing to {provider}…",
-  providerUnavailable: "This sign-in method is no longer available.",
-  providerRestart: "Go back to the application and start sign-in again.",
-  providerContinuationFailed: "We couldn’t continue to {provider}.",
 } as const;
