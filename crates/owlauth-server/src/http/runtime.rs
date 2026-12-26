@@ -51,8 +51,9 @@ use crate::{
     error::{AppError, ErrorKind},
     service::{
         auth::{
-            BrowserCookie, BrowserProof, Completion, EmailBrowserProof, PresentedEmail, Runtime,
-            internal, invalid,
+            BootstrapPage, BrowserCookie, BrowserProof, CallbackPage, Completion,
+            EmailBrowserProof, LoginEnded, PresentedEmail, ProviderCallback, Runtime, internal,
+            invalid,
         },
         server_api::ServerService,
         sessions::SessionActivity,
@@ -562,19 +563,36 @@ fn bootstrap_representation(
 }
 
 fn hosted_reply(runtime: &Runtime, meta: &Meta, result: Result<Response, AppError>) -> Response {
+    hosted_reply_with_presentation(runtime, meta, result, None)
+}
+
+fn hosted_reply_with_presentation(
+    runtime: &Runtime,
+    meta: &Meta,
+    result: Result<Response, AppError>,
+    presentation: Option<&HostedPresentation>,
+) -> Response {
     let failed = result.is_err();
     let mut response = meta.reply(result);
     if failed && meta.method == Method::GET && accepts_html(&meta.headers) {
-        let payload = if response.status().is_server_error() {
-            r#"{"code":"unavailable"}"#
+        let code = if response.status().is_server_error() {
+            "unavailable"
         } else {
-            r#"{"code":"invalid"}"#
+            "invalid"
         };
+        let payload = presentation.map_or_else(
+            || serde_json::json!({"code":code}),
+            |presentation| serde_json::json!({"code":code,"presentation":presentation}),
+        );
         // Keep the canonical status and headers, including WWW-Authenticate on 401.
         let (_, body) = web_assets::shell(
             Plane::Runtime,
             runtime.origin.path(),
-            Some(("error", payload, &HostedPresentation::default())),
+            Some((
+                "error",
+                &payload.to_string(),
+                presentation.unwrap_or(&HostedPresentation::default()),
+            )),
         )
         .into_parts();
         *response.body_mut() = body;
@@ -585,6 +603,22 @@ fn hosted_reply(runtime: &Runtime, meta: &Meta, result: Result<Response, AppErro
     }
     negotiated_headers(&mut response);
     response
+}
+
+fn login_ended(runtime: &Runtime, meta: &Meta, ended: &LoginEnded) -> Result<Response, AppError> {
+    if !accepts_html(&meta.headers) {
+        return Err(unauthorized());
+    }
+    hosted_shell(
+        runtime,
+        "error",
+        &serde_json::json!({
+            "code": "ended",
+            "ui_locale": ended.ui_locale,
+            "presentation": ended.presentation,
+        }),
+        &ended.presentation,
+    )
 }
 
 fn negotiated_headers(response: &mut Response) {
@@ -647,46 +681,95 @@ async fn start(
     )
 }
 
+fn is_prefetch(headers: &HeaderMap) -> bool {
+    ["sec-purpose", "purpose"].into_iter().any(|name| {
+        headers
+            .get_all(name)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split([',', ';']))
+            .any(|value| value.trim().eq_ignore_ascii_case("prefetch"))
+    })
+}
+
 async fn bootstrap(
     State(RuntimeState(runtime)): State<RuntimeState>,
     handle: Result<Path<String>, PathRejection>,
     meta: Meta,
 ) -> Response {
+    if is_prefetch(&meta.headers) {
+        return hosted_reply(
+            &runtime,
+            &meta,
+            Err(invalid("speculative navigation is unsupported")),
+        );
+    }
     let browser = runtime.browser_cookie(meta.cookie(BROWSER));
     let result = async {
         meta.navigation()?;
         let Path(handle) = handle.map_err(|_| invalid("invalid interaction path"))?;
         runtime
-            .bootstrap(&handle, meta.cookie(INTERACTION), &browser)
+            .bootstrap(
+                &handle,
+                meta.cookie(INTERACTION),
+                &browser,
+                accepts_html(&meta.headers),
+            )
             .await
     }
     .await;
     match result {
-        Ok(mut boot) => {
-            boot.dto.last_used_method = meta
-                .cookie(&last_used_cookie_name(&boot.dto.project_public_id))
-                .and_then(|hint| project_last_used(hint, &boot.dto));
-            let id = &boot.dto.interaction_id;
-            let project = &boot.dto.project_public_id;
-            let mut response = hosted_reply(
-                &runtime,
-                &meta,
-                bootstrap_representation(
-                    &runtime,
-                    &meta,
-                    "interaction",
-                    &boot.dto,
-                    &boot.dto.presentation,
-                ),
-            );
+        Ok(boot) => {
+            let id = boot.id;
+            let project = &boot.project;
+            let result = match boot.page {
+                BootstrapPage::Interaction(mut dto) => {
+                    dto.last_used_method = meta
+                        .cookie(&last_used_cookie_name(project))
+                        .and_then(|hint| project_last_used(hint, &dto));
+                    bootstrap_representation(
+                        &runtime,
+                        &meta,
+                        "interaction",
+                        &dto,
+                        &dto.presentation,
+                    )
+                }
+                BootstrapPage::Redirect { url, unavailable } => {
+                    meta.metrics.auth_event(
+                        "provider_redirect",
+                        if unavailable {
+                            Err(ErrorKind::Unavailable)
+                        } else {
+                            Ok(())
+                        },
+                    );
+                    Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response())
+                }
+                BootstrapPage::Expired(url) => {
+                    Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response())
+                }
+                BootstrapPage::Ended(ended) => login_ended(&runtime, &meta, &ended),
+            };
+            let mut response = hosted_reply(&runtime, &meta, result);
             browser_cookies(&mut response, &runtime, project, &browser, None);
             if let Some(binding) = boot.binding {
-                for path in [
-                    "/auth".into(),
-                    format!("/v1/projects/{project}/auth/interactions/{id}"),
-                    format!("/projects/{project}/auth/callback"),
+                for (path, max_age) in [
+                    ("/auth".into(), 1800),
+                    (
+                        format!("/v1/projects/{project}/auth/interactions/{id}"),
+                        600,
+                    ),
+                    (format!("/projects/{project}/auth/callback"), 1800),
                 ] {
-                    secure_cookie(&mut response, &runtime, INTERACTION, &binding, &path, 600);
+                    secure_cookie(
+                        &mut response,
+                        &runtime,
+                        INTERACTION,
+                        &binding,
+                        &path,
+                        max_age,
+                    );
                 }
             }
             response
@@ -848,6 +931,13 @@ async fn callback(
     meta: Meta,
     input: Result<Query<CallbackQuery>, QueryRejection>,
 ) -> Response {
+    if is_prefetch(&meta.headers) {
+        return hosted_reply(
+            &runtime,
+            &meta,
+            Err(invalid("speculative navigation is unsupported")),
+        );
+    }
     let Ok(Path((project, provider))) = path else {
         let result = Err(invalid("invalid callback path"));
         meta.event("provider_callback", &result);
@@ -857,23 +947,60 @@ async fn callback(
     let result = async {
         meta.navigation()?;
         let Query(input) = input.map_err(|_| invalid("invalid callback query"))?;
-        if input.error.is_some() {
-            return Err(unauthorized());
-        }
+        let response = if let Some(error) = &input.error {
+            ProviderCallback::Error(error)
+        } else {
+            ProviderCallback::Code(input.code.as_deref().ok_or_else(unauthorized)?)
+        };
         runtime
             .callback(
                 &project,
                 &provider,
                 &input.state,
-                input.code.as_deref().ok_or_else(unauthorized)?,
+                response,
                 meta.cookie(INTERACTION),
                 meta.cookie(IDENTITY),
             )
             .await
     }
     .await;
-    meta.event("provider_callback", &result);
-    completion(&runtime, &meta, &project, &browser, result, true)
+    match result {
+        Ok(CallbackPage::Navigation(completed)) => {
+            meta.metrics.auth_event(
+                "provider_callback",
+                completed.error_kind.map_or(Ok(()), Err),
+            );
+            completion(
+                &runtime,
+                &meta,
+                &project,
+                &browser,
+                Ok(completed.completion),
+                true,
+            )
+        }
+        Ok(CallbackPage::Ended(ended)) => {
+            meta.metrics
+                .auth_event("provider_callback", Err(ErrorKind::Unauthorized));
+            let result = login_ended(&runtime, &meta, &ended);
+            let mut response = hosted_reply(&runtime, &meta, result);
+            browser_cookies(&mut response, &runtime, &project, &browser, None);
+            response
+        }
+        Err(error) => {
+            meta.metrics
+                .auth_event("provider_callback", Err(error.kind()));
+            let presentation = if meta.method == Method::GET && accepts_html(&meta.headers) {
+                runtime.active_presentation(&project).await.ok()
+            } else {
+                None
+            };
+            let mut response =
+                hosted_reply_with_presentation(&runtime, &meta, Err(error), presentation.as_ref());
+            browser_cookies(&mut response, &runtime, &project, &browser, None);
+            response
+        }
+    }
 }
 
 fn completion(
@@ -911,11 +1038,7 @@ fn completion(
             response
         }
         Err(error) => {
-            let mut response = if redirect {
-                hosted_reply(runtime, meta, Err(error))
-            } else {
-                meta.reply::<Response>(Err(error))
-            };
+            let mut response = meta.reply::<Response>(Err(error));
             browser_cookies(&mut response, runtime, project, browser, None);
             response
         }
@@ -1321,6 +1444,8 @@ impl TryFrom<String> for RouteId {
 
 #[cfg(test)]
 mod tests {
+    mod provider_navigation;
+
     use super::*;
     use async_trait::async_trait;
     use axum::body::{Body, to_bytes};
@@ -1350,7 +1475,14 @@ mod tests {
         },
     };
 
-    struct Upstream;
+    #[derive(Default)]
+    struct ProofGate {
+        entered: tokio::sync::Notify,
+        resume: tokio::sync::Notify,
+    }
+
+    #[derive(Default)]
+    struct Upstream(Option<Arc<ProofGate>>);
 
     #[async_trait]
     impl UpstreamProviderClient for Upstream {
@@ -1373,6 +1505,12 @@ mod tests {
             request: UpstreamAuthRequest,
             _: &EgressPolicy,
         ) -> Result<Url, AppError> {
+            if request.client_id == "unavailable-client" {
+                return Err(AppError::new(
+                    ErrorKind::Unavailable,
+                    "fixture discovery failed",
+                ));
+            }
             let mut url = Url::parse("https://upstream.example/authorize").unwrap();
             url.query_pairs_mut().append_pair("state", &request.state);
             Ok(url)
@@ -1382,8 +1520,22 @@ mod tests {
             proof: UpstreamProof,
             _: &EgressPolicy,
         ) -> Result<UpstreamIdentity, AppError> {
-            assert_eq!(proof.code.as_str(), "mock-code");
             assert_eq!(proof.client_secret.as_str(), "mock-secret");
+            if let Some(gate) = &self.0 {
+                gate.entered.notify_one();
+                gate.resume.notified().await;
+            }
+            match proof.code.as_str() {
+                "unavailable-code" => {
+                    return Err(AppError::new(
+                        ErrorKind::Unavailable,
+                        "fixture upstream unavailable",
+                    ));
+                }
+                "invalid-code" => return Err(unauthorized()),
+                "mock-code" => (),
+                code => panic!("unexpected fixture code: {code}"),
+            }
             Ok(UpstreamIdentity {
                 issuer: "https://github.com".into(),
                 subject: "mock-account".into(),
@@ -1406,6 +1558,16 @@ mod tests {
         custody: ProviderRegistrations,
         clock: Arc<dyn Clock>,
     ) -> Router {
+        runtime_with_upstream(pool, keys, custody, clock, Upstream::default())
+    }
+
+    fn runtime_with_upstream(
+        pool: &PgPool,
+        keys: VersionedKeyRing,
+        custody: ProviderRegistrations,
+        clock: Arc<dyn Clock>,
+        upstream: Upstream,
+    ) -> Router {
         let origin = Url::parse("https://auth.example").unwrap();
         full_router(
             Runtime {
@@ -1413,7 +1575,7 @@ mod tests {
                 wake: crate::workers::WorkerWake::default(),
                 keys: keys.clone(),
                 clock,
-                upstream: Arc::new(Upstream),
+                upstream: Arc::new(upstream),
                 custody: Arc::new(custody),
                 deployment: DeploymentId::new("test").unwrap(),
                 origin: origin.clone(),
@@ -2511,6 +2673,7 @@ mod tests {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/unused")
             .unwrap();
+        pool.close().await;
         let capture = crate::telemetry::tests::Capture::start().await;
         let router = runtime(&pool, keys("runtime", 1), ProviderRegistrations::new())
             .layer(Extension(capture.metrics()));

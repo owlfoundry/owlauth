@@ -58,25 +58,58 @@ test("consumes both metas immediately, accepts added keys, and leaves the config
 });
 
 test.each(["invalid", "unavailable"] as const)(
-  "error bootstrap wipes the fragment immediately and retains only the %s category",
+  "error bootstrap removes callback credentials and preserves only a supported language (%s)",
   (code) => {
     const state = { from: "app" };
-    window.history.replaceState(state, "", `/auth/email/confirm/${id}?keep=1#${token}`);
-    const tags = bootstrapMeta("error", { code, project_name: "Private", transferToken: token });
-    expect(consumeBootstrap()).toEqual({ flow: "error", code });
+    meta("owlauth-runtime-base", "/deployment/");
+    window.history.replaceState(
+      state,
+      "",
+      `/deployment/projects/prj_test/auth/callback/github?code=private-code&state=private-state&error_description=private&lang=fr-FR#${token}`,
+    );
+    const tags = bootstrapMeta("error", {
+      code,
+      project_name: "Private",
+      transferToken: token,
+      ui_locale: "ar",
+    });
+    expect(consumeBootstrap()).toEqual({ flow: "error", code, presentation: defaultPresentation });
     expect(window.location.hash).toBe("");
-    expect(window.location.pathname).toBe(`/auth/email/confirm/${id}`);
-    expect(window.location.search).toBe("?keep=1");
+    expect(window.location.pathname).toBe("/deployment/auth/");
+    expect(window.location.search).toBe("?lang=fr");
     expect(window.history.state).toEqual(state);
     for (const tag of tags) expect(tag.isConnected).toBe(false);
   },
 );
 
-test("an unrecognized hosted error category still wipes the fragment", () => {
-  window.history.replaceState(null, "", `/auth/#${token}`);
+test("keeps typed project presentation on a hosted error", () => {
+  const presentation = {
+    ...defaultPresentation,
+    accent_theme: "amber",
+    surface_style: "plain",
+    show_powered_by: false,
+  };
+  bootstrapMeta("error", { code: "invalid", presentation, project_name: "Private" });
+  expect(consumeBootstrap()).toEqual({ flow: "error", code: "invalid", presentation });
+});
+
+test("only a validated ended-login payload retains its original locale", () => {
+  bootstrapMeta("error", { code: "ended", ui_locale: "ja", state: "private" });
+  expect(consumeBootstrap()).toEqual({
+    flow: "error",
+    code: "ended",
+    ui_locale: "ja",
+    presentation: defaultPresentation,
+  });
+});
+
+test("an unrecognized hosted error still removes the proof URL and unsupported locale", () => {
+  window.history.replaceState(null, "", `/auth/email/confirm/${id}?lang=unsupported#${token}`);
   bootstrapMeta("error", { code: "private-upstream" });
   expect(consumeBootstrap()).toEqual({ flow: "invalid" });
-  expect(window.location.hash).toBe("");
+  expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe(
+    "/auth/",
+  );
 });
 
 test.each([

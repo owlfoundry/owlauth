@@ -10,17 +10,25 @@ import { EmailMagicFlow } from "./flows/EmailMagicFlow";
 import { IdentityMutationFlow } from "./flows/IdentityMutationFlow";
 import { LoginFlow } from "./flows/LoginFlow";
 
+function bootstrapPresentation(bootstrap: RuntimeBootstrap): HostedPresentation {
+  if ("data" in bootstrap) return bootstrap.data.presentation;
+  return bootstrap.flow === "error" ? bootstrap.presentation : defaultPresentation;
+}
+
 export function bootstrapLocale(bootstrap: RuntimeBootstrap) {
   const data = "data" in bootstrap ? bootstrap.data : undefined;
   return resolveHostedLocale(
-    data && "ui_locale" in data ? data.ui_locale : undefined,
-    data?.presentation.default_locale,
+    bootstrap.flow === "error" && bootstrap.code === "ended"
+      ? bootstrap.ui_locale
+      : data && "ui_locale" in data
+        ? data.ui_locale
+        : undefined,
+    bootstrapPresentation(bootstrap).default_locale,
   );
 }
 
 export function App({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
-  const presentation: HostedPresentation =
-    "data" in bootstrap ? bootstrap.data.presentation : defaultPresentation;
+  const presentation = bootstrapPresentation(bootstrap);
   const initial = bootstrapLocale(bootstrap);
   return (
     <LocaleProvider initial={initial} onChange={rememberHostedLocale}>
@@ -45,13 +53,12 @@ function RuntimeFlow({ bootstrap }: { readonly bootstrap: RuntimeBootstrap }) {
     case "identity-mutation-magic":
       return <EmailMagicFlow data={bootstrap.data} />;
     case "error":
-      return bootstrap.code === "unavailable" ? (
-        <TerminalView tone="danger" title={t("unavailableTitle")} message={t("unavailableHelp")} />
-      ) : (
-        <TerminalView tone="danger" title={t("failedTitle")} message={t("failedHelp")} />
-      );
+      if (bootstrap.code === "ended") {
+        return <TerminalView title={t("signInEnded")} message={t("signInEndedHelp")} />;
+      }
+      return <TerminalView title={t("failedTitle")} message={t("failedHelp")} />;
     case "invalid":
-      return <TerminalView tone="danger" title={t("invalidTitle")} message={t("invalidHelp")} />;
+      return <TerminalView title={t("failedTitle")} message={t("failedHelp")} />;
     case null:
       return <TerminalView title={t("hostedTitle")} message={t("hostedHelp")} />;
   }

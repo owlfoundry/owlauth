@@ -1,6 +1,7 @@
 import type { components } from "../generated/runtime-openapi";
 
-import { SUPPORTED_LOCALES } from "../shared/i18n/locale";
+import { readConfiguredBase } from "../shared/configured-base";
+import { queryLocale, SUPPORTED_LOCALES } from "../shared/i18n/locale";
 
 type Schemas = components["schemas"];
 export type InteractionBootstrap = Schemas["InteractionBootstrap"];
@@ -34,7 +35,12 @@ export type RuntimeBootstrap =
   | { flow: "browser-logout"; data: BrowserLogoutBootstrap }
   | { flow: "identity-mutation"; data: MutationBootstrap }
   | { flow: "email-magic" | "identity-mutation-magic"; data: MagicBootstrap }
-  | { flow: "error"; code: "invalid" | "unavailable" }
+  | {
+      flow: "error";
+      presentation: HostedPresentation;
+      code: "invalid" | "unavailable" | "ended";
+      ui_locale?: Schemas["HostedLocale"];
+    }
   | { flow: "invalid" | null };
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -185,6 +191,21 @@ function consumeMeta(documentRoot: Document, name: string): string | null {
   return value;
 }
 
+export function scrubTerminalLocation(documentRoot: Document = document, browser: Window = window) {
+  let base = "/";
+  try {
+    base = readConfiguredBase("runtime", documentRoot);
+  } catch {
+    // The root hosted path is safe even when a response has no usable configured base.
+  }
+  const locale = queryLocale(browser.location.search);
+  browser.history.replaceState(
+    browser.history.state,
+    "",
+    `${base}auth/${locale ? `?lang=${locale}` : ""}`,
+  );
+}
+
 /** Consume the one-time page inputs before React schedules any rendering. */
 export function consumeBootstrap(
   documentRoot: Document = document,
@@ -195,12 +216,7 @@ export function consumeBootstrap(
   const magic = flow === "email-magic" || flow === "identity-mutation-magic";
   let transferToken: string | null = null;
   if (flow === "error") {
-    // A failed magic-link navigation may still carry a proof fragment. Do not read it.
-    browser.history.replaceState(
-      browser.history.state,
-      "",
-      browser.location.pathname + browser.location.search,
-    );
+    scrubTerminalLocation(documentRoot, browser);
   } else if (magic && browser.location.hash !== "") {
     const token = browser.location.hash.slice(1);
     browser.history.replaceState(
@@ -221,8 +237,17 @@ export function consumeBootstrap(
     return { flow: "invalid" };
   }
   if (isRecord(data)) {
-    if (flow === "error" && (data["code"] === "invalid" || data["code"] === "unavailable"))
-      return { flow, code: data["code"] };
+    if (flow === "error" && oneOf(data["code"], "invalid", "unavailable", "ended"))
+      return {
+        flow,
+        code: data["code"],
+        ...(data["code"] === "ended" && oneOf(data["ui_locale"], ...SUPPORTED_LOCALES)
+          ? { ui_locale: data["ui_locale"] }
+          : {}),
+        presentation: isPresentation(data["presentation"])
+          ? data["presentation"]
+          : defaultPresentation,
+      };
     if (flow === "interaction" && isInteraction(data)) return { flow, data };
     if (flow === "browser-logout" && isLogout(data)) return { flow, data };
     if (flow === "identity-mutation" && isMutation(data)) return { flow, data };

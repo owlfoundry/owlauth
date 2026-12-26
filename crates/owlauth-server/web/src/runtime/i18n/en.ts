@@ -10,13 +10,9 @@ export const en = {
   emailMethodFixedMutation:
     "Ask the person who sent this request for a new verification link to use another method.",
   documentTitle: "OwlAuth Hosted Authentication",
-  unavailableTitle: "Authentication is temporarily unavailable",
-  unavailableHelp: "Return to the app and try again in a moment.",
   failedTitle: "This request couldn’t be completed",
   failedHelp:
     "Return to the app to start again, or ask the person who sent the link for a new one.",
-  invalidTitle: "This request couldn’t be opened",
-  invalidHelp: "Return to the app or ask the person who sent this link for a new one.",
   hostedTitle: "Hosted authentication",
   hostedHelp: "Open a sign-in or verification link from your app to continue.",
   invalidEmail: "Enter a valid email address.",
@@ -98,6 +94,7 @@ export const en = {
   confirmProof: "Complete verification",
   signInExpired: "Sign-in request expired",
   signInEnded: "This sign-in request has ended",
+  signInEndedHelp: "Return to the app. You can close this page.",
   signInRecovery: "Return to the app and start a new sign-in if you still need access.",
   continuingSignIn: "Continuing sign-in",
   continuingHelp: "If you aren’t redirected, return to the app and start a new sign-in.",
@@ -118,8 +115,4 @@ export const en = {
   requestNotFound: "This request is no longer available. Return to the app to start again.",
   requestConflict: "This request has changed. Return to the app to start again.",
   requestUnavailable: "The service is temporarily unavailable. Try again in a moment.",
-  providerContinuing: "Continuing to {provider}…",
-  providerUnavailable: "This sign-in method is no longer available.",
-  providerRestart: "Go back to the application and start sign-in again.",
-  providerContinuationFailed: "We couldn’t continue to {provider}.",
 } as const;

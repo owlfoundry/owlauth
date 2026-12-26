@@ -1037,6 +1037,14 @@ export interface operations {
                     "text/html": string;
                 };
             };
+            /** @description A pinned browser login continues to its provider, or a verified failed or expired login returns to its registered Application callback */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Invalid request */
             400: {
                 headers: {
@@ -1223,6 +1231,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The browser revisits an already completed login */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
             /** @description Continue in the browser */
             303: {
                 headers: {

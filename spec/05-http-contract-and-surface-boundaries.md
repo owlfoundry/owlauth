@@ -15,8 +15,8 @@ Both listeners expose `/health` and `/ready`. Auth readiness checks both Auth po
 ## Runtime route groups
 
 - Public Application config and JWKS expose only public values.
-- Login start issues a hosted URL. Optional `provider_key` pins the interaction to an eligible provider; optional `ui_locale` sets a hosted language hint. Bootstrap and method-selection routes service the browser interaction.
-- Upstream callbacks, OTP verification, and magic-link confirmation prove identity. A magic-link open is not the same as proof confirmation.
+- Login start issues a hosted URL. Optional `provider_key` pins the interaction to an eligible provider; optional `ui_locale` sets a hosted language hint. JSON bootstrap still returns `200` with interaction data. HTML bootstrap returns `200` with the method picker for unpinned login or `303 See Other` for pinned login. Speculative prefetch is rejected without advancing the interaction. The bootstrap remains `no-store` and varies on `Accept`.
+- Upstream callbacks, OTP verification, and magic-link confirmation prove identity. A magic-link open is not the same as proof confirmation. An upstream callback or login bootstrap can use `303` to return a [safe login error](03-project-auth-flows-and-security-invariants.md#login) and `state` to the registered Application. Existing callback query parameters are retained, with `error` reserved for the canonical failure code on error returns. A bound browser revisiting a [completed login](03-project-auth-flows-and-security-invariants.md#terminal-recognition) receives `200` HTML without `Location`.
 - Handoff exchange, refresh, explicit renewal, current user, and Application logout implement the SDK boundary. Browser logout has separate prepare, bootstrap, and confirm operations; preparation accepts an optional `ui_locale`. Email challenge creation accepts optional `lang` for delivery copy.
 - Identity mutation intents originate on Control; Runtime browser routes service the slots and confirmation described in [chapter 11](11-identity-connections-passwordless-email-and-user-sync.md).
 

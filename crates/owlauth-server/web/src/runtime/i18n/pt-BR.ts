@@ -11,12 +11,8 @@ export const copy = {
   emailMethodFixedMutation:
     "Para usar outro método, peça um novo link de verificação a quem enviou esta solicitação.",
   documentTitle: "Autenticação hospedada do OwlAuth",
-  unavailableTitle: "A autenticação está temporariamente indisponível",
-  unavailableHelp: "Volte ao aplicativo e tente novamente em instantes.",
   failedTitle: "Não foi possível concluir esta solicitação",
   failedHelp: "Volte ao aplicativo para recomeçar ou peça um novo link a quem o enviou.",
-  invalidTitle: "Não foi possível abrir esta solicitação",
-  invalidHelp: "Volte ao aplicativo ou peça um novo link a quem enviou este.",
   hostedTitle: "Autenticação hospedada",
   hostedHelp: "Para continuar, abra um link de acesso ou de verificação no seu aplicativo.",
   invalidEmail: "Digite um endereço de e-mail válido.",
@@ -102,6 +98,7 @@ export const copy = {
   confirmProof: "Concluir verificação",
   signInExpired: "A solicitação de acesso expirou",
   signInEnded: "Esta solicitação de acesso foi encerrada",
+  signInEndedHelp: "Volte ao aplicativo. Você pode fechar esta página.",
   signInRecovery: "Se ainda precisar de acesso, volte ao aplicativo e inicie uma nova sessão.",
   continuingSignIn: "Continuando o acesso",
   continuingHelp:
@@ -125,8 +122,4 @@ export const copy = {
   requestNotFound: "Esta solicitação não está mais disponível. Volte ao aplicativo para recomeçar.",
   requestConflict: "Esta solicitação mudou. Volte ao aplicativo para recomeçar.",
   requestUnavailable: "O serviço está temporariamente indisponível. Tente novamente em instantes.",
-  providerContinuing: "Redirecionando para {provider}…",
-  providerUnavailable: "Este método de acesso não está mais disponível.",
-  providerRestart: "Volte ao aplicativo e inicie uma nova sessão.",
-  providerContinuationFailed: "Não foi possível redirecionar você para {provider}.",
 } satisfies Record<keyof typeof en, string>;
