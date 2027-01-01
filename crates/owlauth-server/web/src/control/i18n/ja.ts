@@ -622,6 +622,8 @@ export const copy = {
   identityMutationTab: "ID 連携の変更",
   userDetails: "ユーザーの詳細",
   copyUserId: "ユーザー ID をコピー",
+  emailAddress: "メール",
+  copyEmail: "メールアドレスをコピー",
   disableUser: "ユーザーを無効化",
   enableUser: "ユーザーを有効化",
   disableUserQuestion: "このユーザーを無効にしますか？",

@@ -549,6 +549,8 @@ pub(super) mod tests {
     use tower::ServiceExt as _;
     use url::Url;
 
+    mod user_directory;
+
     pub(in crate::http) const TIMEOUT: Duration = Duration::from_secs(5);
     pub(in crate::http) const AUTH: &str = "https://auth.test/";
     pub(in crate::http) const CONTROL: &str = "https://control.test/";

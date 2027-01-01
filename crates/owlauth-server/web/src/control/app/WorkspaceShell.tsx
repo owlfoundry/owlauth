@@ -444,7 +444,7 @@ export function WorkspaceShell() {
         <main
           id="console-main"
           ref={main}
-          className="mx-auto grid max-w-[84rem] content-start gap-6 px-5 py-6 lg:px-8 lg:py-7"
+          className="mx-auto grid max-w-[84rem] grid-cols-1 content-start gap-6 px-5 py-6 lg:px-8 lg:py-7"
           tabIndex={-1}
         >
           {projectId !== undefined && <DisabledProjectBanner projectId={projectId} />}

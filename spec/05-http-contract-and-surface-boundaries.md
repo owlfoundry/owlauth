@@ -26,6 +26,12 @@ Hosted bootstraps carry [Project presentation and locale](09-hosted-web-surfaces
 
 Control provides `GET` and `PUT /v1/projects/{project_id}/applications/{application_id}/session-policy` using UUIDs. The PUT compares `expected_revision` to the independent policy revision, audits the mutation, and returns the saved policy and Project lifetime. A stale revision returns conflict. The CLI and Console expose the policy subresource.
 
+## Control user directory
+
+Control user responses expose the selected verified email in plaintext to deployment operators. Among identities with verified email, the primary profile wins, then email sign-in identities, then the earliest creation time and lowest identity ID. Identity rows expose their own verified email. Rows without a verified email and merged user tombstones return `null`.
+
+User enable and disable replays retain the original mutation metadata and resolve the current verified email separately from the stored response. If opening the email envelope fails, enable, disable, and their replays return the status and revision with `email: null`. Server API email visibility follows the [Application projection contract](13-server-api-and-project-server-keys.md).
+
 ## Error and mutation contracts
 
 Runtime and Server API have `{code, message, request_id}` errors; Control uses problem details. Do not forward raw database, upstream, or transport diagnostics. Response types enforce exposure: reveal fields belong only to explicit one-time success responses. A private/error response must not gain public cacheability because it shares a listener with a public Runtime document.

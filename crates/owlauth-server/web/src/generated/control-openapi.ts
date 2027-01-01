@@ -1614,6 +1614,7 @@ export interface components {
         };
         User: {
             created_at: string;
+            email?: string | null;
             id: string;
             merged_into_user_id?: string | null;
             project_id: string;
@@ -1628,6 +1629,7 @@ export interface components {
         };
         UserIdentity: {
             created_at: string;
+            email?: string | null;
             id: string;
             issuer: string;
             kind: components["schemas"]["IdentityKind"];

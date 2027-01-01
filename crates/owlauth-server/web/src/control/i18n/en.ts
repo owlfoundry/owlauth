@@ -604,6 +604,8 @@ export const en = {
   identityMutationTab: "Identity Mutations",
   userDetails: "User details",
   copyUserId: "Copy user ID",
+  emailAddress: "Email",
+  copyEmail: "Copy email address",
   disableUser: "Disable user",
   enableUser: "Enable user",
   disableUserQuestion: "Disable this user?",

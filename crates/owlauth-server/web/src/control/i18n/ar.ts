@@ -597,6 +597,8 @@ export const copy = {
   identityMutationTab: "تغييرات الهوية",
   userDetails: "تفاصيل المستخدم",
   copyUserId: "نسخ معرّف المستخدم",
+  emailAddress: "البريد الإلكتروني",
+  copyEmail: "نسخ عنوان البريد الإلكتروني",
   disableUser: "تعطيل المستخدم",
   enableUser: "تفعيل المستخدم",
   disableUserQuestion: "هل تريد تعطيل هذا المستخدم؟",
