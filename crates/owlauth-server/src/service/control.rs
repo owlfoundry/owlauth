@@ -33,8 +33,9 @@ use crate::{
     crypto::{VersionedKeyRing, secret_eq},
     db::{
         audit,
-        control::{self as db, args},
+        control::{self as db, EmailOwner, args},
         identities, projections,
+        server_api::snapshot,
     },
     error::{AppError, ErrorKind},
     providers::{
@@ -168,6 +169,18 @@ impl ControlService {
                 .await
                 .map(|body| (call.status, body));
         }
+        if matches!(
+            call.operation.as_str(),
+            "listUsers" | "lookupUserByEmail" | "getUser" | "listUserIdentities"
+        ) {
+            // Read directory rows and their verified emails from the same snapshot during merges.
+            let mut tx = snapshot(&self.pool).await?;
+            let body = self
+                .read_user_directory(&mut tx, &call, project.ok_or_else(|| invalid("project"))?)
+                .await?;
+            tx.commit().await?;
+            return Ok((call.status, body));
+        }
         if call.read_only {
             let mut tx = self.pool.begin().await?;
             let body = self.read(&mut tx, &call, project).await?;
@@ -205,15 +218,18 @@ impl ControlService {
             {
                 return Err(conflict("Control idempotency replay"));
             }
+            let mut body = prior.response_body.unwrap_or(Value::Null);
+            self.add_user_mutation_email(&mut tx, &call, project, &mut body)
+                .await?;
             tx.commit().await?;
             return Ok((
                 u16::try_from(prior.response_status)
                     .map_err(|_| internal("Control replay status"))?,
-                prior.response_body.unwrap_or(Value::Null),
+                body,
             ));
         }
         let mut signing_enqueued = false;
-        let body = if matches!(
+        let mut body = if matches!(
             call.operation.as_str(),
             "createIdentityMutationIntent"
                 | "cancelIdentityMutationIntent"
@@ -300,6 +316,9 @@ impl ControlService {
             )
             .await?;
         }
+        // Keep the verified email out of the durable idempotency response.
+        self.add_user_mutation_email(&mut tx, &call, project, &mut body)
+            .await?;
         tx.commit().await?;
         match call.operation.as_str() {
             "testWebhookEndpoint"
@@ -420,23 +439,6 @@ impl ControlService {
                 get_project_resource(conn, p, call.id("application_id")?, db::EMAIL_ASSIGNMENT)
                     .await
             }
-            "listUsers" => list_project(conn, call, p, db::USER).await,
-            "lookupUserByEmail" => {
-                let input: LookupUserByEmail = call.input()?;
-                let row = self.email.lookup(conn, p, &input.email).await?;
-                get_project_resource(conn, p, row.id, db::USER).await
-            }
-            "getUser" => db::control_user(conn, p, call.id("user_id")?).await,
-            "listUserIdentities" => {
-                db::page(
-                    conn,
-                    db::IDENTITY,
-                    "r.project_id=$1 AND r.user_id=$2",
-                    args![p, call.id("user_id")?],
-                    call.page()?,
-                )
-                .await
-            }
             "listUserSessions" => db::sessions(conn, p, call.id("user_id")?, call.page()?).await,
             "listIdentityMutationIntents" => {
                 let user = call
@@ -460,6 +462,133 @@ impl ControlService {
             }
             _ => webhook_read(conn, call, p).await,
         }
+    }
+
+    async fn read_user_directory(
+        &self,
+        conn: &mut PgConnection,
+        call: &Call,
+        project: Uuid,
+    ) -> Result<Value, AppError> {
+        let (mut body, owner, paged) = match call.operation.as_str() {
+            "listUsers" => (
+                list_project(conn, call, project, db::USER).await?,
+                EmailOwner::User,
+                true,
+            ),
+            "lookupUserByEmail" => {
+                let input: LookupUserByEmail = call.input()?;
+                let row = self.email.lookup(conn, project, &input.email).await?;
+                (
+                    get_project_resource(conn, project, row.id, db::USER).await?,
+                    EmailOwner::User,
+                    false,
+                )
+            }
+            "getUser" => (
+                db::control_user(conn, project, call.id("user_id")?).await?,
+                EmailOwner::User,
+                false,
+            ),
+            "listUserIdentities" => {
+                let user = call.id("user_id")?;
+                let page = db::page(
+                    conn,
+                    db::IDENTITY,
+                    "r.project_id=$1 AND r.user_id=$2",
+                    args![project, user],
+                    call.page()?,
+                )
+                .await?;
+                (page, EmailOwner::Identity { user }, true)
+            }
+            _ => return Err(missing("user directory operation")),
+        };
+        let rows = if paged {
+            body["items"]
+                .as_array_mut()
+                .ok_or_else(|| internal("Control user directory page"))?
+        } else {
+            std::slice::from_mut(&mut body)
+        };
+        self.add_verified_emails(conn, project, owner, rows).await?;
+        Ok(body)
+    }
+
+    async fn add_user_mutation_email(
+        &self,
+        conn: &mut PgConnection,
+        call: &Call,
+        project: Option<Uuid>,
+        body: &mut Value,
+    ) -> Result<(), AppError> {
+        if !matches!(call.operation.as_str(), "enableUser" | "disableUser") {
+            return Ok(());
+        }
+        let project = project.ok_or_else(|| invalid("project"))?;
+        let user = call.id("user_id")?;
+        let emails = db::verified_emails(conn, project, EmailOwner::User, &[user]).await?;
+        let email = emails
+            .first()
+            .map(|email| self.open_verified_email(project, email))
+            .transpose();
+        // A directory field must not veto an account status change or hide a replayed result.
+        body["email"] = match email {
+            Ok(email) => json!(email),
+            Err(error) => {
+                tracing::warn!(request_id = %call.request_id, %error, "Control mutation response email unavailable");
+                Value::Null
+            }
+        };
+        Ok(())
+    }
+
+    fn open_verified_email(
+        &self,
+        project: Uuid,
+        email: &db::VerifiedEmail,
+    ) -> Result<String, AppError> {
+        let plaintext = self
+            .email
+            .0
+            .open(
+                b"identity-email",
+                &[project.as_bytes(), email.identity_id.as_bytes()],
+                &email.envelope,
+            )
+            .map_err(|cause| unavailable("Control identity email").with_cause(cause))?;
+        Ok(std::str::from_utf8(&plaintext)
+            .map_err(|cause| internal("Control identity email").with_cause(cause))?
+            .to_owned())
+    }
+
+    async fn add_verified_emails(
+        &self,
+        conn: &mut PgConnection,
+        project: Uuid,
+        owner: EmailOwner,
+        rows: &mut [Value],
+    ) -> Result<(), AppError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let ids = rows
+            .iter()
+            .map(|row| resource_id(row).ok_or_else(|| internal("Control directory identifier")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let emails = db::verified_emails(conn, project, owner, &ids)
+            .await?
+            .into_iter()
+            .map(|email| (email.owner_id, email))
+            .collect::<BTreeMap<_, _>>();
+        for (row, id) in rows.iter_mut().zip(ids) {
+            let email = emails
+                .get(&id)
+                .map(|email| self.open_verified_email(project, email))
+                .transpose()?;
+            row["email"] = json!(email);
+        }
+        Ok(())
     }
 
     async fn mutate(

@@ -604,6 +604,8 @@ export const copy = {
   identityMutationTab: "ID 변경",
   userDetails: "사용자 세부 정보",
   copyUserId: "사용자 ID 복사",
+  emailAddress: "이메일",
+  copyEmail: "이메일 주소 복사",
   disableUser: "사용자 비활성화",
   enableUser: "사용자 활성화",
   disableUserQuestion: "이 사용자를 비활성화할까요?",

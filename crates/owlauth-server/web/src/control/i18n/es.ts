@@ -634,6 +634,8 @@ export const copy = {
   identityMutationTab: "Cambios de identidad",
   userDetails: "Detalles del usuario",
   copyUserId: "Copiar ID del usuario",
+  emailAddress: "Correo electrónico",
+  copyEmail: "Copiar dirección de correo electrónico",
   disableUser: "Desactivar usuario",
   enableUser: "Activar usuario",
   disableUserQuestion: "¿Desactivar a este usuario?",

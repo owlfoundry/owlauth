@@ -142,7 +142,7 @@ export function DataTable<Row>({
               <th
                 key={columnId}
                 scope="col"
-                className="sticky top-0 z-10 whitespace-nowrap border-b border-owl-border bg-owl-sidebar px-3.5 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-owl-muted"
+                className="sticky top-0 z-10 whitespace-nowrap border-b border-owl-border bg-owl-sidebar px-3.5 py-2.5 text-start font-mono text-[11px] font-semibold uppercase tracking-wider text-owl-muted"
               >
                 {header}
               </th>

@@ -561,6 +561,8 @@ export const zhCN = {
   identityMutationTab: "身份变更",
   userDetails: "用户详情",
   copyUserId: "复制用户 ID",
+  emailAddress: "邮箱",
+  copyEmail: "复制邮箱地址",
   disableUser: "停用用户",
   enableUser: "启用用户",
   disableUserQuestion: "停用此用户？",

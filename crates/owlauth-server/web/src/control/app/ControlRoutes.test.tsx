@@ -760,6 +760,73 @@ it("reveals the Server Key once and clears even a retained DOM reference after a
   expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
 });
 
+it("shows verified emails in the project directory, lookup result, user header, and identities", async () => {
+  const user = {
+    id: "u1",
+    project_id: "p1",
+    created_at: time,
+    updated_at: time,
+    revision: 1,
+    status: "active",
+    email: "primary@example.test",
+  } satisfies Schema<"User">;
+  const identity = {
+    id: "i1",
+    kind: "oidc",
+    issuer: "https://provider.example.test",
+    subject: "verified-subject",
+    created_at: time,
+    primary_profile: true,
+    email: "linked@example.test",
+  } satisfies Schema<"UserIdentity">;
+  const users = `${apiProject}/users`;
+  mount("/projects/p1/users", (_request, url) => {
+    switch (url.pathname) {
+      case users:
+        return Response.json({ items: [user, { ...user, id: "u2", email: null }] });
+      case `${users}/lookup`:
+      case `${users}/u1`:
+        return Response.json(user);
+      case `${users}/u1/identities`:
+        return Response.json({
+          items: [
+            identity,
+            {
+              ...identity,
+              id: "i2",
+              subject: "other-subject",
+              email: null,
+              primary_profile: false,
+            },
+          ],
+        });
+    }
+    return undefined;
+  });
+  await submitKey();
+  const directory = within(await screen.findByRole("table", { name: "Users" }));
+  const columns = directory.getAllByRole("columnheader");
+  expect(columns[0]).toHaveTextContent("User ID");
+  expect(columns[1]).toHaveTextContent("Email");
+  expect(directory.getByText(user.email).closest("bdi")).toHaveAttribute("dir", "ltr");
+  expect(directory.getByRole("button", { name: "Copy email address" })).toBeVisible();
+  expect(directory.getByText("—")).toBeVisible();
+
+  fireEvent.change(screen.getByLabelText("Exact email address"), {
+    target: { value: identity.email },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Look up user" }));
+  const lookup = within(screen.getByRole("region", { name: "Look up by email" }));
+  expect(await lookup.findByText(user.email)).toBeVisible();
+  fireEvent.click(lookup.getByRole("link", { name: "u1" }));
+
+  const identities = within(await screen.findByRole("table", { name: "User identities" }));
+  expect(screen.getByText(user.email)).toBeVisible();
+  expect(identities.getByRole("columnheader", { name: "Email" })).toBeVisible();
+  expect(identities.getByText(identity.email).closest("bdi")).toHaveAttribute("dir", "ltr");
+  expect(identities.getByText("—")).toBeVisible();
+});
+
 it("locates an exact user, scopes intent reads, and only offers Confirm once proof is ready", async () => {
   const user = {
     id: "u1",

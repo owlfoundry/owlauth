@@ -569,6 +569,8 @@ export const copy = {
   identityMutationTab: "身分變更",
   userDetails: "使用者詳細資料",
   copyUserId: "複製使用者 ID",
+  emailAddress: "電子郵件",
+  copyEmail: "複製電子郵件地址",
   disableUser: "停用使用者",
   enableUser: "啟用使用者",
   disableUserQuestion: "停用此使用者？",

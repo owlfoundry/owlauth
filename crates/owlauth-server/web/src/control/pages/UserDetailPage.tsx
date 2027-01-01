@@ -13,6 +13,7 @@ import { DecisionDialog } from "../components/Command";
 import { Resource, ResourceStatus } from "../components/Resources";
 import { useRouteTabs } from "../components/RouteTabs";
 import { IdentityMutations } from "../features/users/IdentityMutations";
+import { UserEmail } from "../features/users/UserEmail";
 import { UserIdentities, UserSessions } from "../features/users/UserRecords";
 
 const tabs = [
@@ -45,13 +46,14 @@ export function UserDetailPage() {
         status={user && <ResourceStatus value={user.status} />}
         description={
           user && (
-            <>
-              <CopyValue value={user.id} label={t("copyUserId")} />{" "}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <CopyValue value={user.id} label={t("copyUserId")} />
+              {user.email != null && <UserEmail email={user.email} />}
               <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
                 {t("created")}
                 <Timestamp value={user.created_at} />
               </span>
-            </>
+            </div>
           )
         }
         actions={

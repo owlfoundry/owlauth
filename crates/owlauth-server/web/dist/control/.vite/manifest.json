@@ -12,12 +12,12 @@
     "src": "../../../node_modules/.pnpm/@fontsource-variable+noto-sans-arabic@5.3.0/node_modules/@fontsource-variable/noto-sans-arabic/files/noto-sans-arabic-arabic-wght-normal.woff2"
   },
   "src/control/main.tsx": {
-    "file": "assets/control-JVQ_990X.js",
+    "file": "assets/control-LDW8Fd8d.js",
     "name": "main",
     "src": "src/control/main.tsx",
     "isEntry": true,
     "css": [
-      "assets/control-Ba_6uE5T.css"
+      "assets/control-CMKOiBAO.css"
     ],
     "assets": [
       "assets/control-Dx4kXJAl.woff2",

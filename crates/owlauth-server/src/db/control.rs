@@ -299,6 +299,51 @@ pub(crate) async fn control_user(
     required(conn, &sql, args![p, user]).await
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EmailOwner {
+    User,
+    Identity { user: Uuid },
+}
+
+#[derive(FromRow)]
+pub(crate) struct VerifiedEmail {
+    pub owner_id: Uuid,
+    pub identity_id: Uuid,
+    pub envelope: Vec<u8>,
+}
+
+pub(crate) async fn verified_emails(
+    conn: &mut PgConnection,
+    project: Uuid,
+    owner: EmailOwner,
+    ids: &[Uuid],
+) -> Result<Vec<VerifiedEmail>, AppError> {
+    let rows = match owner {
+        EmailOwner::User => sqlx::query_as(
+            "SELECT DISTINCT ON (user_id) user_id AS owner_id, id AS identity_id,
+                    verified_email_envelope AS envelope
+             FROM user_identities
+             WHERE project_id=$1 AND user_id=ANY($2) AND verified_email_envelope IS NOT NULL
+             ORDER BY user_id, primary_profile DESC, (kind = 'email') DESC, created_at ASC, id ASC",
+        )
+        .bind(project)
+        .bind(ids)
+        .fetch_all(conn)
+        .await?,
+        EmailOwner::Identity { user } => sqlx::query_as(
+            "SELECT id AS owner_id, id AS identity_id, verified_email_envelope AS envelope
+             FROM user_identities
+             WHERE project_id=$1 AND id=ANY($2) AND user_id=$3 AND verified_email_envelope IS NOT NULL",
+        )
+        .bind(project)
+        .bind(ids)
+        .bind(user)
+        .fetch_all(conn)
+        .await?,
+    };
+    Ok(rows)
+}
+
 pub(crate) async fn sessions(
     conn: &mut PgConnection,
     p: Uuid,

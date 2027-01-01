@@ -25,6 +25,7 @@ import { projectUrl } from "../app/routes";
 import { useRouteId } from "../app/useRouteIds";
 import { CommandError, useCommand } from "../components/Command";
 import { LoadMore, NoRows, Resource, ResourceStatus } from "../components/Resources";
+import { UserEmail } from "../features/users/UserEmail";
 
 type User = Schema<"User">;
 export function UsersPage() {
@@ -92,10 +93,14 @@ export function UsersPage() {
         {result !== null && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
             {t("matchingUser")}{" "}
-            <Link className="font-mono text-owl-accent underline" to={link(result.id)}>
+            <Link
+              className="min-w-0 break-all font-mono text-owl-accent underline"
+              to={link(result.id)}
+            >
               {result.id}
             </Link>{" "}
             <CopyValue size="xs" value={result.id} displayValue="" label={t("copyUserId")} />
+            <UserEmail email={result.email} />
             <ResourceStatus value={result.status} />
           </div>
         )}
@@ -131,6 +136,12 @@ export function UsersPage() {
                       />
                     </span>
                   ),
+                },
+                {
+                  id: "email",
+                  header: t("emailAddress"),
+                  wrap: true,
+                  cell: (user) => <UserEmail email={user.email} inTable />,
                 },
                 {
                   id: "status",

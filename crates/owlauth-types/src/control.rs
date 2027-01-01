@@ -368,7 +368,7 @@ page!(SmtpConfigurations, SmtpConfiguration);
 request!(LookupUserByEmail { email: String });
 response!(User {
     id: String, project_id: String, status: UserStatus, revision: i64,
-    merged_into_user_id: Option<String>, created_at: String, updated_at: String,
+    merged_into_user_id: Option<String>, email: Option<String>, created_at: String, updated_at: String,
 });
 page!(Users, User);
 response!(UserIdentity {
@@ -376,6 +376,7 @@ response!(UserIdentity {
     kind: IdentityKind,
     issuer: String,
     subject: String,
+    email: Option<String>,
     created_at: String,
     primary_profile: bool
 });

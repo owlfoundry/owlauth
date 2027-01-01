@@ -9,6 +9,7 @@ import { cursorQuery, keys, usePages } from "../../api/queries";
 import { useUnlocked } from "../../app/ControlSessionProvider";
 import { DecisionDialog } from "../../components/Command";
 import { LoadMore, NoRows, Resource, ResourceStatus } from "../../components/Resources";
+import { UserEmail } from "./UserEmail";
 
 export interface UserScope {
   readonly projectId: string;
@@ -55,6 +56,12 @@ export function UserIdentities(scope: UserScope) {
                 id: "subject",
                 header: t("subject"),
                 cell: (record) => <CopyValue value={record.subject} />,
+              },
+              {
+                id: "email",
+                header: t("emailAddress"),
+                wrap: true,
+                cell: (record) => <UserEmail email={record.email} inTable />,
               },
               {
                 id: "primary",
